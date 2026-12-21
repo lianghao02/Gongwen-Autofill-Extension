@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "公文自動填入小幫手（桃園市公文系統）",
+  "name": "公文自動填入小幫手（台南市公文系統）",
   "short_name": "公文自動填入",
-  "version": "1.9.59",
-  "description": "桃園市公文系統一鍵簽辦、受會／會核快速會辦、批次歸檔核對、純本機轉寄 Email＋加入 Google 日曆、限辦提醒、各校 XOOPS 送校網公告與 Word 自動轉 PDF；零新增權限、不接外部 AI。",
+  "version": "1.0.0",
+  "description": "台南市公文系統一鍵簽辦、受會／會核快速會辦、批次歸檔核對、純本機轉寄 Email＋加入 Google 日曆、限辦提醒、各校 XOOPS 送校網公告與 Word 自動轉 PDF；零新增權限、不接外部 AI。",
   "permissions": [
     "storage",
     "downloads",
@@ -11,9 +11,8 @@
     "nativeMessaging"
   ],
   "host_permissions": [
-    "https://*.tyc.edu.tw/*",
-    "https://odis.tycg.gov.tw/*",
-    "https://edms.tycg.gov.tw/*"
+    "https://odm.tn.edu.tw/*",
+    "https://*.tn.edu.tw/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -37,7 +36,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://*.tyc.edu.tw/*modules/school/*"
+        "https://*.tn.edu.tw/*modules/school/*"
       ],
       "include_globs": [
         "*op=school_content_create*"
@@ -53,7 +52,7 @@
     },
     {
       "matches": [
-        "https://*.tyc.edu.tw/*modules/school/*"
+        "https://*.tn.edu.tw/*modules/school/*"
       ],
       "include_globs": [
         "*op=school_content_create*"
@@ -66,7 +65,7 @@
     },
     {
       "matches": [
-        "https://*.tyc.edu.tw/*modules/school/*"
+        "https://*.tn.edu.tw/*modules/school/*"
       ],
       "js": [
         "school-news-fab.js"
@@ -75,8 +74,10 @@
     },
     {
       "matches": [
-        "https://odis.tycg.gov.tw/USER/*",
-        "https://odis.tycg.gov.tw/LIB/*"
+        "https://odm.tn.edu.tw/*"
+      ],
+      "exclude_matches": [
+        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edition.js",
@@ -88,7 +89,21 @@
     },
     {
       "matches": [
-        "https://edms.tycg.gov.tw/DocEditorHome*"
+        "https://odm.tn.edu.tw/*"
+      ],
+      "exclude_matches": [
+        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
+      ],
+      "js": [
+        "odis-main.js"
+      ],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edition.js",
@@ -99,7 +114,7 @@
     },
     {
       "matches": [
-        "https://edms.tycg.gov.tw/DocEditorHome*"
+        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edms-main.js"

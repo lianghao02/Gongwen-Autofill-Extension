@@ -76,6 +76,8 @@
     st.id = 'gw-odis-style';
     st.textContent = `
       .gw-btns { display: inline-flex; gap: 4px; margin: 3px 0 0; flex-wrap: wrap; }
+      .gw-action-cell { text-align: center; vertical-align: middle; }
+      .gw-action-cell .gw-btns { margin: 0; justify-content: center; }
       .gw-btn { font: 12px/1.4 "Microsoft JhengHei", sans-serif; border-radius: 4px; padding: 1px 6px; cursor: pointer;
         border: 1px solid #2f6f3e; background: #2f6f3e; color: #fff; white-space: nowrap; }
       .gw-btn.save { background: #fff; color: #2f6f3e; }
@@ -195,9 +197,10 @@
     (doc.head || doc.documentElement).appendChild(st);
   }
 
-  function makeButtons(doc, getJob) {
+  function makeButtons(doc, getJob, opts = {}) {
     const wrap = doc.createElement('span');
     wrap.className = 'gw-btns';
+    const skipFileActions = !!opts.skipFileActions;
     const post = doc.createElement('button');
     post.type = 'button';
     post.className = 'gw-btn post';
@@ -217,12 +220,13 @@
     moreBtn.type = 'button';
     moreBtn.className = 'gw-btn more';
     moreBtn.textContent = '⋯';
-    moreBtn.title = '更多功能（存檔、轉寄 Email）';
+    moreBtn.title = '更多功能（複製文號＋主旨）';
     moreBtn.setAttribute('aria-label', '更多功能');
     const msg = doc.createElement('span');
     msg.className = 'gw-msg';
     msg.setAttribute('role', 'status');
-    wrap.append(post, save, emailBtn, moreBtn, msg);
+    if (skipFileActions) wrap.append(moreBtn, msg);
+    else wrap.append(post, save, emailBtn, moreBtn, msg);
 
     const run = async (e, action) => {
       e.preventDefault();
@@ -277,13 +281,13 @@
       menu.className = 'gw-more-menu';
       menu._anchor = moreBtn;
       const u = globalThis.GW_UI_BUTTONS || {};
-      if (u.save !== false) {
+      if (!skipFileActions && u.save !== false) {
         const b1 = doc.createElement('button');
         b1.type = 'button'; b1.textContent = '📥 存檔';
         b1.addEventListener('click', (ev) => { menu.remove(); run(ev, 'save'); });
         menu.appendChild(b1);
       }
-      if (u.email !== false) {
+      if (!skipFileActions && u.email !== false) {
         const b2 = doc.createElement('button');
         b2.type = 'button'; b2.textContent = '✉ 轉寄 Email';
         b2.addEventListener('click', (ev) => { menu.remove(); run(ev, 'email'); });
@@ -674,7 +678,26 @@
     clone.querySelectorAll('.gw-btns, .gw-msg').forEach((n) => n.remove());
     return (clone.textContent || '').trim();
   }
+  function kendoCellByField(tr, field) {
+    const grid = tr && tr.closest && tr.closest('.k-grid');
+    if (!grid) return null;
+    const headRow = grid.querySelector('.k-grid-header thead tr');
+    if (!headRow) return null;
+    const idx = [...headRow.cells].findIndex((c) => c.getAttribute('data-field') === field);
+    return idx >= 0 && tr.cells[idx] ? tr.cells[idx] : null;
+  }
   function rowMeta(tr) {
+    const speedDoc = tr.querySelector('a[data-speed-id="docNumber"]');
+    if (speedDoc) {
+      const docNo = (cleanCellText(speedDoc).match(/\b(\d{10})\b/) || [])[1] || '';
+      const subjCell = kendoCellByField(tr, 'SubjectDisplay') || tr.querySelector('a.page-slide-click');
+      const agencyCell = kendoCellByField(tr, 'SourceDepartment');
+      const dueCell = kendoCellByField(tr, 'Deadline');
+      const subject = subjCell ? cleanCellText(subjCell).replace(/\s+/g, '') : '';
+      const agency = agencyCell ? cleanCellText(agencyCell) : '';
+      const date = dueCell ? (cleanCellText(dueCell).match(/\d{2,3}\/\d{2}\/\d{2}/) || [])[0] || '' : '';
+      return { docNo, subject, date, agency };
+    }
     const cells = [...tr.children];
     const pop = cells.map((td) => td.getAttribute('onclick') || '').find((s) => /OpenPopMenuUser\(/.test(s)) || '';
     const docNo = (pop.match(/OpenPopMenuUser\(\s*event\s*,\s*'[^']*'\s*,\s*'([^']*)'/) || [])[1] ||
@@ -890,7 +913,7 @@
     return { cls: 'none', label: '未讀到批示・請人工確認' };
   }
   // ---------- 相容 input／a／img 的公文系統按鈕選取器 ----------
-  const SEL_EDMS_OPEN = 'input[onclick*="EDMS_Open_File"], a[onclick*="EDMS_Open_File"], img[onclick*="EDMS_Open_File"]';
+  const SEL_EDMS_OPEN = 'input[onclick*="EDMS_Open_File"], a[onclick*="EDMS_Open_File"], img[onclick*="EDMS_Open_File"], a[data-speed-id="docNumber"][data-speed-action="HandleDocument"]';
   const SEL_GDMS_MSG = 'input[onclick*="GDMS_Message"], a[onclick*="GDMS_Message"], img[onclick*="GDMS_Message"]';
 
   // ---------- 限辦日期到期紅黃燈提醒（純視覺，零改動公文資料） ----------
@@ -955,6 +978,12 @@
   function getArchiveCandidates(doc) {
     const out = [];
     for (const tr of doc.querySelectorAll('tr')) {
+      if (tr.querySelector('a[data-speed-id="docNumber"]') && isTainanArchiveRow(tr)) {
+        const meta = rowMeta(tr);
+        if (!meta.docNo) continue;
+        out.push({ tr, tainan: true, docNo: meta.docNo, subject: meta.subject, date: meta.date, commitDate: '', agency: meta.agency, note: '' });
+        continue;
+      }
       const send = tr.querySelector(SEL_GDMS_MSG);
       const ci = colIndex(tr, /^結案方式$/);
       const how = ci >= 0 && tr.cells[ci] ? tr.cells[ci].textContent.trim() : '';
@@ -1162,13 +1191,65 @@
     back.querySelector('.gw-modal-x').addEventListener('click', close);
     back.querySelector('#gw-bm-cancel').addEventListener('click', close);
     back.addEventListener('click', (e) => { if (e.target === back) close(); });
+    let tainanBatchCancelled = false;
+    async function runTainanArchiveBatch(queue) {
+      tainanBatchCancelled = false;
+      const done = [];
+      const skipped = [];
+      const barStopHook = () => {
+        const stopBtn = doc.getElementById('gw-bb-stop');
+        if (stopBtn) stopBtn.addEventListener('click', () => { tainanBatchCancelled = true; });
+      };
+      for (let i = 0; i < queue.length; i++) {
+        if (tainanBatchCancelled) break;
+        const item = queue[i];
+        renderBatchBar(doc, { active: true, paused: false, queue: queue.slice(i), done, current: item.docNo });
+        barStopHook();
+        const hit = getArchiveCandidates(doc).find((c) => c.docNo === item.docNo);
+        if (!hit) {
+          skipped.push(item.docNo);
+          continue;
+        }
+        const res = await archiveTainanRow(doc, hit.tr);
+        if (tainanBatchCancelled) break;
+        if (!res.ok) {
+          const pausedState = { active: true, paused: true, queue: queue.slice(i), done, current: item.docNo, reason: res.msg || '請確認視窗內容' };
+          renderBatchBar(doc, pausedState);
+          const cont = await new Promise((resolve) => {
+            const stopBtn = doc.getElementById('gw-bb-stop');
+            const resBtn = doc.getElementById('gw-bb-resume');
+            if (stopBtn) stopBtn.addEventListener('click', () => { tainanBatchCancelled = true; resolve(false); }, { once: true });
+            if (resBtn) resBtn.addEventListener('click', () => resolve(true), { once: true });
+          });
+          if (!cont) break;
+          done.push(item.docNo);
+        } else {
+          done.push(item.docNo);
+        }
+        // 等待進度條與彈窗關閉，再送下一筆
+        const end = Date.now() + 15000;
+        while (Date.now() < end && doc.querySelector('form#NoteDecisionAndSendArchiveInfo')) {
+          if (tainanBatchCancelled) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        await new Promise((r) => setTimeout(r, 800));
+      }
+      renderBatchBar(doc, null);
+      if (!tainanBatchCancelled) {
+        const tail = skipped.length ? `（另略過 ${skipped.length} 件：${skipped.join('、')}）` : '';
+        showDoneBanner({ ok: true, docNo: '', msg: `批次歸檔完成！共送出 ${done.length} 件決行／決存公文${tail}`, ts: Date.now() });
+      }
+    }
     go.addEventListener('click', async () => {
-      const queue = boxes.filter((cb) => cb.checked).map((cb) => {
-        const c = cands[Number(cb.dataset.i)];
-        return { docNo: c.docNo, subject: c.subject };
-      });
-      if (!queue.length) return;
+      const checked = boxes.filter((cb) => cb.checked).map((cb) => cands[Number(cb.dataset.i)]);
+      if (!checked.length) return;
+      const isTainan = checked.some((c) => c.tainan);
+      const queue = checked.map((c) => ({ docNo: c.docNo, subject: c.subject }));
       close();
+      if (isTainan) {
+        runTainanArchiveBatch(queue);
+        return;
+      }
       await chrome.storage.local.set({ [BATCH_KEY]: { active: true, paused: false, queue, done: [], current: '', reason: '', ts: Date.now(), stepTs: 0 } });
       tickArchiveBatch(doc);
     });
@@ -1176,7 +1257,7 @@
     releaseFocus = trapFocus(back, doc.querySelector('.gw-btn.batch-archive'));
   }
   function placeBatchArchiveBtn(doc) {
-    if (!isCommitList()) return;
+    if (!isCommitList() && !doc.querySelector('a[data-speed-id="docNumber"]')) return;
     const cands = getArchiveCandidates(doc);
     let btn = doc.querySelector('.gw-btn.batch-archive');
     if (!cands.length || (globalThis.GW_UI_BUTTONS && globalThis.GW_UI_BUTTONS.archive === false)) {
@@ -1307,6 +1388,76 @@
     wrap.insertBefore(b, wrap.querySelector('.gw-msg'));
   }
 
+  function isTainanArchiveRow(tr) {
+    const cell = kendoCellByField(tr, 'DecisionDate');
+    if (!cell) return false;
+    return /^(決|決存)$/.test(cleanCellText(cell).replace(/\s+/g, ''));
+  }
+  async function archiveTainanRow(doc, tr) {
+    const docNo = rowMeta(tr).docNo;
+    const msg = tr.querySelector('.gw-msg');
+    const b = tr.querySelector('.gw-btn.archive');
+    const archBtn = doc.querySelector('a[data-speed-id="DecisionArchiveNotes"]');
+    if (!archBtn) {
+      const err = '找不到上方「決行歸檔註記」按鈕';
+      if (msg) msg.textContent = '✗ ' + err;
+      return { ok: false, msg: err };
+    }
+    if (b) { b.disabled = true; b.textContent = '🗄 開啟中…'; }
+    try {
+      // 確保只勾選這一筆，才能觸發 Kendo MVVM 的 SelectSingleRow
+      const grid = tr.closest('.k-grid');
+      if (grid) {
+        for (const cb of grid.querySelectorAll('tbody tr input[type="checkbox"]')) {
+          if (cb.closest('tr') !== tr && cb.checked) cb.click();
+        }
+      }
+      const myCb = tr.querySelector('input[type="checkbox"]');
+      if (myCb && !myCb.checked) myCb.click();
+      // 等待「決行歸檔註記」解除 disabled
+      const end = Date.now() + 3000;
+      while (Date.now() < end) {
+        if (!archBtn.classList.contains('k-state-disabled') && !archBtn.hasAttribute('disabled')) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      archBtn.click();
+      if (msg) msg.textContent = `🗄 ${docNo} 自動填入「單位檔案室(存查)」並送出中…`;
+      const win = doc.defaultView || window;
+      const res = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          win.removeEventListener('message', onDone);
+          resolve({ ok: false, msg: '等候自動送出逾時，請確認視窗內容' });
+        }, 15000);
+        function onDone(ev) {
+          if (ev.source !== win || !ev.data || ev.data.type !== 'GW_TN_ARCHIVE_DONE') return;
+          clearTimeout(timer);
+          win.removeEventListener('message', onDone);
+          resolve(ev.data);
+        }
+        win.addEventListener('message', onDone);
+        win.postMessage({ type: 'GW_TN_ARCHIVE_FILL', docNo }, '*');
+      });
+      if (msg) msg.textContent = res.ok ? `✓ ${docNo} ${res.msg}` : `⚠ ${res.msg}`;
+      return res;
+    } finally {
+      if (b) { b.disabled = false; b.textContent = '🗄 歸檔'; }
+    }
+  }
+  function addTainanArchiveButton(doc, wrap, tr) {
+    if (wrap.querySelector('.gw-btn.archive')) return;
+    const b = doc.createElement('button');
+    b.type = 'button';
+    b.className = 'gw-btn archive';
+    b.textContent = '🗄 歸檔';
+    b.title = '決行／決存公文：自動選取此列、填入「單位檔案室(存查)」並送出歸檔';
+    b.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (b.disabled) return;
+      await archiveTainanRow(doc, tr);
+    });
+    wrap.insertBefore(b, wrap.querySelector('.gw-msg'));
+  }
   // ---------- 決行公文：🗄 歸檔（存查公文一鍵送檔管人員） ----------
   // 流程（公文系統自己的步驟，擴充功能只是代按）：
   //   傳送至下一關 → 「送下一關(存查歸檔)」確認窗按確定 → 公文製作（決行模式）→ 傳送歸檔 → 線上簽核傳送按確定
@@ -1314,10 +1465,17 @@
   const isCommitList = () => /USER_LIST_WORK_Commit/i.test(location.pathname);
   function colIndex(tr, re) {
     const table = tr.closest('table');
-    if (!table) return -1;
-    // 只看「同一個 table」的直屬標題列，絕不誤抓外層或內層巢狀表格的欄位索引
-    const head = [...table.querySelectorAll('tr')].find((r) => r.closest('table') === table && [...r.cells].some((c) => c.closest('table') === table && re.test(c.textContent.trim())));
-    return head ? [...head.cells].findIndex((c) => re.test(c.textContent.trim())) : -1;
+    if (table) {
+      // 只看「同一個 table」的直屬標題列，絕不誤抓外層或內層巢狀表格的欄位索引
+      const head = [...table.querySelectorAll('tr')].find((r) => r.closest('table') === table && [...r.cells].some((c) => c.closest('table') === table && re.test(c.textContent.trim())));
+      if (head) return [...head.cells].findIndex((c) => re.test(c.textContent.trim()));
+    }
+    const grid = tr.closest('.k-grid');
+    const kHead = grid && grid.querySelector('.k-grid-header thead tr');
+    if (kHead) {
+      return [...kHead.cells].findIndex((c) => re.test((c.getAttribute('data-title') || c.textContent || '').trim()));
+    }
+    return -1;
   }
   function addArchiveButton(doc, wrap, tr) {
     if (wrap.querySelector('.gw-btn.archive')) return;
@@ -1396,6 +1554,64 @@
       if (mainTab) addSignButton(doc, wrap, tr, false);
       if (reviewTab) addSignButton(doc, wrap, tr, true);
       if (commitList) addArchiveButton(doc, wrap, tr);
+    }
+    // 台南 SPEED (Kendo UI Grid)：在「公文文號」前插入獨立欄位放按鈕（送校網／存檔／轉寄暫時略過）
+    const ensureTainanCol = (grid) => {
+      if (!grid) return;
+      const headDocTh = grid.querySelector('.k-grid-header thead th[data-field="DocNumber"]');
+      if (headDocTh && !grid.querySelector('.k-grid-header thead th[data-gw-col="1"]')) {
+        const idx = [...headDocTh.parentElement.children].indexOf(headDocTh);
+        const headColgroup = grid.querySelector('.k-grid-header colgroup');
+        if (headColgroup && !headColgroup.querySelector('col[data-gw-col="1"]') && headColgroup.children[idx]) {
+          const col = doc.createElement('col');
+          col.setAttribute('data-gw-col', '1');
+          col.style.width = '125px';
+          headColgroup.insertBefore(col, headColgroup.children[idx]);
+        }
+        const th = doc.createElement('th');
+        th.scope = 'col';
+        th.setAttribute('role', 'columnheader');
+        th.setAttribute('data-gw-col', '1');
+        th.className = 'k-header';
+        th.style.textAlign = 'center';
+        th.textContent = '小幫手';
+        headDocTh.parentElement.insertBefore(th, headDocTh);
+        const contentColgroup = grid.querySelector('.k-grid-content colgroup');
+        if (contentColgroup && !contentColgroup.querySelector('col[data-gw-col="1"]') && contentColgroup.children[idx]) {
+          const cCol = doc.createElement('col');
+          cCol.setAttribute('data-gw-col', '1');
+          cCol.style.width = '125px';
+          contentColgroup.insertBefore(cCol, contentColgroup.children[idx]);
+        }
+      }
+    };
+    for (const a of doc.querySelectorAll('a[data-speed-id="docNumber"]')) {
+      const tr = a.closest('tr');
+      if (!tr) continue;
+      const grid = tr.closest('.k-grid');
+      ensureTainanCol(grid);
+      if (!tr.dataset.gwDone) {
+        tr.dataset.gwDone = '1';
+        const numCell = a.closest('td');
+        const wrap = makeButtons(doc, null, { skipFileActions: true });
+        if (numCell && numCell.parentElement) {
+          let actionCell = tr.querySelector('td[data-gw-col="1"]');
+          if (!actionCell) {
+            actionCell = doc.createElement('td');
+            actionCell.className = 'gw-action-cell';
+            actionCell.setAttribute('role', 'gridcell');
+            actionCell.setAttribute('data-gw-col', '1');
+            numCell.parentElement.insertBefore(actionCell, numCell);
+          }
+          actionCell.appendChild(wrap);
+        } else {
+          tr.appendChild(wrap);
+        }
+      }
+      const wrap = tr.querySelector('.gw-btns');
+      if (!wrap) continue;
+      if (isTainanArchiveRow(tr)) addTainanArchiveButton(doc, wrap, tr);
+      else addSignButton(doc, wrap, tr, false);
     }
     markDueDates(doc);
     placeToggle(doc);

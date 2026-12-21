@@ -108,7 +108,7 @@
       const s = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
       const p = new URL(s);
       if (p.protocol !== 'https:' && p.protocol !== 'http:') return null;
-      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.tyc\.edu\.tw$/i.test(p.hostname)) return null;
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.tn\.edu\.tw$/i.test(p.hostname)) return null;
       if (/\/modules\/school\//i.test(p.pathname) && /op=school_content_create/i.test(p.search)) {
         const t = (p.searchParams.get('type') || '').toLowerCase();
         if (!t || t === 'news') return `https://${p.host}${p.pathname}${p.search}`;
@@ -127,11 +127,11 @@
     if (cur && norm) {
       h.textContent = `已指定校網：${shortSchoolUrl(cur)}（點下方「儲存並套用」生效，送校網時會自動開啟新增公告頁）`;
     } else if (cur && !norm) {
-      h.textContent = '請輸入桃園市學校的 *.tyc.edu.tw 網址（例如 https://www.ltes.tyc.edu.tw），或先留空。';
+      h.textContent = '請輸入桃園市學校的 *.tn.edu.tw 網址（例如 https://www.staes.tn.edu.tw），或先留空。';
     } else if (fallback) {
       h.textContent = `目前留空，按「📤 送校網」會使用${autoCreateUrl ? '上次自動記住的校網' : '本版預設校網'}：${shortSchoolUrl(fallback)}`;
     } else {
-      h.textContent = '只要貼上貴校首頁網址（如 https://www.ltes.tyc.edu.tw）就好，不用貼後面一長串公告網址；若貴校不是桃園市 XOOPS 校網可留空，不影響簽辦、存檔與歸檔。';
+      h.textContent = '只要貼上貴校首頁網址（如 https://www.staes.tn.edu.tw）就好，不用貼後面一長串公告網址；若貴校不是桃園市 XOOPS 校網可留空，不影響簽辦、存檔與歸檔。';
     }
   }
 
@@ -158,7 +158,7 @@
     box.textContent = '';
     const n = cfg.classes.length;
     cfg.classes.forEach((c, i) => {
-      const move = (d) => { const j = i + d; [cfg.classes[i], cfg.classes[j]] = [cfg.classes[j], cfg.classes[i]]; renderClasses(); touch(); box.children[j].querySelector('input').focus(); };
+      const move = (d) => { const j = i + d;[cfg.classes[i], cfg.classes[j]] = [cfg.classes[j], cfg.classes[i]]; renderClasses(); touch(); box.children[j].querySelector('input').focus(); };
       const cls = el('input', { type: 'text', value: c.cls, inputmode: 'numeric', placeholder: '例如 019', 'aria-label': `第 ${i + 1} 個檔號`, oninput: (e) => { c.cls = e.target.value.trim(); e.target.classList.remove('bad'); touch(); } });
       const name = el('input', { type: 'text', value: c.name, placeholder: '例如 綜合業務', 'aria-label': `第 ${i + 1} 個檔號名稱`, oninput: (e) => { c.name = e.target.value; touch(); } });
       const caseNo = el('input', { type: 'text', value: c.caseNo || '01', placeholder: '01 或 1', inputmode: 'numeric', 'aria-label': `第 ${i + 1} 個案次號`, oninput: (e) => { c.caseNo = e.target.value.trim(); touch(); } });
@@ -179,7 +179,7 @@
     box.textContent = '';
     cfg.templates.forEach((t, i) => {
       const n = cfg.templates.length;
-      const move = (d) => { const j = i + d; [cfg.templates[i], cfg.templates[j]] = [cfg.templates[j], cfg.templates[i]]; renderTemplates(); touch(); box.children[j].querySelector('input').focus(); };
+      const move = (d) => { const j = i + d;[cfg.templates[i], cfg.templates[j]] = [cfg.templates[j], cfg.templates[i]]; renderTemplates(); touch(); box.children[j].querySelector('input').focus(); };
       const label = el('input', { type: 'text', value: t.label, placeholder: '例如：網路公告周知', oninput: (e) => { t.label = e.target.value; e.target.classList.remove('bad'); touch(); } });
       const text = el('textarea', { placeholder: '例如：網路公告周知，請各班導師協助宣導', oninput: (e) => { t.text = e.target.value; e.target.classList.remove('bad'); touch(); } });
       text.value = t.text || '';
@@ -224,26 +224,28 @@
           ]));
         });
       };
-      const chk = el('input', { type: 'checkbox', checked: on, onchange: (e) => {
-        const v = e.target.checked;
-        co.classList.toggle('off', !v);
-        if (v) {
-          if (!t.coUnits.length) t.coUnits.push({ unit: '', parent: '' });
-          // 有會辦時預設自動切換成「第一層決行」，避免老師忘記改層級（之後仍可手動調整）
-          if (t.level !== '第一層決行') {
-            t.level = '第一層決行';
-            level.value = '第一層決行';
+      const chk = el('input', {
+        type: 'checkbox', checked: on, onchange: (e) => {
+          const v = e.target.checked;
+          co.classList.toggle('off', !v);
+          if (v) {
+            if (!t.coUnits.length) t.coUnits.push({ unit: '', parent: '' });
+            // 有會辦時預設自動切換成「第一層決行」，避免老師忘記改層級（之後仍可手動調整）
+            if (t.level !== '第一層決行') {
+              t.level = '第一層決行';
+              level.value = '第一層決行';
+            }
+            renderCoRows();
+            const firstInput = coRows.querySelector('input');
+            if (firstInput) firstInput.focus();
+          } else {
+            t.coUnits = [];
+            syncFirstCo();
+            renderCoRows();
           }
-          renderCoRows();
-          const firstInput = coRows.querySelector('input');
-          if (firstInput) firstInput.focus();
-        } else {
-          t.coUnits = [];
-          syncFirstCo();
-          renderCoRows();
+          touch();
         }
-        touch();
-      } });
+      });
       const addCo = el('button', {
         type: 'button', class: 'btn sm', text: '＋ 新增會辦對象',
         onclick: () => {
@@ -534,7 +536,7 @@
         if (fix) applyFix(fix);
       }
       if (ch.needCreateUrlHint && ch.needCreateUrlHint.newValue) {
-        chrome.storage.local.remove('needCreateUrlHint').catch(() => {});
+        chrome.storage.local.remove('needCreateUrlHint').catch(() => { });
         showUrlNeeded();
       }
     });
@@ -1281,7 +1283,7 @@
         const { needCreateUrlHint } = await chrome.storage.local.get('needCreateUrlHint');
         if (needCreateUrlHint && Date.now() - needCreateUrlHint < 60000) {
           needUrl = true;
-          chrome.storage.local.remove('needCreateUrlHint').catch(() => {});
+          chrome.storage.local.remove('needCreateUrlHint').catch(() => { });
           showUrlNeeded();
         }
       } catch (e) { /* ignore */ }
