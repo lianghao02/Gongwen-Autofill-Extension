@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>公文欄位側錄器</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 390px;
+      margin: 0;
+      padding: 12px;
+      font: 13px/1.45 "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+      color: #1f2328;
+      background: #f6f8fa;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: #e5e7eb;
+      color: #374151;
+    }
+    .badge.rec {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .sec-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #4b5563;
+      margin: 0 0 6px;
+    }
+    .row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .row:last-child { margin-bottom: 0; }
+    input[type="text"], select {
+      flex: 1;
+      padding: 5px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #fff;
+    }
+    button {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #1f2328;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { background: #f1f5f9; }
+    button.primary {
+      background: #d93025;
+      border-color: #d93025;
+      color: #fff;
+      font-weight: 700;
+    }
+    button.primary:hover { background: #b91c1c; }
+    button.stop {
+      background: #374151;
+      border-color: #374151;
+      color: #fff;
+      font-weight: 700;
+    }
+    button.blue {
+      background: #1a73e8;
+      border-color: #1a73e8;
+      color: #fff;
+    }
+    button.blue:hover { background: #1557b0; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+    }
+    .chip button {
+      border: none;
+      background: transparent;
+      color: #1d4ed8;
+      padding: 0 2px;
+      font-weight: 700;
+    }
+    .hint {
+      font-size: 11px;
+      color: #6b7280;
+      margin: 4px 0 0;
+    }
+    .privacy-note {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11px;
+      margin-bottom: 10px;
+    }
+    .log-preview {
+      max-height: 145px;
+      overflow: auto;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 8px;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .status-msg {
+      min-height: 16px;
+      font-size: 11px;
+      color: #0f766e;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <h1>
+    <span>🔍 公文欄位側錄器</span>
+    <span id="statusBadge" class="badge">待命中</span>
+  </h1>
+
+  <div class="privacy-note">
+    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，絕不記錄真實輸入文字、密碼／PIN、文號數字或 URL 參數值。
+  </div>
+
+  <div class="card">
+    <div class="sec-title">1. 白名單網域（僅在這些網域生效）</div>
+    <div class="row">
+      <button id="btnAddCurrent" type="button">＋ 加入目前網域</button>
+      <button id="btnAddWildcard" type="button">＋ 加入同系子網域</button>
+    </div>
+    <div class="row">
+      <input id="hostInput" type="text" placeholder="手動輸入網域，例：odm.xxx.gov.tw 或 *.xxx.gov.tw" />
+      <button id="btnAddManual" type="button">新增</button>
+    </div>
+    <div id="hostChips" class="chips"></div>
+    <div id="currentHostHint" class="hint">目前分頁網域：偵測中…</div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title">2. 側錄控制與流程標籤</div>
+    <div class="row">
+      <select id="tagSelect">
+        <option value="填寫：簽">填寫：簽</option>
+        <option value="填寫：函 / 函稿">填寫：函 / 函稿</option>
+        <option value="檔號 / 文號 / 受文者 / 附件">檔號 / 文號 / 受文者 / 附件</option>
+        <option value="列印（函／函稿／簽）">列印（函／函稿／簽）</option>
+        <option value="專案展期">專案展期</option>
+        <option value="其他">其他</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="btnToggleRec" type="button" class="primary" style="flex:1;">🔴 開始側錄</button>
+      <button id="btnSnapshot" type="button" class="blue">📸 掃描畫面表單</button>
+    </div>
+    <div class="hint">提示：進入「簽／函編輯頁、列印彈窗、專案展期視窗」時，按一下「📸 掃描畫面表單」可一次抓齊整頁欄位與框架。</div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title">3. 已側錄紀錄（<span id="eventCount">0</span> 筆）</div>
+    <div class="row">
+      <button id="btnCopy" type="button" class="blue" style="flex:1;">📋 複製去識別化 JSON</button>
+      <button id="btnDownload" type="button">💾 下載 JSON</button>
+      <button id="btnClear" type="button">🗑 清空</button>
+    </div>
+    <div id="statusMsg" class="status-msg"></div>
+    <div id="logPreview" class="log-preview">尚無側錄紀錄。</div>
+  </div>
+
+  <script src="sanitizer.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -11,3 +11,6 @@ extension-office/native/*.json
 
 test/out/
 private/
+local-trace*.json
+gongwen-dom-trace-*.json
+
