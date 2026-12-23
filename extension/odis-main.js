@@ -43,12 +43,14 @@
     const adYear = rawYear < 1911 ? rawYear + 1911 : rawYear;
     const dt = new Date(adYear, month - 1, day);
     dt.setFullYear(adYear);
+    // 嚴格驗證未發生月底自動進位（例如拒絕 115/02/31 變 3 月）
+    if (dt.getFullYear() !== adYear || dt.getMonth() !== month - 1 || dt.getDate() !== day) return null;
     return dt;
   }
 
   function computeTargetDate(days = 7, baseDate = new Date()) {
     const n = Number(days);
-    const add = Number.isFinite(n) && n >= 0 && n <= 180 ? Math.round(n) : 7;
+    const add = Number.isFinite(n) ? Math.min(180, Math.max(0, Math.round(n))) : 7;
     const d = new Date(baseDate.getTime() + add * 86400000);
     return {
       days: add,
@@ -74,9 +76,30 @@
   }
 
   function hasPinGuard(doc) {
-    const pw = [...doc.querySelectorAll('input[type="password"]')].find((el) => isVisible(el));
-    if (pw) return '偵測到密碼或自然人憑證 PIN 碼輸入框，已依安全護欄中止自動填入。';
-    return '';
+    const visited = new Set();
+    const scanDoc = (d, depth) => {
+      if (!d || depth > 5 || visited.has(d)) return '';
+      visited.add(d);
+      try {
+        const title = String(d.title || '');
+        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(title)) {
+          return '偵測到憑證簽章視窗，已依安全護欄中止自動填入，請人工親自操作。';
+        }
+        const pw = [...(d.querySelectorAll ? d.querySelectorAll('input[type="password"]') : [])].find((el) => isVisible(el));
+        if (pw) return '偵測到密碼或自然人憑證 PIN 碼輸入框，已依安全護欄中止自動填入。';
+        const win = d.defaultView;
+        const len = (win && win.frames) ? win.frames.length : 0;
+        for (let i = 0; i < len; i++) {
+          try {
+            const sub = win.frames[i] && win.frames[i].document;
+            const hit = scanDoc(sub, depth + 1);
+            if (hit) return hit;
+          } catch (e) { /* 跨網域略過 */ }
+        }
+      } catch (e) { /* ignore */ }
+      return '';
+    };
+    return scanDoc(doc, 0);
   }
 
   function setFieldValue(el, val) {
@@ -132,7 +155,13 @@
     if ($ && typeof $(sel).data === 'function') {
       const ddl = $(sel).data('kendoDropDownList');
       if (ddl && ddl.dataSource) {
-        const items = typeof ddl.dataSource.data === 'function' ? ddl.dataSource.data() : [];
+        // 若非同步清單尚未載入完成，短暫等待最多 1.5 秒
+        const waitEnd = Date.now() + 1500;
+        let items = typeof ddl.dataSource.data === 'function' ? ddl.dataSource.data() : [];
+        while ((!items || !items.length) && Date.now() < waitEnd) {
+          await sleep(120);
+          items = typeof ddl.dataSource.data === 'function' ? ddl.dataSource.data() : [];
+        }
         let matchedIdx = -1;
         let matchedText = '';
         for (let i = 0; i < items.length; i++) {
@@ -307,22 +336,32 @@
     }
 
     // 2. 擬修正列管管制（#ApplyMonitorItem）
+    const deadlineEl = doc.getElementById('ApplicationDeadline');
+    const prevDeadline = String((deadlineEl && deadlineEl.value) || '').trim();
     if (payload.monitorItemKeyword) {
       const picked = await selectMonitorItem(doc, payload.monitorItemKeyword);
       if (picked) {
         filled.push(`列管項目「${picked}」`);
-        await sleep(320); // 等系統自動帶算 #ApplicationDays / #ApplicationDeadline
+        // 輪詢等待系統重新帶算變更後限辦日期（最多 1.5 秒），避免內網稍慢讀到舊日期
+        const waitEnd = Date.now() + 1500;
+        while (deadlineEl && Date.now() < waitEnd) {
+          const curVal = String(deadlineEl.value || '').trim();
+          if (curVal && curVal !== prevDeadline) break;
+          await sleep(120);
+        }
+        await sleep(150);
       }
     }
 
     // 3. 變更後限辦天數／日期（若使用者有指定 > 0 天數才覆寫；否則沿用系統帶出值）
     const customDays = Number(payload.days || 0);
     const daysEl = doc.getElementById('ApplicationDays');
-    const deadlineEl = doc.getElementById('ApplicationDeadline');
+    const win = doc.defaultView || (IS_BROWSER ? window : null);
+    const $ = win && (win.jQuery || win.$);
     if (Number.isFinite(customDays) && customDays > 0) {
       const target = computeTargetDate(customDays, now);
       if (daysEl) setFieldValue(daysEl, String(target.days));
-      if (deadlineEl) setFieldValue(deadlineEl, target.rocSlash);
+      if (deadlineEl) setDatePickerValue(deadlineEl, target.rocSlash, parseRocSlashToDate(target.rocSlash), $);
       filled.push(`變更後限辦 ${target.days} 天（${target.rocSlash}）`);
     }
 
@@ -380,21 +419,21 @@
 
     if (mode === 'print') {
       const printBtn = doc.getElementById('Ribbon_T0G0I0');
-      if (!printBtn) return { ok: false, error: '找不到報表列印按鈕（#Ribbon_T0G0I0）' };
+      if (!printBtn) return { ok: false, error: '找不到報表列印按鈕，請確認展期單預覽畫面已完全載入。' };
       highlightGuard(doc, printBtn, '🔒 請親自點擊紅框「列印」圖示（若 Chrome 沒跳出列印視窗，請改用右側「匯出 PDF」按鈕）。');
-      return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已紅框標示報表列印鈕（#Ribbon_T0G0I0）' };
+      return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已紅框標示報表列印按鈕' };
     }
 
-    // Chrome 專用解法：展開「儲存至檔案」選單並紅框高亮「PDF」（絕不自動強制觸發多次下載，讓使用者點一下即下載並列印）
+    // Chrome 專用解法：展開「儲存至檔案」選單並紅框高亮「PDF」（讓使用者點一下即下載並列印）
     const saveMenu = doc.getElementById('Ribbon_T0G1I0');
-    if (!saveMenu) return { ok: false, error: '找不到報表「儲存至檔案」按鈕（#Ribbon_T0G1I0）' };
+    if (!saveMenu) return { ok: false, error: '找不到報表「儲存至檔案」按鈕，請確認展期單預覽畫面已完全載入。' };
     saveMenu.click();
     await sleep(220);
 
     const pdfItem = doc.getElementById('Ribbon_PM_DXI0_T')
       || [...doc.querySelectorAll('span, a, li')].find((el) => isVisible(el) && /^PDF$/i.test(String(el.textContent || '').trim()));
     if (pdfItem) {
-      highlightGuard(doc, pdfItem, '🔒 已展開「儲存至檔案」，請點紅框「PDF」下載展期單後直接列印（繞開 Chrome 無法直接印 DevExpress 報表問題）。');
+      highlightGuard(doc, pdfItem, '🔒 已展開「儲存至檔案」，請點紅框「PDF」下載展期單後直接列印。');
       return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已展開「儲存至檔案」並標示 PDF 選項' };
     }
 
@@ -403,14 +442,36 @@
   }
 
   if (IS_BROWSER) {
+    let busy = false;
+    const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
+      ? window.location.origin
+      : '*';
+
     window.addEventListener('message', async (ev) => {
       if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
-      if (ev.data.type === 'GW_SPEED30_EXT_FILL') {
-        const res = await fillExtensionModal(ev.data.payload || {}, document);
-        window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId: ev.data.reqId, ...res }, '*');
-      } else if (ev.data.type === 'GW_SPEED30_REPORT_ASSIST') {
-        const res = await assistReportViewer(ev.data.mode || 'pdf', document);
-        window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId: ev.data.reqId, ...res }, '*');
+      if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
+      const { type, reqId, payload } = ev.data;
+      if (type !== 'GW_SPEED30_EXT_FILL' && type !== 'GW_SPEED30_REPORT_ASSIST') return;
+
+      const reply = (res) => {
+        window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
+      };
+
+      if (busy) {
+        reply({ ok: false, error: '目前已有展期或報表作業執行中，請稍候再試。' });
+        return;
+      }
+
+      busy = true;
+      try {
+        const res = type === 'GW_SPEED30_EXT_FILL'
+          ? await fillExtensionModal(payload || {}, document)
+          : await assistReportViewer((payload && payload.mode) || ev.data.mode || 'pdf', document);
+        reply(res);
+      } catch (err) {
+        reply({ ok: false, error: String(err && err.message || err) });
+      } finally {
+        busy = false;
       }
     });
   }
@@ -423,7 +484,6 @@
     fillExtensionModal,
     assistReportViewer,
   };
-  root.GW_SPEED30_ENGINE = exported;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exported;
   }

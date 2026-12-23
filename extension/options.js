@@ -168,6 +168,7 @@
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = `tpl-pill${pos === activePos ? ' is-active' : ''}`;
+      pill.setAttribute('aria-pressed', pos === activePos ? 'true' : 'false');
       pill.dataset.tplId = item.id;
       const idxSpan = document.createElement('span');
       idxSpan.className = 'tpl-pill-idx';
@@ -320,6 +321,7 @@
           all.splice(activeGlobalIdx + 1, 0, copy);
           selectedIdByKind[docKind] = copy.id;
         } else if (act === 'del') {
+          if (!window.confirm(`確定要刪除範本「${tpl.label || '未命名範本'}」嗎？`)) return;
           all.splice(activeGlobalIdx, 1);
           selectedIdByKind[docKind] = '';
         }
@@ -337,12 +339,19 @@
   }
 
   function addTemplate(docKind) {
+    if (!draftConfig) return;
     const cnt = draftConfig.templates.filter((t) => (docKind === '簽' ? t.docKind === '簽' : t.docKind !== '簽')).length + 1;
     const item = makeNewTemplate(docKind, cnt);
     draftConfig.templates.push(item);
     selectedIdByKind[docKind] = item.id;
     renderTemplates();
     markDirty(`● 已新增「${docKind === '簽' ? '簽' : '函／函稿'}」範本（請填寫後按儲存）`);
+    const container = docKind === '簽' ? signListEl : letterListEl;
+    const nameInput = container && container.querySelector('input[data-k="label"]');
+    if (nameInput) {
+      nameInput.focus();
+      if (typeof nameInput.select === 'function') nameInput.select();
+    }
   }
 
   function renderAll() {
@@ -363,20 +372,23 @@
   }
 
   function collectDraft() {
+    const base = draftConfig || store.getConfig();
     return store.normalizeConfig({
-      ...draftConfig,
+      ...base,
       profile: {
+        ...(base.profile || {}),
         unit: $('prof-unit').value,
         title: $('prof-title').value,
       },
       printPrefs: {
+        ...(base.printPrefs || {}),
         printerKeyword: $('print-keyword').value,
         duplexMode: $('print-duplex-mode').value,
         duplex: $('print-duplex-mode').value !== 'simplex',
         autoPrint: $('print-auto').checked,
-        autoClosePreview: true,
       },
       extensionPrefs: {
+        ...(base.extensionPrefs || {}),
         monitorItemKeyword: $('ext-monitor').value,
         reasonCode: $('ext-reason-code').value,
         defaultDays: Number($('ext-days').value),
@@ -387,6 +399,7 @@
   }
 
   async function saveAll() {
+    if (!draftConfig) return;
     try {
       draftConfig = await store.saveConfig(collectDraft());
       renderAll();
@@ -436,6 +449,7 @@
   });
 
   $('btn-export').addEventListener('click', () => {
+    if (!draftConfig) return;
     const data = collectDraft();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -444,7 +458,11 @@
     a.download = `gongwen-templates-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMsg('✓ 已匯出純本機設定備份 JSON', 'ok');
+    if (isDirty) {
+      setMsg('✓ 已匯出備份（仍有尚未儲存的變更，記得按儲存）', 'dirty');
+    } else {
+      setMsg('✓ 已匯出純本機設定備份 JSON', 'ok');
+    }
   });
 
   $('btn-import').addEventListener('click', () => $('import-file').click());
@@ -455,6 +473,13 @@
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
+      const check = store.validateImportConfig(parsed);
+      if (!check.ok) {
+        setMsg(`✗ 匯入失敗：${check.error}`, 'err');
+        return;
+      }
+      const cnt = Array.isArray(parsed.templates) ? parsed.templates.length : '預設';
+      if (!window.confirm(`確定要匯入這份備份檔（含 ${cnt} 組範本）並覆蓋現有設定嗎？`)) return;
       draftConfig = await store.saveConfig(parsed);
       selectedIdByKind['簽'] = '';
       selectedIdByKind['函'] = '';
@@ -466,12 +491,31 @@
   });
 
   $('btn-reset').addEventListener('click', async () => {
+    if (!draftConfig) return;
     if (!window.confirm('確定要重設為預設範例設定？您目前的自訂範本將被覆蓋（建議先匯出備份）。')) return;
-    draftConfig = await store.saveConfig(store.normalizeConfig(null));
-    selectedIdByKind['簽'] = '';
-    selectedIdByKind['函'] = '';
+    try {
+      draftConfig = await store.saveConfig(store.normalizeConfig(null));
+      selectedIdByKind['簽'] = '';
+      selectedIdByKind['函'] = '';
+      renderAll();
+      clearDirty('✓ 已重設為預設範例設定');
+    } catch (err) {
+      setMsg(`✗ 重設失敗：${err.message}`, 'err');
+    }
+  });
+
+  // 未儲存離開防呆提醒
+  window.addEventListener('beforeunload', (ev) => {
+    if (!isDirty) return;
+    ev.preventDefault();
+    ev.returnValue = '';
+  });
+
+  // 跨分頁同步：若本頁未處於未儲存編輯狀態，自動同步他頁設定變更
+  globalThis.addEventListener('gw-config-changed', () => {
+    if (isDirty) return;
+    draftConfig = JSON.parse(JSON.stringify(store.getConfig()));
     renderAll();
-    clearDirty('✓ 已重設為預設範例設定');
   });
 
   // 初始載入

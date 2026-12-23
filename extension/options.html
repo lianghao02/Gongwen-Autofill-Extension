@@ -580,13 +580,11 @@
     justify-items: center;
   }
 
-  /* ===== RWD：窄螢幕改為頂部橫向導航 ===== */
+  /* ===== RWD：窄螢幕改為頂部橫向導航（960px 以下即切換，避免頂欄換行遮擋側欄） ===== */
   @media (max-width: 960px) {
     .grid-sign-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid-letter-1, .grid-letter-2, .grid-ext-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
-  @media (max-width: 820px) {
     .shell {
       grid-template-columns: 1fr;
       padding: 12px 12px 24px;
@@ -607,9 +605,11 @@
       font-size: 13px;
     }
     .nav-meta { display: none; }
-    .grid-2 { grid-template-columns: 1fr; }
     .topbar-inner { padding: 8px 12px; }
     #save-msg { max-width: none; text-align: left; }
+  }
+  @media (max-width: 720px) {
+    .grid-2 { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -701,9 +701,9 @@
         <div class="grid-2">
           <label class="f">預設印表機名稱關鍵字
             <input type="text" id="print-keyword" placeholder="例如：SHARP（留空則維持系統預設）">
-            <small>不區分大小寫模糊比對 <code>#elmPrinter</code> 下拉清單；若有填關鍵字但找不到相符印表機，將自動停手不亂印。</small>
+            <small>不區分大小寫模糊比對列印視窗的印表機清單；若有填關鍵字但找不到相符印表機，將自動停手不亂印。</small>
           </label>
-          <label class="f">單／雙面列印規則（<code>#elmDuplex</code>）
+          <label class="f">單／雙面列印規則
             <select id="print-duplex-mode">
               <option value="auto">依頁數自動：1 頁單面／2 頁以上雙面（推薦）</option>
               <option value="duplex">永遠雙面列印</option>
@@ -734,9 +734,9 @@
         <div class="grid-ext-top">
           <label class="f">擬修正列管項目關鍵字
             <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
-            <small>比對 <code>#ApplyMonitorItem</code> 下拉清單。</small>
+            <small>比對表單上的列管項目下拉選單。</small>
           </label>
-          <label class="f">預設事由勾選（<code>#Reasons</code>）
+          <label class="f">預設事由勾選
             <select id="ext-reason-code">
               <option value="Reasons1">因涉及政策，需核定後始可核辦</option>
               <option value="Reasons2">因涉法令釋疑，尚需協商之案件</option>
@@ -744,7 +744,7 @@
               <option value="Reasons4">需經會議審定後始可核辦之案件</option>
               <option value="Reasons5">需深入調查，研究之計畫</option>
               <option value="Reasons6">需彙集其他機關表示意見之案件</option>
-              <option value="ReasonsZ">其他（#ReasonsZ）</option>
+              <option value="ReasonsZ">其他</option>
             </select>
           </label>
           <label class="f">自訂展期天數
@@ -761,7 +761,7 @@
             </span>
           </span>
           <input type="text" id="ext-work-tpl" placeholder="{主旨}">
-          <small><code>{主旨}</code> 會自動帶入該筆公文的 <code>#Subject</code> 主旨；起日帶今日、迄日帶變更後限辦日。</small>
+          <small><code>{主旨}</code> 會自動帶入該筆公文主旨（無主旨時自動改帶申請原因）；起日帶今日、迄日帶變更後限辦日。</small>
         </label>
 
         <label class="f">常用申請原因（每行一組，供快速切換）
@@ -803,12 +803,12 @@
       </div>
 
       <div class="sub-section">
-        <h3>3. 最保守安全護欄（強制啟用）</h3>
+        <h3>3. 安全護欄說明</h3>
         <ul class="guard-list">
-          <li><strong>純本機運行</strong>：所有範本與設定僅存於此電腦之 <code>chrome.storage.local</code>，零外部連線、零外部 AI。</li>
+          <li><strong>純本機運行</strong>：所有範本與設定僅存於本機瀏覽器，零外部連線、零外部 AI。</li>
           <li><strong>網域嚴格鎖定</strong>：僅於 <code>https://edoc.tnpd.gov.tw/*</code> 啟用，不讀取其他網頁。</li>
-          <li><strong>不碰自然人憑證 PIN 碼</strong>：偵測到密碼或憑證輸入框立即中止。</li>
-          <li><strong>最終決定權留給承辦人</strong>：絕不自動取公文號、不上傳陳核、不直接送印或送出展期，皆停在最後確定鈕前以紅框提示。</li>
+          <li><strong>不碰自然人憑證 PIN 碼</strong>：偵測到密碼或憑證簽章視窗立即中止所有操作。</li>
+          <li><strong>關鍵送出由承辦人把關</strong>：絕不自動取公文號、不上傳陳核或送出展期；一鍵列印可依需求開關自動送印，且遇文稿不符、頁數不明或指定印表機未命中時一律強制紅框停手。</li>
         </ul>
       </div>
     </section>

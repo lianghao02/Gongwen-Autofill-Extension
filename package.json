@@ -1,18 +1,17 @@
 {
-    "version":  "1.0.0",
-    "name":  "gongwen-autofill",
-    "description":  "?祆? PDF ?芸?憛怠?喲????∠雯?砍?",
-    "scripts":  {
-                    "test":  "node test/test-parser.js samples/376439638X_1150008525_print.pdf samples/376439638X_1150008525_ATTACH1.pdf",
-                    "test:a11y":  "node test/a11y-axe.js samples/376439638X_1150008525_print.pdf samples/376439638X_1150008525_ATTACH1.pdf"
-                },
-    "devDependencies":  {
-                            "axe-core":  "^4.10.2",
-                            "jsdom":  "^25.0.1",
-                            "pdfjs-dist":  "3.11.174"
-                        },
-    "overrides":  {
-                    "tar":  "^8.0.0"
-                },
-    "private":  true
+  "name": "gongwen-autofill-extension",
+  "version": "2.1.0",
+  "private": true,
+  "description": "SPEED30／DocNet 公文系統純本機輔助擴充功能（簽／函範本填入、智慧頁數單雙面一鍵列印、專案展期輔助）",
+  "scripts": {
+    "test": "node test/docnet-core.js && node test/recorder-sanitizer.js"
+  },
+  "devDependencies": {
+    "axe-core": "^4.10.2",
+    "jsdom": "^25.0.1",
+    "pdfjs-dist": "3.11.174"
+  },
+  "overrides": {
+    "tar": "^8.0.0"
+  }
 }

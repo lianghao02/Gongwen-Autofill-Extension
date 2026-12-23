@@ -147,7 +147,8 @@
   function normalizeConfig(raw) {
     const def = (EDITION.defaults && typeof EDITION.defaults === 'object') ? EDITION.defaults : {};
     const src = (raw && typeof raw === 'object') ? raw : {};
-    const rawTpls = Array.isArray(src.templates) && src.templates.length
+    const hasExplicitTemplates = Array.isArray(src.templates);
+    const rawTpls = hasExplicitTemplates
       ? src.templates
       : (Array.isArray(def.templates) ? def.templates : []);
     const templates = rawTpls
@@ -161,11 +162,28 @@
         unit: cleanStr(profileSrc.unit, 80),
         title: cleanStr(profileSrc.title, 80),
       },
-      templates: templates.length ? templates : (def.templates || []).map((t, i) => normalizeTemplate(t, i)),
+      templates: hasExplicitTemplates
+        ? templates
+        : (templates.length ? templates : (def.templates || []).map((t, i) => normalizeTemplate(t, i))),
       printPrefs: normalizePrintPrefs(src.printPrefs || def.printPrefs),
       extensionPrefs: normalizeExtensionPrefs(src.extensionPrefs || def.extensionPrefs),
       updatedAt: cleanStr(src.updatedAt, 40) || '',
     };
+  }
+
+  function validateImportConfig(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: '設定檔根層必須為 JSON 物件' };
+    }
+    const hasTemplates = Array.isArray(parsed.templates);
+    const hasKnownSection = !!(parsed.printPrefs || parsed.extensionPrefs || parsed.profile);
+    if (!hasTemplates && !hasKnownSection) {
+      return { ok: false, error: '檔案不含本擴充功能的範本或設定欄位，已拒絕匯入以免覆蓋現有設定' };
+    }
+    if (hasTemplates && parsed.templates.some((t) => !t || typeof t !== 'object' || Array.isArray(t))) {
+      return { ok: false, error: 'templates 欄位格式異常，請確認檔案未受損' };
+    }
+    return { ok: true };
   }
 
   function formatRocDate(now = new Date()) {
@@ -216,11 +234,17 @@
       ...next,
       updatedAt: new Date().toISOString(),
     });
-    currentConfig = normalized;
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       await chrome.storage.local.set({ [STORAGE_KEY]: normalized });
     }
+    currentConfig = normalized;
     return normalized;
+  }
+
+  async function patchConfig(updater) {
+    const latest = await loadConfig();
+    const next = typeof updater === 'function' ? updater(latest) : { ...latest, ...(updater || {}) };
+    return saveConfig(next);
   }
 
   const ready = loadConfig();
@@ -248,11 +272,13 @@
     normalizePrintPrefs,
     normalizeExtensionPrefs,
     normalizeConfig,
+    validateImportConfig,
     formatRocDate,
     renderTemplateText,
     getConfig,
     loadConfig,
     saveConfig,
+    patchConfig,
     ready,
   };
 

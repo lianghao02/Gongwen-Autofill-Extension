@@ -2,13 +2,10 @@
   "manifest_version": 3,
   "name": "公文自動填入小幫手（SPEED30／DocNet）",
   "short_name": "公文自動填入",
-  "version": "2.0.14",
-  "description": "SPEED30／DocNet 公文系統純本機輔助工具：支援多組常用範本一鍵填入（簽、函、檔號、文號、受文者、附件）、一鍵列印（函、函稿、簽）與專案展期輔助。零外部 AI、不碰自然人憑證 PIN 碼、最終確認均保留人工核對。",
+  "version": "2.1.0",
+  "description": "SPEED30／DocNet 公文系統純本機輔助工具：支援多組常用範本一鍵填入（簽、函、檔號、文號、受文者、附件）、智慧頁數單雙面一鍵列印（函、函稿、簽）與專案展期輔助。零外部 AI、不碰自然人憑證 PIN 碼。",
   "permissions": [
     "storage"
-  ],
-  "host_permissions": [
-    "https://edoc.tnpd.gov.tw/*"
   ],
   "background": {
     "service_worker": "background.js"

@@ -13,7 +13,7 @@ const speed30 = require('../extension/odis-main.js');
 // 1. manifest.json 最小權限與網域鎖定驗證
 {
   assert.deepStrictEqual(manifest.permissions, ['storage'], 'permissions 應收斂為僅 storage');
-  assert.deepStrictEqual(manifest.host_permissions, ['https://edoc.tnpd.gov.tw/*'], 'host_permissions 應僅鎖定 edoc.tnpd.gov.tw');
+  assert.strictEqual(manifest.host_permissions, undefined, '不應宣告多餘的 host_permissions（僅由 content_scripts 鎖定）');
   for (const cs of manifest.content_scripts) {
     for (const m of cs.matches) {
       assert.ok(m.startsWith('https://edoc.tnpd.gov.tw/'), `不允許外部網域 match: ${m}`);
@@ -53,6 +53,13 @@ const speed30 = require('../extension/odis-main.js');
 
   const rendered = store.renderTemplateText(cfg.templates[0].body, cfg.profile, new Date(2026, 11, 23));
   assert.strictEqual(rendered, '115年資訊室巡官測試（115/12/23）');
+
+  // 2B. 匯入格式驗證與清空範本不偷偷復活預設值
+  assert.strictEqual(store.validateImportConfig({}).ok, false, '空物件必須被匯入檢核擋下');
+  assert.strictEqual(store.validateImportConfig([]).ok, false, '陣列必須被匯入檢核擋下');
+  assert.strictEqual(store.validateImportConfig({ templates: [{ label: '測試' }] }).ok, true);
+  assert.strictEqual(store.normalizeConfig({ templates: [] }).templates.length, 0, '明確清空範本時不應偷偷還原預設範例');
+  assert.strictEqual(speed30.parseRocSlashToDate('115/02/31'), null, '無效日曆日期（2月31日）必須回傳 null');
 }
 
 // 3. 輕量 DOM Stub 工具（模擬 DocNet 多層同源 iframe）
@@ -550,25 +557,27 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.ok(traceStr.includes('主旨') && traceStr.includes('擬辦'), '追蹤紀錄應保留安全結構標籤便於診斷');
   }
 
-  // 6H. 開啟中對話窗去識別化診斷：應抓出 corpinfo/acceptersx 結構與函式，但嚴禁外洩任何真實輸入值或表格機關名
+  // 6H. 開啟中對話窗去識別化診斷：應抓出結構與純函式名，且嚴禁外洩真實欄位值、表格名、onclick 案號或系統原始碼
   {
     const secretAgency = makeEl('input', { id: 'SelectXObject_INPUT0', type: 'text', value: '機密警察局測試分局' });
     const secretTableCell = makeEl('td', { id: 'row1', text: '臺灣臺南地方檢察署' });
-    const tabCc = makeEl('a', { id: 'tabCC', text: '【副本】', attrs: { onclick: 'SwitchKind(2)' } });
+    const tabCc = makeEl('a', { id: 'tabCC', text: '【副本】', attrs: { onclick: "SwitchKind(2, '秘密案號1150999')" } });
     const modeMulti = makeEl('input', { id: 'rdoMulti', name: 'searchMode', type: 'radio', value: 'multi', checked: false, attrs: { onclick: 'ChangeMode(3)' } });
-    const okBtn = makeEl('input', { id: 'elmOK', type: 'button', value: '確定', attrs: { onclick: 'OnOK()' } });
+    const okBtn = makeEl('input', { id: 'elmOK', type: 'button', value: '確定', attrs: { onclick: 'OnOK(9988776655)' } });
     const accDoc = makeDoc([secretAgency, secretTableCell, tabCc, modeMulti, okBtn]);
     const accFrame = makeFrame('/file_system/docnet/instance/acceptersx.htm', accDoc);
-    accFrame.DoMultipleAddnew = function DoMultipleAddnew() { return 'multi-ok'; };
+    accFrame.DoMultipleAddnew = function DoMultipleAddnew() { return 'INTERNAL_PROPRIETARY_SECRET_BODY'; };
     const diagRoot = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [accFrame]);
     const ws = docnet.inspectWorkspace(diagRoot);
     assert.strictEqual(ws.openDialogs.length, 1, '應偵測到 1 個開啟中對話窗');
     const diagStr = JSON.stringify(ws.openDialogs);
     assert.ok(!diagStr.includes('機密警察局測試分局'), '對話窗診斷嚴禁外洩文字欄位內容');
     assert.ok(!diagStr.includes('臺灣臺南地方檢察署'), '對話窗診斷嚴禁外洩表格內受文者名稱');
+    assert.ok(!diagStr.includes('秘密案號') && !diagStr.includes('9988776655'), 'onclick 內嵌字串與長數字必須遮罩');
+    assert.ok(!diagStr.includes('INTERNAL_PROPRIETARY_SECRET_BODY'), '嚴禁傾印系統前端函式原始碼');
     assert.ok(diagStr.includes('SelectXObject_INPUT0') && diagStr.includes('valLen'), '應保留欄位 ID 與長度');
-    assert.ok(diagStr.includes('【副本】') && diagStr.includes('SwitchKind(2)'), '應保留安全頁籤文字與 onclick');
-    assert.ok(diagStr.includes('DoMultipleAddnew'), '應保留對話窗自訂函式簽章');
+    assert.ok(diagStr.includes('【副本】'), '應保留安全頁籤文字');
+    assert.ok(diagStr.includes('DoMultipleAddnew(0)'), '應只保留純函式名稱與參數數');
   }
 
   // 6I. 受文者頁籤切換（【正本】/【副本】非 select）＋自動切「多筆連續輸入」模式
@@ -598,6 +607,51 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(res.ok, true);
     assert.strictEqual(rdoMulti.checked, true, '應先切到多筆連續輸入模式');
     assert.deepStrictEqual(log, ['mode:multi', 'tab:正本', 'add:臺南地方檢察署', 'tab:副本', 'add:本分局偵查隊']);
+  }
+
+  // 6J. 防呆實測：找不到「副本」切換頁籤時必拋錯中止（絕不誤塞進正本）、XML 非法控制字元過濾、文稿不符強制停印
+  {
+    const inp = makeEl('input', { id: 'elmInput', type: 'text', value: '' });
+    const addBtn = makeEl('input', { id: 'elmAddnew', type: 'button', value: '新增' });
+    const accNoTab = makeFrame('/file_system/docnet/instance/acceptersx.htm', makeDoc([inp, addBtn]));
+    const rootNoTab = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [accNoTab]);
+    await assert.rejects(
+      () => docnet.fillRecipients({ recipientsCc: '本分局偵查隊' }, { rootWin: rootNoTab, stopOnDialog: true }),
+      /副本/,
+      '找不到副本頁籤時必須報錯中止，絕不可誤加入正本'
+    );
+
+    const cleanedXml = docnet.buildDocnetParaXml('主旨：含\u0000控制\u000B字元測試。');
+    assert.ok(!/[\u0000\u000B]/.test(cleanedXml), 'buildDocnetParaXml 必須濾除 XML 1.0 非法控制字元');
+
+    // 4D. 僅有「簽」卻誤點「函」列印 → 即使開啟 autoPrint 也必須強制紅框停手絕不送印
+    const mKids = [];
+    const pOk = makeEl('input', { id: 'elmOK', type: 'button', value: '確定', attrs: { onclick: 'OnOK()' } });
+    const pFrame = makeFrame('/file_system/docnet/dialog/printer.htm', makeDoc([
+      makeEl('select', { id: 'elmPrinter', options: [{ value: 'p0', textContent: 'SHARP' }], selectedIndex: 0 }),
+      makeEl('input', { id: 'elmDuplex', type: 'checkbox', checked: false }),
+      pOk,
+    ], '選擇印表機'));
+    const pvOnlySignDoc = makeDoc([
+      makeEl('select', { id: 'ctlPageSelect', options: [{ value: '1', textContent: '1' }] }),
+      makeEl('select', { options: [{ value: '1', textContent: '1.簽' }], selectedIndex: 0 }),
+      makeEl('select', { options: [{ value: 'c', textContent: '簽' }], selectedIndex: 0 }),
+    ], '預覽');
+    pvOnlySignDoc.body.textContent = '共 1 頁';
+    const pvOnlySign = makeFrame('/file_system/docnet/dialog/preview.htm', pvOnlySignDoc);
+    pvOnlySign.OnPrint = () => { mKids.push(pFrame); };
+    mKids.push(pvOnlySign);
+    const mRoot = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [
+      makeFrame('/file_system/docnet/module/Main2.aspx', makeDoc([]), mKids),
+    ]);
+    const mismatchRes = await docnet.preparePrint('函', {
+      printerKeyword: 'sharp',
+      duplexMode: 'auto',
+      autoPrint: true,
+    }, { rootWin: mRoot });
+    assert.strictEqual(mismatchRes.pausedAtConfirm, true, '本份公文無「函」時必須強制停手');
+    assert.strictEqual(mismatchRes.autoClickedOk, false, '絕不可自動送印錯誤文稿');
+    assert.strictEqual(pOk.clicks, 0);
   }
 
   // 7. 實測 SPEED30 專案展期真實 DOM 填入與最保守護欄（絕不點擊 #ApplyProjectControl）

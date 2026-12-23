@@ -2,14 +2,15 @@
  * SPEED30／DocNet 文書編輯頁（/SPEED30/SUPERDESK/SUPERDESK/EIC）頁面世界（MAIN world）引擎
  * 適用系統：edoc.tnpd.gov.tw（SPEED30 + DocNet Main2.aspx + jdocs2）
  *
- * 不可繞過之安全護欄（最保守原則）：
+ * 安全護欄：
  *  1. 純本機運作，零外部網路請求、零外部 AI。
- *  2. 絕不讀取、填寫或自動送出任何自然人憑證 PIN 碼／密碼欄位。
+ *  2. 絕不讀取、填寫或自動送出任何自然人憑證 PIN 碼／密碼欄位（每次高影響動作前均複驗）。
  *  3. 一鍵填入完成後絕不自動按「公文資料上傳」「如擬」「批註」「陳核／傳送」；
  *     單項填入時直接停在子彈窗「確定」前紅框高亮供人工核對。
- *  4. 一鍵列印（函／函稿／簽）套好文稿、格式、印表機與雙面設定後，
- *     絕不自動點擊 printer.htm 之 #elmOK，改以紅框高亮停手由使用者親自按確定。
- *  5. 絕不自動點擊 #elmCall（取公文號），避免誤佔機關發文流水號。
+ *  4. 一鍵列印（函／函稿／簽）支援智慧頁數單／雙面與可選自動送印；
+ *     凡遇未命中目標文稿／格式、未經預覽確認文稿、無法判定頁數、或找不到指定印表機時，
+ *     一律強制紅框停在確定按鈕前，嚴禁誤印。
+ *  5. 絕不自動點擊取公文號按鈕，避免誤佔機關發文流水號。
  */
 (function (root) {
   'use strict';
@@ -35,9 +36,22 @@
     }
   }
 
-  async function waitFor(fn, timeout = 8000, step = 140) {
+  let currentRunToken = 0;
+
+  function isRunAborted(opts) {
+    return !!(opts && opts.runToken && opts.runToken !== currentRunToken);
+  }
+
+  function assertNotAborted(opts) {
+    if (isRunAborted(opts)) {
+      throw new Error('操作已逾時或取消，已停止背景執行。');
+    }
+  }
+
+  async function waitFor(fn, timeout = 8000, step = 140, opts = null) {
     const end = Date.now() + timeout;
     for (;;) {
+      if (isRunAborted(opts)) return null;
       let val = null;
       try { val = fn(); } catch (e) { val = null; }
       if (val) return val;
@@ -315,8 +329,11 @@
       return { ok: true, pausedAtConfirm: true, summary };
     }
     if (okBtn) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
-      await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120);
+      const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
+      if (!closed) throw new Error('檔號與保存年限視窗未能自動關閉，請查看系統是否有檢核提示。');
     }
     return { ok: true, summary };
   }
@@ -367,8 +384,11 @@
       return { ok: true, pausedAtConfirm: true, summary: [delegation, level].filter(Boolean).join('／') };
     }
     if (okBtn) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
-      await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120);
+      const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
+      if (!closed) throw new Error('決行層級視窗未能自動關閉，請查看系統是否有檢核提示。');
     }
     return { ok: true, summary: [delegation, level].filter(Boolean).join('／') };
   }
@@ -428,11 +448,11 @@
 
     await sleep(120);
     const mapping = [
-      ['SelectXObject_INPUT0', /^發文機關$/, docNo.agency],
-      ['SelectXObject_INPUT1', /^字$|^發文字$/, docNo.word],
-      ['SelectXObject_INPUT2', /^年度$/, docNo.year],
-      ['SelectXObject_INPUT3', /^文號$/, docNo.number],
-      ['SelectXObject_INPUT4', /^支號$/, docNo.subNo],
+      ['SelectXObject_INPUT0', /^發文機關[：:]?$/, docNo.agency],
+      ['SelectXObject_INPUT1', /^(發文字|字)[：:]?$/, docNo.word],
+      ['SelectXObject_INPUT2', /^年度[：:]?$/, docNo.year],
+      ['SelectXObject_INPUT3', /^文號[：:]?$/, docNo.number],
+      ['SelectXObject_INPUT4', /^支號[：:]?$/, docNo.subNo],
     ];
     let filledCount = 0;
     for (const [id, lblRe, val] of mapping) {
@@ -459,8 +479,11 @@
       return { ok: true, pausedAtConfirm: true, summary: '文號已帶入（未取號）' };
     }
     if (okBtn) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
-      await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/corpinfo\.htm$/i, (f) => f.doc === outer.doc, opts.rootWin), 4000, 120);
+      const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/corpinfo\.htm$/i, (f) => f.doc === outer.doc, opts.rootWin), 4000, 120, opts);
+      if (!closed) throw new Error('發文機關／文號視窗未能自動關閉，請檢查欄位內容或系統提示。');
     }
     return { ok: true, summary: '文號已帶入' };
   }
@@ -535,26 +558,58 @@
     }
 
     // 若介面有「多筆連續輸入(以全形 、 隔開)」radio，先切換過去以配合頓號批次加入
-    if (selectMultiInputMode(d)) {
+    const multiModeOn = selectMultiInputMode(d);
+    if (multiModeOn) {
       await sleep(120);
     }
 
     const addGroup = async (kindLabel, list) => {
       if (!list.length) return;
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
+
+      let switched = false;
       if (kindSel) {
-        selectOptionByMatcher(kindSel, (txt) => txt === kindLabel);
-        await sleep(120);
+        const hit = selectOptionByMatcher(kindSel, (txt) => txt === kindLabel);
+        if (hit) {
+          switched = true;
+          await sleep(120);
+        }
       } else {
         const tabEl = findAccepterKindTab(d, kindLabel);
         if (tabEl) {
           clickSafe(tabEl);
+          switched = true;
           await sleep(180);
         }
       }
-      setFieldValue(inp, list.join('、'));
-      await sleep(100);
-      clickSafe(addBtn);
-      await sleep(320);
+      // 嚴格防呆：寫入「副本」卻找不到切換控制項時，絕不靜默塞進正本
+      if (kindLabel === '副本' && !switched) {
+        throw new Error('找不到受文者「副本」切換頁籤，已中止以避免誤加入正本，請手動補填副本。');
+      }
+
+      // 切換模式／頁籤後重新抓取輸入框與新增鈕，避免操作到失效節點
+      const curInp = d.getElementById('elmInput') || inp;
+      const curAddBtn = d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]') || addBtn;
+      if (!curInp || !curAddBtn) {
+        throw new Error(`受文者視窗內找不到輸入框或新增按鈕（${kindLabel}）`);
+      }
+
+      if (list.length > 1 && !multiModeOn) {
+        // 找不到多筆連續輸入模式時，改為逐筆新增避免頓號整串對應失敗
+        for (const item of list) {
+          assertNotAborted(opts);
+          setFieldValue(curInp, item);
+          await sleep(100);
+          clickSafe(curAddBtn);
+          await sleep(280);
+        }
+      } else {
+        setFieldValue(curInp, list.join('、'));
+        await sleep(100);
+        clickSafe(curAddBtn);
+        await sleep(320);
+      }
     };
 
     await addGroup('正本', toList);
@@ -567,8 +622,11 @@
       return { ok: true, pausedAtConfirm: true, summary: `正本 ${toList.length} 筆、副本 ${ccList.length} 筆` };
     }
     if (okBtn) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
-      await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/acceptersx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4500, 120);
+      const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/acceptersx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4500, 120, opts);
+      if (!closed) throw new Error('受文者視窗未能自動關閉，請核對對應機關或系統提示。');
     }
     return { ok: true, summary: `正本 ${toList.length} 筆、副本 ${ccList.length} 筆` };
   }
@@ -609,8 +667,11 @@
       return { ok: true, pausedAtConfirm: true, summary: '附件說明已填入' };
     }
     if (okBtn) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
-      await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/textarea\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120);
+      const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/textarea\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
+      if (!closed) throw new Error('附件說明視窗未能自動關閉，請查看系統提示。');
     }
     return { ok: true, summary: '附件說明已填入' };
   }
@@ -620,6 +681,7 @@
 
   function escapeXmlText(s) {
     return String(s == null ? '' : s)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
@@ -844,7 +906,7 @@
       const targetXml = buildDocnetParaXml(body, existingXml);
       pushTrace('xml_built', { existingXmlLen: existingXml.length, targetXmlLen: targetXml.length });
 
-      if (paraWin && typeof paraWin.ParaEditorLoad === 'function') {
+      if (paraWin && typeof paraWin.ParaEditorLoad === 'function' && paraWin.g_sPara != null) {
         try {
           paraWin.ParaEditorLoad(paraWin.g_sPara, targetXml);
           await sleep(220);
@@ -858,7 +920,7 @@
             return finish({ ok: true, summary: '內文已透過 DocNet 原生段落 XML 完整載入（首尾行驗證通過）' });
           }
         } catch (e) {
-          pushTrace('err_ParaEditorLoad', { err: String(e && e.message || e).slice(0, 120) });
+          pushTrace('err_ParaEditorLoad', { errType: String((e && e.name) || 'Error') });
         }
       }
 
@@ -1119,7 +1181,7 @@
 
     const duplexPlan = resolveTargetDuplex(prefs, opts.pageCount);
     let duplexState = null;
-    if (duplexChk) {
+    if (duplexChk && !duplexChk.disabled) {
       if (duplexChk.checked !== duplexPlan.duplex) {
         clickSafe(duplexChk);
       }
@@ -1132,19 +1194,33 @@
       chosenPrinter ? `印表機「${chosenPrinter}」` : '',
     ].filter(Boolean);
 
-    // 若開啟自動送印且印表機吻合（未指定關鍵字或已命中），自動點擊 #elmOK 送印並選擇性關回編輯頁
-    const shouldAutoPrint = !!(prefs && prefs.autoPrint === true) && !printerMissing && !!okBtn;
+    // 5 道強制防誤印煞車：任一條件不安全即強制紅框停手，嚴禁自動送印
+    let forcedStopReason = opts.forceStopReason || '';
+    if (!forcedStopReason && printerMissing) {
+      forcedStopReason = `找不到符合「${prefs.printerKeyword}」的印表機，已安全改為紅框停手，請核對後親自按「確定」。`;
+    }
+    const needPageForAuto = !prefs || !prefs.duplexMode || prefs.duplexMode === 'auto';
+    if (!forcedStopReason && needPageForAuto && opts.pageCount == null) {
+      forcedStopReason = '無法確認本份公文頁數以自動切換單／雙面，已安全改為紅框停手，請核對後親自按「確定」。';
+    }
+
+    const shouldAutoPrint = !!(prefs && prefs.autoPrint === true) && !forcedStopReason && !!okBtn;
     if (shouldAutoPrint) {
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       await sleep(150);
+      assertSafeNoPin(opts.rootWin);
+      assertNotAborted(opts);
       clickSafe(okBtn);
       await waitFor(
         () => !findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, (f) => f.doc === pd, opts.rootWin),
         5000,
-        140
+        140,
+        opts
       );
 
       // 若本次是由編輯頁自動代開預覽，印完自動關閉預覽返回編輯頁
-      if (opts.openedPreviewByUs && opts.previewFrame && prefs.autoClosePreview !== false) {
+      if (opts.openedPreviewByUs && opts.previewFrame && prefs.autoClosePreview !== false && !isRunAborted(opts)) {
         await sleep(180);
         try {
           if (opts.previewFrame.win && typeof opts.previewFrame.win.OnClose === 'function') {
@@ -1169,8 +1245,8 @@
       };
     }
 
-    const stopReason = printerMissing
-      ? `⚠️ 找不到符合「${prefs.printerKeyword}」的印表機，已安全改為紅框停手，請核對後親自按「確定」。`
+    const stopReason = forcedStopReason
+      ? `⚠️ ${forcedStopReason}`
       : `🔒 已準備列印（${summaryParts.join('／')}），請確認無誤後親自點擊紅框「確定」送印。`;
 
     highlightFinalButton(pd, okBtn, stopReason);
@@ -1180,45 +1256,47 @@
       pausedAtConfirm: true,
       autoClickedOk: false,
       printerMissing,
+      forcedStopReason,
       pageCount: opts.pageCount != null ? opts.pageCount : null,
       duplex: duplexState,
       summary: summaryParts.join('／'),
     };
   }
 
-  async function triggerPreviewDirectPrint(preview, rootWin) {
+  async function triggerPreviewDirectPrint(preview, rootWin, opts = null) {
     const pdoc = preview.doc;
     const pwin = preview.win;
     const findPrinter = () => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, rootWin);
+    const findDirectBtn = () => pdoc.querySelector('#ctlPrintTR input.ActBtn')
+      || pdoc.querySelector('input[onclick*="OnPrint()"]')
+      || [...pdoc.querySelectorAll('input[type="button"]')].find((b) => String(b.value || '').trim() === '直接列印');
 
     // 1. 優先直接呼叫 preview.htm 原生 OnPrint()（不受頂部「列印」下拉選單隱藏影響）
     if (pwin && typeof pwin.OnPrint === 'function') {
       try {
         pwin.OnPrint();
       } catch (e) { /* ignore */ }
-      const p1 = await waitFor(findPrinter, 2400, 120);
+      const p1 = await waitFor(findPrinter, 2400, 120, opts);
       if (p1) return p1;
     }
 
     // 2. 備援：點擊隱藏或可見的「直接列印」按鈕（input[onclick*="OnPrint()"]）
-    const directPrintBtn = pdoc.querySelector('#ctlPrintTR input.ActBtn')
-      || pdoc.querySelector('input[onclick*="OnPrint()"]')
-      || [...pdoc.querySelectorAll('input[type="button"]')].find((b) => String(b.value || '').trim() === '直接列印');
-
+    const directPrintBtn = findDirectBtn();
     if (directPrintBtn) {
       clickSafe(directPrintBtn);
-      const p2 = await waitFor(findPrinter, 2600, 120);
+      const p2 = await waitFor(findPrinter, 2600, 120, opts);
       if (p2) return p2;
     }
 
-    // 3. 備援：點工具列上的「列印」展開下拉，再點「直接列印」
+    // 3. 備援：點工具列上的「列印」展開下拉，再重查並點「直接列印」
     const toolbarPrint = [...pdoc.querySelectorAll('span, a, div, td, input[type="button"], button')]
       .find((el) => isVisible(el) && /^列印$/.test(String(el.textContent || el.value || '').trim()));
     if (toolbarPrint) {
       clickSafe(toolbarPrint);
       await sleep(220);
-      if (directPrintBtn) clickSafe(directPrintBtn);
-      const p3 = await waitFor(findPrinter, 2600, 120);
+      const refreshedBtn = findDirectBtn();
+      if (refreshedBtn) clickSafe(refreshedBtn);
+      const p3 = await waitFor(findPrinter, 2600, 120, opts);
       if (p3) return p3;
     }
 
@@ -1232,25 +1310,26 @@
     return items.find((el) => isVisible(el) && pattern.test(String(el.textContent || el.value || '').trim())) || null;
   }
 
-  async function ensureEditModeForPrint(mainDoc) {
+  async function ensureEditModeForPrint(mainDoc, opts = null) {
     if (!mainDoc) return false;
     if (findMainMenuButton(mainDoc, /^預覽$|^列印$/)) return true;
-    // 若目前停在「清稿預覽」或「簽核預覽」，自動點左上角「文件編輯」(#elmSwitchMode > input.ModeBtn:nth-of-type(1)) 切回編輯模式
+    // 若目前停在「清稿預覽」或「簽核預覽」，自動點左上角「文件編輯」切回編輯模式
     const modeBtns = [...mainDoc.querySelectorAll('#elmSwitchMode input[type="button"], #elmSwitchMode input.ModeBtn')];
     const editBtn = modeBtns.find((b) => /文件編輯|文稿編輯/.test(`${b.value || ''} ${b.title || ''}`))
       || mainDoc.querySelector('#elmSwitchMode > input.ModeBtn:nth-of-type(1)');
     if (!editBtn) return false;
     clickSafe(editBtn);
-    const restored = await waitFor(() => !!findMainMenuButton(mainDoc, /^預覽$|^列印$/), 4000, 140);
+    const restored = await waitFor(() => !!findMainMenuButton(mainDoc, /^預覽$|^列印$/), 4000, 140, opts);
     if (restored) await sleep(200);
     return !!restored;
   }
 
   async function preparePrint(targetKind, printPrefs = {}, opts = {}) {
     assertSafeNoPin(opts.rootWin);
+    assertNotAborted(opts);
     const kind = ['函', '函稿', '簽'].includes(targetKind) ? targetKind : '簽';
 
-    // 若已開啟 printer.htm，直接套用印表機與單／雙面設定
+    // 若已開啟 printer.htm，無法透過預覽確認目前文稿與格式是否相符，強制紅框停手避免誤印
     const existingPrinter = findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin);
     if (existingPrinter) {
       const existingPreview = findLatestFrame(/\/file_system\/docnet\/dialog\/preview\.htm$/i, null, opts.rootWin);
@@ -1260,9 +1339,11 @@
         || null;
       return applyPrinterPreferencesAndPrint(existingPrinter, printPrefs, `目前視窗（目標：${kind}）`, {
         rootWin: opts.rootWin,
+        runToken: opts.runToken,
         pageCount,
         openedPreviewByUs: false,
         previewFrame: existingPreview,
+        forceStopReason: '列印視窗原已開啟，無法確認文稿與格式是否相符，已改為紅框停手。',
       });
     }
 
@@ -1272,15 +1353,16 @@
     let cachedPageCount = null;
     if (!preview) {
       const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
-      if (!main) throw new Error('找不到 Main2.aspx 主控台框架，請確認已開啟公文編輯頁');
+      if (!main) throw new Error('找不到公文主編輯畫面，請確認已開啟公文頁');
 
-      // 若使用者目前停在「清稿預覽／簽核預覽」，先順手讀取內嵌 PreviewDoc.htm 的頁數備用，再自動切回「文件編輯」取回頂部選單
+      // 若使用者目前停在「清稿預覽／簽核預覽」，先順手讀取內嵌預覽頁數備用，再自動切回「文件編輯」取回頂部選單
       const inlinePreview = findLatestFrame(/\/file_system\/docnet\/frame\/PreviewDoc\.htm$/i, null, opts.rootWin);
       if (inlinePreview) {
         cachedPageCount = detectPreviewPageCount(inlinePreview.doc);
       }
 
-      await ensureEditModeForPrint(main.doc);
+      await ensureEditModeForPrint(main.doc, opts);
+      assertNotAborted(opts);
 
       const previewMenu = findMainMenuButton(main.doc, /^預覽$|^列印預覽$/)
         || findMainMenuButton(main.doc, /預覽/);
@@ -1294,23 +1376,30 @@
             opts.rootWin
           ),
           5500,
-          140
+          140,
+          opts
         );
         if (preview) openedPreviewByUs = true;
       }
 
-      // 若無法開啟 preview.htm（或系統無獨立預覽窗），直接點擊 Main2.aspx 頂部「列印」開啟 printer.htm
+      // 若無法開啟 preview.htm 而改點頂部「列印」，因未確認文稿與格式，強制紅框停手不自動送印
       if (!preview) {
         const printMenu = findMainMenuButton(main.doc, /^列印$/);
         if (printMenu) {
           clickSafe(printMenu);
-          const directPrinter = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140);
+          const directPrinter = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140, opts);
           if (directPrinter) {
             return applyPrinterPreferencesAndPrint(
               directPrinter,
               printPrefs,
               `直接列印（目標：${kind}）`,
-              { rootWin: opts.rootWin, pageCount: cachedPageCount, openedPreviewByUs: false }
+              {
+                rootWin: opts.rootWin,
+                runToken: opts.runToken,
+                pageCount: cachedPageCount,
+                openedPreviewByUs: false,
+                forceStopReason: `未經預覽視窗核對文稿是否為「${kind}」，已安全改為紅框停手，請確認後親自按「確定」。`,
+              }
             );
           }
         }
@@ -1323,43 +1412,60 @@
     await waitFor(() => {
       const s = locatePreviewSelects(pdoc);
       return !!(s.docSelect || s.formatSelect || pdoc.getElementById('ctlPageSelect'));
-    }, 3500, 120);
+    }, 3500, 120, opts);
+    assertNotAborted(opts);
 
     const { docSelect, formatSelect } = locatePreviewSelects(pdoc);
     let chosenDoc = '';
     let chosenFormat = '';
+    let docChanged = false;
+    let fmtChanged = false;
+    let mismatchReason = '';
 
     if (docSelect) {
       const curDocTxt = docSelect.selectedIndex >= 0 ? String(docSelect.options[docSelect.selectedIndex].textContent || '').trim() : '';
       const hitDoc = selectOptionByMatcher(docSelect, matchDocOption(kind));
       if (hitDoc) {
         chosenDoc = hitDoc.text;
-        if (hitDoc.text !== curDocTxt) await sleep(420);
+        if (hitDoc.text !== curDocTxt) {
+          docChanged = true;
+          await sleep(480);
+        }
+      } else {
+        mismatchReason = `本份公文沒有「${kind}」文稿可印，已改為紅框停手避免誤印其他文稿。`;
       }
     }
 
     // 切換文稿後，格式選單選項可能會更新，重新搜尋一次
     const refreshed = locatePreviewSelects(pdoc);
     const fmtSel = refreshed.formatSelect || formatSelect;
-    if (fmtSel) {
+    if (fmtSel && !mismatchReason) {
       const curFmtTxt = fmtSel.selectedIndex >= 0 ? String(fmtSel.options[fmtSel.selectedIndex].textContent || '').trim() : '';
       const hitFmt = selectOptionByMatcher(fmtSel, matchFormatOption(kind));
       if (hitFmt) {
         chosenFormat = hitFmt.text;
-        if (hitFmt.text !== curFmtTxt) await sleep(420);
+        if (hitFmt.text !== curFmtTxt) {
+          fmtChanged = true;
+          await sleep(480);
+        }
+      } else {
+        mismatchReason = `找不到「${kind}」對應列印格式，已改為紅框停手請人工核對。`;
       }
     }
 
-    // 等待預覽頁數穩定（最多等 2.2 秒直到能讀出頁數），再讀取總頁數
-    await waitFor(() => detectPreviewPageCount(pdoc) != null, 2200, 120);
+    // 等待預覽頁數穩定：若切換過文稿／格式，絕不沿用切換前舊頁數（cachedPageCount），並多等內網重繪完成
+    if (docChanged || fmtChanged) {
+      await sleep(320);
+    }
+    await waitFor(() => detectPreviewPageCount(pdoc) != null, 2400, 120, opts);
     await sleep(180);
-    const pageCount = detectPreviewPageCount(pdoc) || cachedPageCount;
+    const pageCount = detectPreviewPageCount(pdoc) || ((!docChanged && !fmtChanged) ? cachedPageCount : null);
 
     // 3. 觸發「直接列印」開啟 printer.htm（優先直接呼叫 OnPrint()，不再受下拉選單收合阻礙）
-    let printer = await triggerPreviewDirectPrint(preview, opts.rootWin);
+    let printer = await triggerPreviewDirectPrint(preview, opts.rootWin, opts);
 
-    // 3B. 若在單稿／同文稿狀態下 preview.htm 的 OnPrint() 仍未跳出 printer.htm，自動關閉預覽改點 Main2.aspx「列印」直達 printer.htm
-    if (!printer && openedPreviewByUs) {
+    // 3B. 若在單稿／同文稿且已核對無誤狀態下 preview.htm 的 OnPrint() 仍未跳出 printer.htm，自動關閉預覽改點頂部「列印」
+    if (!printer && openedPreviewByUs && !mismatchReason) {
       const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
       const printMenu = main && findMainMenuButton(main.doc, /^列印$/);
       if (printMenu && (!docSelect || docSelect.options.length <= 1)) {
@@ -1372,7 +1478,7 @@
         } catch (e) { /* ignore */ }
         await sleep(220);
         clickSafe(printMenu);
-        printer = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140);
+        printer = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140, opts);
         if (printer) openedPreviewByUs = false;
       }
     }
@@ -1397,9 +1503,11 @@
       `文稿「${chosenDoc || kind}」・格式「${chosenFormat || kind}」`,
       {
         rootWin: opts.rootWin,
+        runToken: opts.runToken,
         pageCount,
         openedPreviewByUs,
         previewFrame: preview,
+        forceStopReason: mismatchReason,
       }
     );
   }
@@ -1440,6 +1548,16 @@
     return out.slice(0, max);
   }
 
+  function sanitizeOnclickAttr(raw) {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .replace(/'[^']*'/g, "'[STR]'")
+      .replace(/"[^"]*"/g, '"[STR]"')
+      .replace(/\b\d{2,}\b/g, '[NUM]')
+      .trim()
+      .slice(0, 120);
+  }
+
   function listSafeEditorApis(frame, kind) {
     if (!frame || !frame.win) return [];
     const out = [];
@@ -1448,14 +1566,13 @@
         const fnNames = ['ParaEditorLoad', 'DoSavePara', 'Focus', 'SetSymbol', 'TreeEditorCut', 'TreeEditorPaste', 'AiContent', 'ReviseParaData', 'ReviseParaXml'];
         for (const fnName of fnNames) {
           if (typeof frame.win[fnName] === 'function') {
-            const src = Function.prototype.toString.call(frame.win[fnName]).replace(/\s+/g, ' ').slice(0, 260);
-            out.push(`${fnName}=${src}`);
+            out.push(`${fnName}(${frame.win[fnName].length})`);
           }
         }
       } else if (kind === 'jdoc') {
         const ge = frame.win.g_edit;
         if (typeof frame.win.xml2doc === 'function') {
-          out.push(`xml2doc=${Function.prototype.toString.call(frame.win.xml2doc).replace(/\s+/g, ' ').slice(0, 220)}`);
+          out.push(`xml2doc(${frame.win.xml2doc.length})`);
         }
         if (ge) {
           out.push(`g_edit_methods=[${listObjectMethods(ge, 90).join(', ')}]`);
@@ -1466,9 +1583,9 @@
   }
 
   // 去識別化檢視開啟中的 DocNet 對話窗（corpinfo / acceptersx / selectx / textarea / attchx 等）
-  // 嚴格遵守安全護欄：絕不讀取 text/textarea 的實際輸入值或資料表格內容，只記錄結構、元件 ID、事件函式與靜態介面文字
+  // 嚴格遵守安全護欄：絕不輸出 text/textarea 內容、資料表格機關名、onclick 內嵌字串或系統前端原始碼
   function inspectOpenDialogs(frames) {
-    const SAFE_UI_TEXT_RE = /^(【?(正本|副本|抄本)】?|確定|取消|新增|新增一筆|刪除|查詢|搜尋|逐字|關鍵字|多筆連續輸入.*|發文機關|字|年度|文號|支號|稿署名|署名|地址|檔號|分類號|案次號|保存年限|決行層級|分層負責|匯出|匯入|常用機關|進階|附件清單|受文者資訊|自訂群組|列印|預覽|關閉)$/;
+    const SAFE_UI_TEXT_RE = /^(【?(正本|副本|抄本)】?|確定|取消|離開|關閉|新增|新增一筆|刪除|查詢|搜尋|逐字|關鍵字|多筆連續輸入.*|發文機關|字|年度|文號|支號|稿署名|署名|地址|檔號|分類號|案次號|保存年限|決行層級|分層負責|匯出|匯入|常用機關|進階|附件清單|受文者資訊|自訂群組|列印|預覽|直接列印|全部列印|上一頁|下一頁|放大|縮小)$/;
     const API_NAME_RE = /(ok|cancel|add|multi|save|tab|kind|type|corp|accept|select|search|find|load|init|click|change|check|submit|del|row|clone|mode|input|set|get|do)/i;
     const BUILTIN_WIN_KEYS = new Set([
       'window', 'self', 'document', 'name', 'location', 'customElements', 'history', 'navigation',
@@ -1500,21 +1617,19 @@
         const type = String(el.type || (el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
         const id = String(el.id || '');
         const name = String(el.name || (el.getAttribute && el.getAttribute('name')) || '');
-        const onclick = String((el.getAttribute && el.getAttribute('onclick')) || '').replace(/\s+/g, ' ').slice(0, 120);
+        const onclick = sanitizeOnclickAttr(el.getAttribute && el.getAttribute('onclick'));
         const item = { tag };
         if (type) item.type = type;
         if (id) item.id = id;
         if (name && name !== id) item.name = name;
         if (tag === 'input' && (type === 'button' || type === 'submit' || type === 'reset')) {
           const btnTxt = String(el.value || '').trim();
-          if (btnTxt && btnTxt.length <= 16) item.btn = btnTxt;
+          if (btnTxt) item.btn = SAFE_UI_TEXT_RE.test(btnTxt) ? btnTxt : `<btn:${btnTxt.length}字>`;
         } else if (tag === 'button') {
           const btnTxt = String(el.textContent || '').trim();
-          if (btnTxt && btnTxt.length <= 16) item.btn = btnTxt;
+          if (btnTxt) item.btn = SAFE_UI_TEXT_RE.test(btnTxt) ? btnTxt : `<btn:${btnTxt.length}字>`;
         } else if (tag === 'input' && (type === 'radio' || type === 'checkbox')) {
           item.checked = !!el.checked;
-          const v = String(el.value || '').trim();
-          if (v && v.length <= 16) item.val = v;
         } else if (tag === 'select') {
           item.optCount = el.options ? el.options.length : 0;
           if (el.options && el.options.length <= 8) {
@@ -1537,7 +1652,7 @@
         if (tabs.length >= 25) break;
         const rawTxt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!rawTxt || rawTxt.length > 26 || !SAFE_UI_TEXT_RE.test(rawTxt)) continue;
-        const onclick = String((el.getAttribute && el.getAttribute('onclick')) || '').replace(/\s+/g, ' ').slice(0, 120);
+        const onclick = sanitizeOnclickAttr(el.getAttribute && el.getAttribute('onclick'));
         const id = String(el.id || '');
         const tag = String(el.tagName || '').toLowerCase();
         const isClickable = !!onclick || tag === 'a' || tag === 'label' || !!id;
@@ -1561,10 +1676,9 @@
           ];
           for (const k of ranked.slice(0, 14)) {
             try {
-              const src = Function.prototype.toString.call(w[k]).replace(/\s+/g, ' ');
+              const src = Function.prototype.toString.call(w[k]);
               if (src.includes('[native code]')) continue;
-              const limit = /(add|ok|save|tab|kind|corp|mode|multi)/i.test(k) ? 700 : 320;
-              apis.push(`${k}=${src.slice(0, limit)}`);
+              apis.push(`${k}(${w[k].length})`);
             } catch (e) { /* ignore */ }
           }
         } catch (e) { /* ignore */ }
@@ -1583,6 +1697,7 @@
   }
 
   function inspectWorkspace(rootWin) {
+    const SAFE_FORM_LABEL_RE = /^(單位|發文機關|地址|聯絡方式|密等及解密條件或保密期限|速別|發文字號|發文日期|附件|附件檔名|檔號及保存年限|管理整合資訊|擬辦方式|本文|正本|副本|抄本|署名|承辦人署名|會辦單位|決行層級|敬陳抬頭|敬陳|年月日)[：:]?$/;
     const frames = walkFrames(rootWin);
     const paths = frames.map((f) => `${f.path || '(blank)'} (d${f.depth})`);
     const docForm = findLatestFrame(/\/file_system\/docnet\/frame\/DocForm\.htm$/i, null, rootWin);
@@ -1590,6 +1705,7 @@
       ? [...docForm.doc.querySelectorAll('span[name="label"]')]
         .map((el) => String(el.textContent || '').trim())
         .filter(Boolean)
+        .map((t) => (SAFE_FORM_LABEL_RE.test(t) ? t : `<label:${t.length}字>`))
         .slice(0, 30)
       : [];
     const paraFrame = findLatestFrame(/\/file_system\/docnet\/instance\/paraeditx\.htm$/i, null, rootWin);
@@ -1666,17 +1782,27 @@
     };
   }
 
-  // ---------- 瀏覽器 postMessage 介面 ----------
+  // ---------- 瀏覽器 postMessage 介面（鎖定同源 origin、支援逾時中止且不對網頁全域暴露引擎） ----------
   if (IS_BROWSER) {
     let busy = false;
+    const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
+      ? window.location.origin
+      : '*';
+
     window.addEventListener('message', async (ev) => {
       if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
+      if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
       const { type, reqId, payload } = ev.data;
       if (!String(type || '').startsWith('GW_DOCNET_REQ_')) return;
 
       const reply = (res) => {
-        window.postMessage({ type: 'GW_DOCNET_RES', reqId, ...res }, '*');
+        window.postMessage({ type: 'GW_DOCNET_RES', reqId, ...res }, targetOrigin);
       };
+
+      if (type === 'GW_DOCNET_REQ_ABORT') {
+        currentRunToken += 1;
+        return;
+      }
 
       if (type === 'GW_DOCNET_REQ_INSPECT') {
         try {
@@ -1693,14 +1819,15 @@
       }
 
       busy = true;
+      const runToken = ++currentRunToken;
       try {
         let result;
         if (type === 'GW_DOCNET_REQ_FILL_ALL') {
-          result = await runFillAll(payload || {}, { rootWin: window });
+          result = await runFillAll(payload || {}, { rootWin: window, runToken });
         } else if (type === 'GW_DOCNET_REQ_FILL_FIELD') {
           const field = payload && payload.field;
           const job = (payload && payload.job) || {};
-          const singleOpts = { rootWin: window, stopOnDialog: true };
+          const singleOpts = { rootWin: window, stopOnDialog: true, runToken };
           if (field === 'fileNo') result = await fillFileNo(job, singleOpts);
           else if (field === 'level') result = await fillLevel(job, singleOpts);
           else if (field === 'docNo') result = await fillDocNo(job, singleOpts);
@@ -1710,7 +1837,7 @@
           else if (field === 'newDoc') result = await openNewDocDialog(job.docKind, singleOpts);
           else throw new Error(`不支援的單項欄位動作：${field}`);
         } else if (type === 'GW_DOCNET_REQ_PRINT') {
-          result = await preparePrint(payload && payload.targetKind, payload && payload.printPrefs, { rootWin: window });
+          result = await preparePrint(payload && payload.targetKind, payload && payload.printPrefs, { rootWin: window, runToken });
         } else {
           throw new Error(`未知指令：${type}`);
         }
@@ -1722,7 +1849,7 @@
       }
     });
 
-    window.postMessage({ type: 'GW_DOCNET_MAIN_READY' }, '*');
+    window.postMessage({ type: 'GW_DOCNET_MAIN_READY' }, targetOrigin);
   }
 
   const exported = {
@@ -1746,7 +1873,6 @@
     inspectOpenDialogs,
     inspectWorkspace,
   };
-  root.GW_DOCNET_ENGINE = exported;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exported;
   }

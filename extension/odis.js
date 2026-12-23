@@ -1,10 +1,10 @@
 /*
  * SPEED30 清單頁（/SPEED30/）與展期單報表頁（/SPEED30/ReportViewer/PreviewReport/*）
- * 浮動輔助面板（ISOLATED world）
+ * 浮動輔助面板（ISOLATED world）— 統一暖紙手帳＋公文森林綠觸感風格
  *
  * 功能：
  *  1. 在 SPEED30 專案管制／展期表單中一鍵填入：紙本簽核、列管項目、事由核取、申請原因與預定工作事項
- *     （嚴格停在紅框 #ApplyProjectControl「申請」前，絕不自動送出）。
+ *     （嚴格停在紅框「申請」前，絕不自動送出）。
  *  2. 在專案展期單報表預覽頁自動切換為「展期單列印／Chrome 匯出 PDF 輔助」，解決 Chrome 無法直接列印問題。
  */
 (function () {
@@ -15,8 +15,26 @@
   const store = globalThis.GW_STORE;
   if (!store) return;
 
+  // 若目前頁面為登入頁（含可見密碼輸入框且非報表／展期畫面），不掛載浮動按鈕避免干擾
+  function isLoginLikePage() {
+    try {
+      const pw = document.querySelector('input[type="password"]');
+      if (!pw) return false;
+      const rect = pw.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && !document.getElementById('ApplyMonitorItem');
+    } catch (e) {
+      return false;
+    }
+  }
+
   const IS_REPORT_VIEWER = /\/SPEED30\/ReportViewer\/PreviewReport/i.test(location.pathname);
   const IS_EDGE = /\bEdg\//.test(navigator.userAgent);
+  const EXT_VER = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
+    ? `v${chrome.runtime.getManifest().version}`
+    : 'v2.1.0';
+  const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
+    ? window.location.origin
+    : '*';
 
   const host = document.createElement('div');
   host.id = 'gw-speed30-host';
@@ -42,124 +60,201 @@
       }
       .drag-shield.on { display: block; }
       .wrap {
-        position: fixed; right: 18px; bottom: 18px; z-index: 2147483000;
-        font: 13.5px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
-        color: #1c2420;
+        position: fixed; right: 16px; bottom: 14px; z-index: 2147483000;
+        font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+        color: #1e293b;
       }
-      button, select, input, textarea { font: inherit; }
+      button, select, input, textarea { font: inherit; color: inherit; }
       button { cursor: pointer; }
+
+      /* 暖紙手帳觸感系 FAB（對齊公文編輯頁） */
       .fab {
         display: inline-flex; align-items: center; gap: 7px;
-        border: 2px solid rgba(255,255,255,.92);
-        background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-        color: #fff; border-radius: 999px; padding: 9px 15px;
-        font-weight: 700; box-shadow: 0 6px 18px rgba(29, 78, 216, .35);
+        border: 2px solid #1e293b;
+        background: #1f6640; color: #fff;
+        border-radius: 999px; padding: 7px 13px;
+        font-size: 13px; font-weight: 800;
+        box-shadow: 0 3px 0 #1e293b;
+        transition: transform .08s ease, box-shadow .08s ease;
       }
+      .fab:hover { background: #175132; }
+      .fab:active { transform: translateY(2px); box-shadow: none; }
+      .fab-badge {
+        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
+        border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 900;
+      }
+
+      /* 暖紙手帳觸感系浮動工作面板 */
       .panel {
-        display: none; position: fixed; right: 18px; bottom: 64px; width: 372px;
-        max-height: min(78vh, 640px); overflow-y: auto;
-        background: #fffdf9; border: 2px solid #1d4ed8; border-radius: 14px;
-        box-shadow: 0 14px 34px rgba(0, 0, 0, .25); padding: 12px;
+        display: none; position: fixed; right: 16px; bottom: 64px; z-index: 2147483010;
+        width: 376px; max-width: calc(100vw - 16px);
+        max-height: calc(100vh - 24px); overflow-y: auto;
+        font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+        color: #1e293b;
+        background-color: #faf5e8;
+        background-image: radial-gradient(#e4d7be 1.1px, transparent 1.1px);
+        background-size: 20px 20px;
+        border: 2px solid #1e293b; border-radius: 14px;
+        box-shadow: 0 4px 0 #1e293b, 0 14px 32px rgba(15, 23, 42, .22);
+        padding: 10px 11px 9px;
       }
       .panel.open { display: block; }
+
       .head {
         display: flex; align-items: center; justify-content: space-between;
-        padding-bottom: 8px; border-bottom: 1px solid #d9e2f2; margin-bottom: 8px;
-        cursor: move; user-select: none;
+        gap: 6px; padding-bottom: 7px; border-bottom: 1.5px dashed #d8c8aa;
+        cursor: move; user-select: none; margin-bottom: 8px;
       }
-      .head h2 { margin: 0; font-size: 15px; color: #1e3a8a; }
-      .btn-xs {
-        border: 1px solid #c7d4ea; background: #eff5ff; color: #1e3a8a;
-        border-radius: 8px; padding: 3px 8px; font-size: 12px; font-weight: 700;
+      .head-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+      .head h2 { margin: 0; font-size: 14px; font-weight: 800; color: #1e293b; white-space: nowrap; }
+      .ver-tag {
+        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
+        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 900;
       }
-      .guard {
-        padding: 6px 9px; border-radius: 8px; margin-bottom: 9px;
-        background: #fef3c7; border: 1px solid #f59e0b; color: #78350f;
-        font-size: 12px; font-weight: 700;
+      .head-act { display: flex; gap: 4px; }
+      .icon-btn {
+        border: 1.5px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 8px; padding: 3px 8px; font-size: 11.5px; font-weight: 700;
+        box-shadow: 0 1.5px 0 #1e293b;
       }
-      .tip-chrome {
-        padding: 8px 10px; border-radius: 8px; margin-bottom: 9px;
-        background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a;
-        font-size: 12.5px; line-height: 1.5;
+      .icon-btn:hover { background: #f3ecd9; }
+      .icon-btn:active { transform: translateY(1.5px); box-shadow: none; }
+
+      .card-box {
+        background: #fffdf7; border: 1.5px solid #d8c8aa;
+        border-radius: 10px; padding: 9px 10px; margin-bottom: 8px;
+        display: grid; gap: 7px;
       }
-      label.f { display: grid; gap: 4px; font-size: 12px; font-weight: 700; color: #36475a; margin-bottom: 8px; }
-      .row2 { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
+      .tip-box {
+        padding: 8px 10px; border-radius: 8px;
+        background: #f3ecd9; border: 1.5px solid #d8c8aa; color: #334155;
+        font-size: 12px; line-height: 1.5;
+      }
+      .row2 { display: grid; grid-template-columns: 1fr 96px; gap: 6px; }
+      label.f { display: grid; gap: 2px; font-size: 11.5px; font-weight: 800; color: #334155; }
       select, input[type="text"], input[type="number"], textarea {
-        width: 100%; padding: 7px 9px; border: 1px solid #c4d1e2;
-        border-radius: 8px; background: #fff; color: #1c2420;
+        width: 100%; padding: 5px 8px; border: 1.5px solid #d8c8aa;
+        border-radius: 7px; background: #fff; color: #1e293b; font-size: 13px;
       }
-      textarea { min-height: 68px; resize: vertical; }
+      select:focus, input:focus, textarea:focus {
+        outline: none; border-color: #1f6640; box-shadow: 0 0 0 2px rgba(31, 102, 64, .18);
+      }
+      textarea { min-height: 70px; resize: vertical; line-height: 1.48; }
+
+      details.param-fold {
+        border: 1.5px dashed #d8c8aa; border-radius: 8px; background: #faf5e8;
+        padding: 6px 8px;
+      }
+      details.param-fold summary {
+        cursor: pointer; font-size: 11.5px; font-weight: 800; color: #475569;
+        user-select: none;
+      }
+      details.param-fold .param-body { display: grid; gap: 6px; margin-top: 7px; }
+
       .btn-pri {
-        width: 100%; border: 0; border-radius: 10px; padding: 9px 12px;
-        background: #1d4ed8; color: #fff; font-weight: 800; margin-bottom: 7px;
+        width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 8px 10px;
+        background: #1f6640; color: #fff; font-weight: 800; font-size: 13.5px;
+        box-shadow: 0 3px 0 #1e293b; margin-bottom: 6px;
+        transition: transform .08s ease, box-shadow .08s ease;
       }
+      .btn-pri:hover:not(:disabled) { background: #175132; }
+      .btn-pri:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+      .btn-pri:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+
       .btn-sec {
-        width: 100%; border: 1px solid #b8cce4; border-radius: 10px; padding: 7px 10px;
-        background: #eef5fc; color: #173d68; font-weight: 700; font-size: 12.5px; margin-bottom: 6px;
+        width: 100%; border: 1.5px solid #1e293b; border-radius: 8px; padding: 6px 8px;
+        background: #fffdf7; color: #1e293b; font-weight: 700; font-size: 12px;
+        box-shadow: 0 2px 0 #1e293b; margin-bottom: 6px;
       }
+      .btn-sec:hover:not(:disabled) { background: #f3ecd9; }
+      .btn-sec:active:not(:disabled) { transform: translateY(1.5px); box-shadow: none; }
+      .btn-sec:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+
       .status {
-        margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
-        background: #eef6f0; border: 1px solid #9cc7aa; color: #163e28;
+        margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+        background: #e6f3eb; border: 1.5px solid #1f6640; color: #14432a;
         white-space: pre-wrap; display: none;
       }
       .status.show { display: block; }
-      .status.err { background: #fef2f2; border-color: #f87171; color: #7f1d1d; }
+      .status.err { background: #fdeceb; border-color: #b3261e; color: #7f1d1d; }
+
+      .foot {
+        margin-top: 6px; padding-top: 6px; border-top: 1.5px dashed #d8c8aa;
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      }
+      .foot-guard { font-size: 11px; font-weight: 700; color: #64748b; }
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
-    <div class="wrap" id="wrap">
-      <div class="panel" id="panel" role="dialog" aria-label="專案展期與展期單輔助">
-        <div class="head" id="drag-head" title="按住可拖曳面板位置">
-          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 展期單列印小幫手' : '⠿ 一鍵專案展期（可拖曳）'}</h2>
-          <div style="display:flex;gap:6px;">
-            <button type="button" class="btn-xs" id="btn-reset-pos" title="重設位置">↘</button>
-            <button type="button" class="btn-xs" id="btn-opts">⚙ 設定</button>
-            <button type="button" class="btn-xs" id="btn-close">－</button>
-          </div>
+    <div class="panel" id="panel" role="dialog" aria-label="專案展期與展期單輔助">
+      <div class="head" id="drag-head" title="按住可拖曳面板位置">
+        <div class="head-title">
+          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 展期單列印' : '⠿ 專案展期小幫手'}</h2>
+          <span class="ver-tag">${EXT_VER}</span>
         </div>
+        <div class="head-act">
+          <button type="button" class="icon-btn" id="btn-opts">⚙ 設定</button>
+          <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">↘</button>
+          <button type="button" class="icon-btn" id="btn-close" title="收合">－</button>
+        </div>
+      </div>
 
-        <div class="guard">🔒 最保守護欄：填完欄位後停在紅框「申請／列印」前，由您親自點擊。</div>
-
-        ${IS_REPORT_VIEWER ? `
-          <div class="tip-chrome">
+      ${IS_REPORT_VIEWER ? `
+        <div class="card-box">
+          <div class="tip-box">
             ${IS_EDGE
-              ? '偵測到目前為 <b>Edge</b>：可直接點報表列印鈕，或先存 PDF 備存後列印。'
-              : '偵測到目前為 <b>Chrome</b>：本系統 DevExpress 報表直接列印常受內嵌 PDF 限制而無畫面，建議直接按下方「匯出 PDF」下載後列印（或於 <code>chrome://settings/content/pdfDocuments</code> 改為「在 Chrome 中開啟 PDF」並允許本網站彈出視窗）。'}
+              ? '目前為 <b>Edge</b>：可直接點報表列印按鈕，或先匯出 PDF 留存後列印。'
+              : '目前為 <b>Chrome</b>：直接列印展期單常受瀏覽器限制無畫面，建議直接點下方「匯出 PDF」下載後列印。'}
           </div>
           <button type="button" class="btn-pri" id="btn-rv-pdf">📄 展開「儲存至檔案 → PDF」（Chrome 推薦）</button>
-          <button type="button" class="btn-sec" id="btn-rv-print">🖨 標示報表直接列印鈕（Edge 適用）</button>
-        ` : `
-          <div class="row2">
-            <label class="f">擬修正列管項目關鍵字
-              <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
-            </label>
-            <label class="f">自訂天數（0=依系統）
-              <input type="number" id="ext-days" min="0" max="180" value="0">
-            </label>
-          </div>
-          <label class="f">申請事由勾選
-            <select id="ext-reason-code">
-              ${REASON_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
-            </select>
-          </label>
+          <button type="button" class="btn-sec" id="btn-rv-print">🖨 標示報表直接列印按鈕（Edge 適用）</button>
+          ${IS_EDGE ? '' : '<button type="button" class="btn-sec" id="btn-copy-pdf-url">📋 複製 Chrome PDF 顯示設定網址</button>'}
+        </div>
+      ` : `
+        <div class="card-box">
           <label class="f">常用申請原因範本
             <select id="ext-reason-sel"></select>
           </label>
           <label class="f">申請原因內容（可微調）
-            <textarea id="ext-reason-text"></textarea>
+            <textarea id="ext-reason-text" placeholder="請輸入本次申請展期原因"></textarea>
           </label>
-          <label class="f">預定工作事項（支援 {主旨} 自動帶入本案主旨）
-            <input type="text" id="ext-work-tpl" value="{主旨}">
-          </label>
-          <button type="button" class="btn-pri" id="btn-fill-ext">⚡ 一鍵填入專案展期表單（停在「申請」前）</button>
-          <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製申請原因（備用）</button>
-        `}
+          <details class="param-fold">
+            <summary>▸ 展開調整列管項目、天數與工作事項</summary>
+            <div class="param-body">
+              <div class="row2">
+                <label class="f">擬修正列管項目關鍵字
+                  <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
+                </label>
+                <label class="f">自訂天數（0=依系統）
+                  <input type="number" id="ext-days" min="0" max="180" value="0">
+                </label>
+              </div>
+              <label class="f">申請事由勾選
+                <select id="ext-reason-code">
+                  ${REASON_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
+                </select>
+              </label>
+              <label class="f">預定工作事項（{主旨} 自動帶入本案主旨或原因）
+                <input type="text" id="ext-work-tpl" value="{主旨}">
+              </label>
+            </div>
+          </details>
+        </div>
+        <button type="button" class="btn-pri" id="btn-fill-ext">⚡ 一鍵填入專案展期表單（停在「申請」前）</button>
+        <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製申請原因（備用）</button>
+      `}
 
-        <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+
+      <div class="foot">
+        <span class="foot-guard">🔒 純本機・停在紅框「申請／列印」前</span>
       </div>
+    </div>
 
+    <div class="wrap" id="wrap">
       <button type="button" class="fab" id="fab" aria-expanded="false">
-        ${IS_REPORT_VIEWER ? '🖨 展期單列印' : '📅 專案展期'}
+        <span>${IS_REPORT_VIEWER ? '🖨 展期單列印' : '📅 專案展期'}</span>
+        <span class="fab-badge">${EXT_VER}</span>
       </button>
     </div>
   `;
@@ -174,8 +269,9 @@
 
   const POS_KEY = 'gwSpeed30PanelPos';
   const FAB_POS_KEY = 'gwSpeed30FabPos';
+
   function clampBox(left, top, el) {
-    const w = (el && el.offsetWidth) || 372;
+    const w = (el && el.offsetWidth) || 376;
     const h = (el && el.offsetHeight) || 120;
     return {
       left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8)),
@@ -261,15 +357,17 @@
     clickAlso: true,
     onDragged: () => { fabJustDragged = true; setTimeout(() => { fabJustDragged = false; }, 120); },
   });
+  window.addEventListener('resize', applySavedPos);
+
   $('#btn-reset-pos').addEventListener('click', () => {
     panel.style.left = '';
     panel.style.top = '';
-    panel.style.right = '18px';
+    panel.style.right = '16px';
     panel.style.bottom = '64px';
     wrap.style.left = '';
     wrap.style.top = '';
-    wrap.style.right = '18px';
-    wrap.style.bottom = '18px';
+    wrap.style.right = '16px';
+    wrap.style.bottom = '14px';
     try {
       localStorage.removeItem(POS_KEY);
       localStorage.removeItem(FAB_POS_KEY);
@@ -277,6 +375,7 @@
   });
 
   let seq = 0;
+  let actionBusy = false;
   const pending = new Map();
 
   function setStatus(msg, isErr = false) {
@@ -285,8 +384,17 @@
     statusBox.classList.add('show');
   }
 
+  function formatExtError(err) {
+    const msg = String((err && err.message) || err || '執行失敗');
+    if (/context invalidated/i.test(msg)) {
+      return '擴充功能已更新，請重新整理此頁面後再操作。';
+    }
+    return msg;
+  }
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.type !== 'GW_SPEED30_EXT_RESULT') return;
+    if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
     const rec = pending.get(ev.data.reqId);
     if (!rec) return;
     pending.delete(ev.data.reqId);
@@ -294,15 +402,15 @@
     rec.resolve(ev.data);
   });
 
-  function callMain(type, extra = {}) {
+  function callMain(type, payload = {}) {
     return new Promise((resolve) => {
       const reqId = `ext-${Date.now()}-${++seq}`;
       const timer = setTimeout(() => {
         pending.delete(reqId);
-        resolve({ ok: false, error: '頁面引擎回應逾時' });
-      }, 8000);
+        resolve({ ok: false, error: '頁面引擎回應逾時，請確認畫面已載入完成。' });
+      }, 12000);
       pending.set(reqId, { resolve, timer });
-      window.postMessage({ type, reqId, ...extra }, '*');
+      window.postMessage({ type, reqId, payload }, targetOrigin);
     });
   }
 
@@ -318,18 +426,45 @@
     fab.setAttribute('aria-expanded', 'false');
   });
   $('#btn-opts').addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'GW_OPEN_OPTIONS' }).catch(() => {});
+    try {
+      chrome.runtime.sendMessage({ type: 'GW_OPEN_OPTIONS' }).catch((err) => {
+        setStatus(`✗ ${formatExtError(err)}`, true);
+      });
+    } catch (err) {
+      setStatus(`✗ ${formatExtError(err)}`, true);
+    }
   });
 
   if (IS_REPORT_VIEWER) {
-    $('#btn-rv-pdf').addEventListener('click', async () => {
-      const res = await callMain('GW_SPEED30_REPORT_ASSIST', { mode: 'pdf' });
-      setStatus(res.ok ? `✓ ${res.summary}` : `✗ ${res.error}`, !res.ok);
-    });
-    $('#btn-rv-print').addEventListener('click', async () => {
-      const res = await callMain('GW_SPEED30_REPORT_ASSIST', { mode: 'print' });
-      setStatus(res.ok ? `✓ ${res.summary}` : `✗ ${res.error}`, !res.ok);
-    });
+    const btnPdf = $('#btn-rv-pdf');
+    const btnPrint = $('#btn-rv-print');
+    const btnCopyUrl = $('#btn-copy-pdf-url');
+    const runReport = async (mode) => {
+      if (actionBusy) return;
+      actionBusy = true;
+      btnPdf.disabled = true;
+      btnPrint.disabled = true;
+      try {
+        const res = await callMain('GW_SPEED30_REPORT_ASSIST', { mode });
+        setStatus(res.ok ? `✓ ${res.summary}` : `✗ ${res.error}`, !res.ok);
+      } finally {
+        actionBusy = false;
+        btnPdf.disabled = false;
+        btnPrint.disabled = false;
+      }
+    };
+    btnPdf.addEventListener('click', () => runReport('pdf'));
+    btnPrint.addEventListener('click', () => runReport('print'));
+    if (btnCopyUrl) {
+      btnCopyUrl.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText('chrome://settings/content/pdfDocuments');
+          setStatus('📋 已複製 Chrome PDF 設定網址，請貼到網址列開啟。', false);
+        } catch (e) {
+          setStatus('無法自動複製，請手動於網址列輸入 chrome://settings/content/pdfDocuments', true);
+        }
+      });
+    }
   } else {
     const monitorInp = $('#ext-monitor');
     const daysInp = $('#ext-days');
@@ -337,13 +472,20 @@
     const reasonSel = $('#ext-reason-sel');
     const reasonTxt = $('#ext-reason-text');
     const workTplInp = $('#ext-work-tpl');
+    const fillBtn = $('#btn-fill-ext');
+    let userEditedReason = false;
+    let lastReasonIdx = '0';
 
-    const renderConfig = () => {
+    reasonTxt.addEventListener('input', () => { userEditedReason = true; });
+
+    const renderConfig = (force = false) => {
       const ext = (store.getConfig().extensionPrefs) || {};
-      monitorInp.value = ext.monitorItemKeyword || '';
-      daysInp.value = String(ext.defaultDays != null ? ext.defaultDays : 0);
-      reasonCodeSel.value = ext.reasonCode || 'ReasonsZ';
-      workTplInp.value = ext.workItemTemplate || '{主旨}';
+      if (force || !monitorInp.value) monitorInp.value = ext.monitorItemKeyword || '';
+      if (force) {
+        daysInp.value = String(ext.defaultDays != null ? ext.defaultDays : 0);
+        reasonCodeSel.value = ext.reasonCode || 'ReasonsZ';
+        workTplInp.value = ext.workItemTemplate || '{主旨}';
+      }
       const reasons = ext.reasons || [];
       reasonSel.innerHTML = '';
       reasons.forEach((r, i) => {
@@ -352,25 +494,41 @@
         opt.textContent = r.length > 28 ? `${r.slice(0, 28)}…` : r;
         reasonSel.appendChild(opt);
       });
-      if (reasons[0] && !reasonTxt.value) reasonTxt.value = reasons[0];
+      if (reasons[0] && (!userEditedReason || !reasonTxt.value)) {
+        reasonTxt.value = reasons[0];
+        userEditedReason = false;
+        lastReasonIdx = '0';
+      }
     };
 
     reasonSel.addEventListener('change', () => {
       const reasons = (store.getConfig().extensionPrefs && store.getConfig().extensionPrefs.reasons) || [];
       const r = reasons[Number(reasonSel.value)];
-      if (r) reasonTxt.value = r;
+      if (!r) return;
+      if (userEditedReason && reasonTxt.value.trim() && !window.confirm('您已手動修改申請原因，切換範本會覆蓋目前文字，確定要切換嗎？')) {
+        reasonSel.value = lastReasonIdx;
+        return;
+      }
+      reasonTxt.value = r;
+      userEditedReason = false;
+      lastReasonIdx = reasonSel.value;
     });
 
     $('#btn-copy-ext').addEventListener('click', async () => {
+      const txt = reasonTxt.value.trim();
+      if (!txt) { setStatus('目前沒有申請原因可複製。', false); return; }
       try {
-        await navigator.clipboard.writeText(reasonTxt.value.trim());
+        await navigator.clipboard.writeText(txt);
         setStatus('📋 已複製申請原因到剪貼簿。', false);
       } catch (e) {
         setStatus('無法自動複製，請手動選取上方文字。', true);
       }
     });
 
-    $('#btn-fill-ext').addEventListener('click', async () => {
+    fillBtn.addEventListener('click', async () => {
+      if (actionBusy) return;
+      actionBusy = true;
+      fillBtn.disabled = true;
       const cfgExt = (store.getConfig().extensionPrefs) || {};
       const payload = {
         applyType: cfgExt.applyType || 'Paper',
@@ -381,20 +539,25 @@
         workItemTemplate: workTplInp.value.trim() || '{主旨}',
       };
       setStatus('⏳ 正在填入專案展期表單與預定工作事項…', false);
-      const res = await callMain('GW_SPEED30_EXT_FILL', { payload });
-      if (res.ok) {
-        setStatus(`✓ 已填入：${(res.filled || []).join('、')}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false);
-      } else {
-        setStatus(`⚠ ${res.error}`, true);
+      try {
+        const res = await callMain('GW_SPEED30_EXT_FILL', payload);
+        if (res.ok) {
+          setStatus(`✓ 已填入：${(res.filled || []).join('、')}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false);
+        } else {
+          setStatus(`⚠ ${res.error}`, true);
+        }
+      } finally {
+        actionBusy = false;
+        fillBtn.disabled = false;
       }
     });
 
-    store.ready.then(renderConfig);
-    globalThis.addEventListener('gw-config-changed', renderConfig);
+    store.ready.then(() => renderConfig(true));
+    globalThis.addEventListener('gw-config-changed', () => renderConfig(false));
   }
 
   function mount() {
-    if (!document.body) return;
+    if (!document.body || isLoginLikePage()) return;
     if (!document.getElementById(host.id)) document.body.appendChild(host);
     applySavedPos();
   }

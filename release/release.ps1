@@ -35,9 +35,9 @@ $ErrorActionPreference = 'Stop'
 # ===== 專案設定（本檔只服務這一個擴充功能） =====
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $ExtensionDir = Join-Path $ProjectRoot 'extension'
-$ItemId = if ($env:CWS_ITEM_ID) { $env:CWS_ITEM_ID } else { 'mgngigfchifffeiajgekeeadcoglcfbe' }
+$ItemId = if ($env:CWS_ITEM_ID) { $env:CWS_ITEM_ID } else { '' }
 $PublisherIdDefault = $env:CWS_PUBLISHER_ID
-$PackageName = '公文自動填入校網公告'
+$PackageName = '公文自動填入小幫手（SPEED30／DocNet）'
 $HasChangelog = $false
 $DashboardPackageUrl = if ($PublisherIdDefault) { "https://chrome.google.com/webstore/devconsole/$PublisherIdDefault/$ItemId/edit/package" } else { 'https://chrome.google.com/webstore/devconsole' }
 $CredentialsPath = Join-Path $HOME '.config\chrome-webstore\credentials.json'
@@ -185,8 +185,9 @@ print("ok")
 }
 
 function Get-FilesToPack {
-    $excludeDirNames = @('.git', 'node_modules', 'test', 'tests', 'release', '__pycache__')
+    $excludeDirNames = @('.git', 'node_modules', 'test', 'tests', 'release', '__pycache__', 'native', 'vendor')
     $excludeFileNames = @('thumbs.db', '.ds_store', '.gitignore', '.env', 'package.json', 'package-lock.json')
+    $excludeExts = @('.md', '.pem', '.bat', '.ps1', '.exe', '.cmd')
     $files = New-Object System.Collections.Generic.List[object]
     $root = (Resolve-Path -LiteralPath $ExtensionDir).Path
     Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object {
@@ -199,7 +200,7 @@ function Get-FilesToPack {
         }
         $nameLower = $_.Name.ToLowerInvariant()
         if ($excludeFileNames -contains $nameLower) { $skip = $true }
-        if ($nameLower.EndsWith('.md') -or $nameLower.EndsWith('.pem')) { $skip = $true }
+        if ($excludeExts -contains $_.Extension.ToLowerInvariant()) { $skip = $true }
         if ($skip) { return }
         $arc = ($rel -replace '\\', '/')
         $files.Add([pscustomobject]@{ Src = $_.FullName; Name = $arc })
