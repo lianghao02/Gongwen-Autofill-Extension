@@ -1,874 +1,846 @@
 /*
- * 文書編輯（edms.tycg.gov.tw/DocEditorHome）：
- *   - 從公文系統清單按「✍ 簽辦」選好範本後，編輯器打開時自動填入便簽
- *   - 左下角也有「✍ 簽辦範本」小面板，可直接在編輯器裡套用
- * 只填入，不按儲存、不按傳送；由使用者檢查後自己按。
+ * SPEED30／DocNet 文書編輯頁（/SPEED30/SUPERDESK/SUPERDESK/EIC）面板（ISOLATED world）
+ * - 三純淨分頁：「✍ 簽」、「✉ 函／函稿」、「🖨 一鍵列印」，簽與函完全不混雜，開啟時自動依目前文稿切換。
+ * - 右下角預設停靠＋跨 iframe 防卡死拖曳（PointerCapture + 全螢幕遮罩）。
+ * - 檔號明確拆成「年度 + 分類號 + 保存年限」，內文先清空再貼上，最後絕不自動上傳／送印。
  */
 (function () {
   'use strict';
-  if (window.__gwEdms) return;
-  window.__gwEdms = true;
+  if (window.__gwDocnetUi) return;
+  window.__gwDocnetUi = true;
 
-  const T = globalThis.GW_SIGN_TEMPLATES || [];
-  const C = globalThis.GW_FILE_CLASSES || [];
-  const MAX_AGE = 3 * 60 * 1000;
+  const store = globalThis.GW_STORE;
+  if (!store) return;
 
-  // ---------- 畫面：左下角分流高亮引導（簽辦模式 vs 決行歸檔模式）＋訊息 ----------
+  const POS_KEY = 'gwDocnetPanelPos';
+  const FAB_POS_KEY = 'gwDocnetFabPos';
+  const ROC_NOW = String(new Date().getFullYear() - 1911);
+  const EXT_VER = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
+    ? `v${chrome.runtime.getManifest().version}`
+    : 'v2.0.3';
+
   const host = document.createElement('div');
-  host.id = 'gw-sign-host';
+  host.id = 'gw-docnet-host';
   const shadow = host.attachShadow({ mode: 'open' });
+
   shadow.innerHTML = `
     <style>
       :host { all: initial; }
-      .wrap { position: fixed; left: 56px; bottom: 18px; z-index: 2147483000; font: 14px/1.5 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; color: #1c2a21; }
-      button { font: inherit; cursor: pointer; }
-      .mode-sign[hidden], .mode-archive[hidden] { display: none !important; }
+      * { box-sizing: border-box; }
+      .drag-shield {
+        display: none; position: fixed; inset: 0; z-index: 2147483500;
+        cursor: move; background: transparent;
+      }
+      .drag-shield.on { display: block; }
+      .wrap {
+        position: fixed; right: 16px; bottom: 14px; z-index: 2147483000;
+        font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+        color: #1e293b;
+      }
+      button, select, input, textarea { font: inherit; color: inherit; }
+      button { cursor: pointer; }
 
-      /* 左下角高亮主按鈕（共用骨架） */
+      /* 暖紙手帳觸感系 FAB */
       .fab {
-        position: relative; display: inline-flex; align-items: center; gap: 7px;
-        border: 2px solid rgba(255,255,255,.92);
-        color: #fff; border-radius: 999px; padding: 10px 16px;
-        font-size: 15px; font-weight: 700; letter-spacing: .03em;
-        transition: transform .16s ease, box-shadow .16s ease, background .16s ease;
+        display: inline-flex; align-items: center; gap: 7px;
+        border: 2px solid #1e293b;
+        background: #1f6640;
+        color: #fff; border-radius: 999px; padding: 7px 13px;
+        font-size: 13px; font-weight: 800;
+        box-shadow: 0 3px 0 #1e293b;
+        transition: transform .08s ease, box-shadow .08s ease;
       }
-      .fab:hover { transform: translateY(-2px); animation: none; }
-      .fab:active { transform: translateY(0); }
-      .fab:disabled { opacity: .78; cursor: wait; transform: none; animation: none; }
-      .fab-icon { font-size: 16px; line-height: 1; }
+      .fab:hover { background: #175132; }
+      .fab:active { transform: translateY(2px); box-shadow: none; }
       .fab-badge {
-        display: inline-block; padding: 1px 7px; border-radius: 999px;
-        font-size: 12px; font-weight: 800; line-height: 1.4;
-        box-shadow: 0 1px 2px rgba(0,0,0,.15);
-      }
-      .fab-arrow { font-size: 11px; opacity: .9; transition: transform .18s ease; }
-
-      /* 簽辦模式：翠綠高亮 */
-      .fab-sign {
-        background: linear-gradient(135deg, #167942 0%, #24a85a 100%);
-        box-shadow: 0 6px 18px rgba(22, 121, 66, .42), 0 0 0 0 rgba(36, 168, 90, .55);
-        animation: gw-fab-pulse 2.4s ease-out infinite;
-      }
-      .fab-sign:hover {
-        background: linear-gradient(135deg, #126637 0%, #1e964f 100%);
-        box-shadow: 0 10px 24px rgba(22, 121, 66, .52);
-      }
-      .fab-sign[aria-expanded="true"] {
-        background: #14532d;
-        box-shadow: 0 4px 12px rgba(20, 83, 45, .38);
-        animation: none;
-      }
-      .fab-sign[aria-expanded="true"] .fab-arrow { transform: rotate(180deg); }
-      .fab-sign .fab-badge { background: #fde047; color: #14532d; }
-      .fab-sign .fab-badge.warn { background: #fed7aa; color: #9a3412; }
-
-      @keyframes gw-fab-pulse {
-        0%   { box-shadow: 0 6px 18px rgba(22, 121, 66, .42), 0 0 0 0 rgba(36, 168, 90, .62); }
-        65%  { box-shadow: 0 6px 18px rgba(22, 121, 66, .42), 0 0 0 13px rgba(36, 168, 90, 0); }
-        100% { box-shadow: 0 6px 18px rgba(22, 121, 66, .42), 0 0 0 0 rgba(36, 168, 90, 0); }
+        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
+        border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 900;
       }
 
-      /* 決行歸檔模式：寶藍高亮（與簽辦流程視覺明確區隔） */
-      .fab-archive {
-        background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-        box-shadow: 0 6px 18px rgba(29, 78, 216, .42), 0 0 0 0 rgba(59, 130, 246, .55);
-        animation: gw-archive-pulse 2.4s ease-out infinite;
+      /* 暖紙手帳觸感系浮動工作面板 */
+      .panel {
+        display: none; position: fixed; right: 16px; bottom: 64px; z-index: 2147483010; width: 376px;
+        max-height: calc(100vh - 24px); overflow-y: auto;
+        font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+        color: #1e293b;
+        background-color: #faf5e8;
+        background-image: radial-gradient(#e4d7be 1.1px, transparent 1.1px);
+        background-size: 20px 20px;
+        border: 2px solid #1e293b; border-radius: 14px;
+        box-shadow: 0 4px 0 #1e293b, 0 14px 32px rgba(15, 23, 42, .22);
+        padding: 10px 11px 9px;
       }
-      .fab-archive:hover {
-        background: linear-gradient(135deg, #1e40af 0%, #1d4ed8 100%);
-        box-shadow: 0 10px 24px rgba(29, 78, 216, .52);
-      }
-      .fab-archive .fab-badge { background: #fde047; color: #1e3a8a; }
-      /* 熟手模式降噪：使用 3 次以上後停止呼吸脈衝、尺寸略微精巧，不干擾閱讀 */
-      .fab.calm { animation: none; padding: 8px 14px; font-size: 14px; }
-      .fab.calm:hover { transform: translateY(-2px); }
-
-      @keyframes gw-archive-pulse {
-        0%   { box-shadow: 0 6px 18px rgba(29, 78, 216, .42), 0 0 0 0 rgba(59, 130, 246, .62); }
-        65%  { box-shadow: 0 6px 18px rgba(29, 78, 216, .42), 0 0 0 13px rgba(59, 130, 246, 0); }
-        100% { box-shadow: 0 6px 18px rgba(29, 78, 216, .42), 0 0 0 0 rgba(59, 130, 246, 0); }
-      }
-
-      /* 首次／引導提示氣泡（共用結構） */
-      .guide {
-        display: none; position: absolute; left: 0; bottom: 58px; width: 274px;
-        color: #fff; border-radius: 12px;
-        padding: 11px 12px 10px;
-        animation: gw-guide-float 2.6s ease-in-out infinite;
-      }
-      .guide.show { display: block; }
-      .guide::after {
-        content: ""; position: absolute; left: 26px; bottom: -9px;
-        width: 14px; height: 14px; transform: rotate(45deg);
-      }
-      .guide-sign {
-        background: #133a22; border: 2px solid #4ade80;
-        box-shadow: 0 12px 28px rgba(19, 58, 34, .34);
-      }
-      .guide-sign::after { background: #133a22; border-right: 2px solid #4ade80; border-bottom: 2px solid #4ade80; }
-      .guide-sign .guide-desc { color: #ecfdf5; }
-      .guide-sign .guide-open { background: #4ade80; color: #0f321c; }
-      .guide-sign .guide-open:hover { background: #86efac; }
-      .guide-sign .guide-ok { color: #bbf7d0; }
-
-      .guide-archive {
-        background: #172554; border: 2px solid #60a5fa;
-        box-shadow: 0 12px 28px rgba(23, 37, 84, .36);
-      }
-      .guide-archive::after { background: #172554; border-right: 2px solid #60a5fa; border-bottom: 2px solid #60a5fa; }
-      .guide-archive .guide-desc { color: #eff6ff; }
-      .guide-archive .guide-open { background: #60a5fa; color: #0f172a; }
-      .guide-archive .guide-open:hover { background: #93c5fd; }
-      .guide-archive .guide-ok { color: #bfdbfe; }
-
-      .guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-      .guide-title { font-size: 14px; font-weight: 800; color: #fde047; }
-      .guide-x {
-        border: 0; background: transparent; color: rgba(255,255,255,.78);
-        font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px;
-      }
-      .guide-x:hover { color: #fff; background: rgba(255,255,255,.14); }
-      .guide-desc { margin: 0 0 9px; font-size: 12.5px; line-height: 1.5; }
-      .guide-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .guide-open {
-        border: 0; font-size: 12.5px; font-weight: 800;
-        padding: 5px 11px; border-radius: 999px;
-      }
-      .guide-ok {
-        border: 0; background: transparent; font-size: 12px; padding: 4px 6px;
-        text-decoration: underline; text-underline-offset: 2px;
-      }
-      .guide-ok:hover { color: #fff; }
-
-      @keyframes gw-guide-float {
-        0%, 100% { transform: translateY(0); }
-        50%      { transform: translateY(-4px); }
-      }
-
-      /* 展開後的簽辦範本面板 */
-      .panel { display: none; position: absolute; left: 0; bottom: 58px; width: 316px; background: #fff; border: 2px solid #1e874b;
-        border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.26); padding: 12px; }
       .panel.open { display: block; }
-      .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
-      .panel h2 { font-size: 15px; font-weight: 800; margin: 0; color: #14532d; }
-      .panel-x { border: 0; background: #eef5f0; color: #2f553c; border-radius: 6px; padding: 2px 7px; font-size: 13px; }
-      .panel-x:hover { background: #dbece0; color: #14532d; }
-      .cls { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; font-size: 13px; }
-      .tpl { display: block; width: 100%; text-align: left; margin: 0 0 6px; padding: 7px 9px; border: 1px solid #c9d8cd; background: #f4f8f5; border-radius: 8px; transition: background .12s ease, border-color .12s ease; }
-      .tpl:hover { background: #e2eee4; border-color: #24a85a; }
-      .tpl.rec { border: 2px solid #eab308; background: #fefce8; }
-      .tpl.rec:hover { background: #fef9c3; }
-      .rec-pill { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 999px; background: #f59e0b; color: #fff; font-size: 11px; font-weight: 700; }
-      .rec-note { font-size: 12px; color: #92400e; background: #fef9c3; border: 1px solid #fde047; border-radius: 6px; padding: 4px 8px; margin: 0 0 7px; }
-      .email-back { position: fixed; inset: 0; z-index: 2147483050; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
-      .email-card { width: min(620px, 100%); max-height: 86vh; display: flex; flex-direction: column; background: #fff; color: #1e293b; border-radius: 12px; overflow: hidden; box-shadow: 0 18px 46px rgba(0,0,0,.35); }
-      .email-h { display: flex; align-items: center; justify-content: space-between; padding: 11px 15px; background: #0f766e; color: #fff; font-weight: 700; font-size: 15px; }
-      .email-h button { border: 0; background: rgba(255,255,255,.18); color: #fff; border-radius: 6px; padding: 2px 8px; }
-      .email-b { padding: 12px 15px; overflow-y: auto; font-size: 13.5px; }
-      .email-b input { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin: 4px 0 10px; font: inherit; }
-      .email-prev { white-space: pre-wrap; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px 11px; max-height: 220px; overflow-y: auto; font-size: 13px; line-height: 1.55; }
-      .email-f { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 10px 15px; border-top: 1px solid #e2e8f0; background: #f8fafc; }
-      .em-btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; border-radius: 8px; padding: 6px 12px; font-weight: 700; font-size: 13px; }
-      .em-btn.pri { background: #0f766e; border-color: #0f766e; color: #fff; }
-      .tpl small { display: block; color: #3d4f43; font-size: 12px; }
-      .note { display: block; font-size: 12px; color: #3d4f43; margin: 4px 0 0; }
-      .toast { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); width: min(640px, calc(100vw - 32px)); padding: 11px 14px; border-radius: 10px;
-        background: #1c2a21; color: #fff; box-shadow: 0 10px 28px rgba(0,0,0,.32); display: none; z-index: 2147483001; }
-      .toast.show { display: flex; align-items: flex-start; gap: 10px; }
-      .toast.err { background: #8e1f14; border: 2px solid #fca5a5; }
-      .toast-body { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.55; white-space: pre-line; }
-      .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .toast-btn { border: 0; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; background: #fde047; color: #1c2a21; }
-      .toast-btn:hover { filter: brightness(1.06); }
-      .toast-x { border: 0; background: rgba(255,255,255,.16); color: #fff; border-radius: 6px; padding: 2px 8px; font-size: 13px; flex: none; }
-      .toast-x:hover { background: rgba(255,255,255,.28); }
-      button:focus-visible, input:focus-visible { outline: 3px solid #c0392b; outline-offset: 2px; }
 
-      @media (prefers-reduced-motion: reduce) {
-        .fab, .guide { animation: none; transition: none; }
+      .head {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 6px; padding-bottom: 7px; border-bottom: 1.5px dashed #d8c8aa;
+        cursor: move; user-select: none; margin-bottom: 8px;
       }
+      .head-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+      .head h2 { margin: 0; font-size: 14px; font-weight: 800; color: #1e293b; white-space: nowrap; }
+      .ver-tag {
+        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
+        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 900;
+      }
+      .head-act { display: flex; gap: 4px; }
+      .icon-btn {
+        border: 1.5px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 8px; padding: 3px 8px; font-size: 11.5px; font-weight: 700;
+        box-shadow: 0 1.5px 0 #1e293b;
+      }
+      .icon-btn:hover { background: #f3ecd9; }
+      .icon-btn:active { transform: translateY(1.5px); box-shadow: none; }
+
+      /* 三態導航列：簽｜函／函稿｜一鍵列印 */
+      .tabs {
+        display: grid; grid-template-columns: 1fr 1.15fr 1.1fr; gap: 6px;
+        margin-bottom: 9px; padding: 4px;
+        background: #f3ecd9; border: 1.5px solid #d8c8aa; border-radius: 10px;
+      }
+      .tab {
+        border: 1.5px solid transparent; background: transparent; color: #334155;
+        border-radius: 8px; padding: 6px 4px; font-weight: 800; font-size: 12.5px;
+        transition: background-color .12s ease, transform .08s ease;
+      }
+      .tab:hover:not(.active) { background: #fffdf7; border-color: #d8c8aa; }
+      .tab.active {
+        background: #1f6640; border-color: #1e293b; color: #fff;
+        box-shadow: 0 2px 0 #1e293b;
+      }
+      .tab[data-tab="print"].active {
+        background: #1d4ed8; border-color: #1e293b; color: #fff;
+      }
+
+      .sec { display: none; }
+      .sec.active { display: block; }
+
+      .card-box {
+        background: #fffdf7; border: 1.5px solid #d8c8aa;
+        border-radius: 10px; padding: 9px 10px; margin-bottom: 8px;
+      }
+
+      .tpl-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+      .tpl-select {
+        flex: 1; min-width: 0; padding: 5px 8px;
+        border: 1.5px solid #d8c8aa; border-radius: 8px;
+        background: #fff; color: #1e293b; font-weight: 700; font-size: 12.5px;
+      }
+      .form-grid { display: grid; gap: 7px; }
+      .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .row-3 { display: grid; grid-template-columns: 68px 1fr 56px; gap: 6px; }
+      .row-3-eq { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+
+      label.f { display: grid; gap: 2px; font-size: 11.5px; font-weight: 800; color: #334155; }
+      input[type="text"], textarea {
+        width: 100%; padding: 5px 8px; border: 1.5px solid #d8c8aa;
+        border-radius: 7px; background: #fff; color: #1e293b; font-size: 13px;
+      }
+      input[type="text"]:focus, textarea:focus, select:focus {
+        outline: none; border-color: #1f6640; box-shadow: 0 0 0 2px rgba(31, 102, 64, .18);
+      }
+      textarea { min-height: 98px; resize: vertical; line-height: 1.48; }
+      textarea.compact { min-height: 76px; }
+
+      .adv-box {
+        border: 1.5px dashed #d8c8aa; border-radius: 8px; background: #faf5e8;
+        padding: 6px 8px; display: grid; gap: 6px;
+      }
+      .adv-title { font-size: 11.5px; font-weight: 800; color: #334155; }
+
+      .btn-pri {
+        width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 8px 10px;
+        background: #1f6640; color: #fff; font-weight: 800; font-size: 13.5px;
+        box-shadow: 0 3px 0 #1e293b; margin-bottom: 6px;
+        transition: transform .08s ease, box-shadow .08s ease;
+      }
+      .btn-pri:hover:not(:disabled) { background: #175132; }
+      .btn-pri:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+      .btn-pri:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+
+      .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .btn-sm {
+        border: 1.5px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 8px; padding: 5px 6px; font-size: 12px; font-weight: 700;
+        box-shadow: 0 2px 0 #1e293b;
+      }
+      .btn-sm:hover { background: #f3ecd9; }
+      .btn-sm:active { transform: translateY(1.5px); box-shadow: none; }
+
+      .print-meta {
+        font-size: 12px; font-weight: 700; color: #334155;
+        background: #f3ecd9; border: 1px solid #d8c8aa; border-radius: 8px;
+        padding: 6px 9px; margin: 0 0 9px;
+      }
+      .grid-print { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .btn-print {
+        border: 2px solid #1e293b; background: #eff6ff; color: #1e3a8a;
+        border-radius: 10px; padding: 13px 6px; font-size: 14px; font-weight: 900;
+        box-shadow: 0 3px 0 #1e293b;
+        transition: transform .08s ease, box-shadow .08s ease;
+      }
+      .btn-print:hover { background: #dbeafe; }
+      .btn-print:active { transform: translateY(2px); box-shadow: none; }
+      .print-toggle {
+        margin-top: 9px; padding: 6px 8px; border-radius: 8px;
+        background: #faf5e8; border: 1.5px dashed #d8c8aa;
+        display: flex; align-items: center; gap: 7px; cursor: pointer;
+        font-size: 11.5px; font-weight: 700; color: #334155;
+      }
+      .print-toggle input { width: 15px; height: 15px; accent-color: #1f6640; cursor: pointer; }
+
+      .status {
+        margin-top: 7px; padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+        background: #e6f3eb; border: 1.5px solid #1f6640; color: #14432a;
+        white-space: pre-wrap; display: none;
+      }
+      .status.show { display: block; }
+      .status.err { background: #fdeceb; border-color: #b3261e; color: #7f1d1d; }
+
+      .foot {
+        margin-top: 7px; padding-top: 6px; border-top: 1.5px dashed #d8c8aa;
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      }
+      .foot-guard { font-size: 11px; font-weight: 700; color: #64748b; }
     </style>
-    <div class="wrap">
-      <!-- 簽辦流程專用 UI（主辦公文） -->
-      <div class="mode-sign">
-        <div class="guide guide-sign" role="region" aria-label="快速簽辦功能引導">
-          <div class="guide-head">
-            <span class="guide-title">✨ 點這裡一鍵自動簽辦</span>
-            <button class="guide-x" type="button" aria-label="關閉簽辦提示">✕</button>
+
+    <div class="drag-shield" id="drag-shield"></div>
+    <div class="panel" id="panel" role="dialog" aria-label="公文快速填單與列印面板">
+        <div class="head" id="drag-head" title="按住可拖曳面板位置">
+          <div class="head-title">
+            <h2>⠿ 公文小幫手</h2>
+            <span class="ver-tag">${EXT_VER}</span>
           </div>
-          <p class="guide-desc">不用重複手打便簽！點開選範本，自動填好檔號、決行層級與擬辦內容。</p>
-          <div class="guide-actions">
-            <button class="guide-open" type="button">立即打開範本 →</button>
-            <button class="guide-ok" type="button">我知道了</button>
+          <div class="head-act">
+            <button type="button" class="icon-btn" id="btn-options">⚙ 設定</button>
+            <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">↘</button>
+            <button type="button" class="icon-btn" id="btn-close" title="收合">－</button>
           </div>
         </div>
-        <div class="panel" role="dialog" aria-label="簽辦範本">
-          <div class="panel-head">
-            <h2>✍ 簽辦範本（自動填便簽）</h2>
-            <button class="panel-x" type="button" aria-label="關閉簽辦範本">✕</button>
+
+        <nav class="tabs" role="tablist" aria-label="功能導航">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="sign">✍ 簽</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="letter">✉ 函／函稿</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="print">🖨 一鍵列印</button>
+        </nav>
+
+        <!-- 分頁 1：簽（純粹只有簽的欄位） -->
+        <div class="sec active" id="sec-sign" role="tabpanel">
+          <div class="card-box">
+            <div class="tpl-bar">
+              <select class="tpl-select" id="sign-tpl-select" aria-label="套用簽範本"></select>
+              <button type="button" class="icon-btn" id="btn-save-sign-tpl">💾 存範本</button>
+            </div>
+            <div class="form-grid">
+              <div class="row-3">
+                <label class="f">年度<input type="text" id="s-year" placeholder="自動 ${ROC_NOW}"></label>
+                <label class="f">分類號<input type="text" id="s-class" placeholder="例如：210299"></label>
+                <label class="f">年限<input type="text" id="s-keep" placeholder="3"></label>
+              </div>
+              <label class="f">決行層級<input type="text" id="s-level" placeholder="第一層決行"></label>
+              <label class="f">簽內文（先清空原預設字再貼上）
+                <textarea id="s-body" placeholder="輸入本件簽的內容；留空則不動原本內文"></textarea>
+              </label>
+            </div>
           </div>
-          <div class="cls" role="radiogroup" aria-label="檔號"></div>
-          <div class="list"></div>
-          <label class="note"><input type="checkbox" class="auto"> 填好後自動傳送（陳核／會辦，系統會先儲存）</label>
+          <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 一鍵寫入「簽」（不自動上傳）</button>
+          <div class="btn-row">
+            <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製簽內文</button>
+            <button type="button" class="btn-sm" id="btn-clear-sign">🧹 清空欄位</button>
+          </div>
         </div>
-        <button class="fab fab-sign" type="button" aria-expanded="false" title="點這裡開啟一鍵簽辦範本，自動填好檔號、決行層級與便簽內容">
-          <span class="fab-icon" aria-hidden="true">⚡</span>
-          <span class="fab-text">一鍵簽辦範本</span>
-          <span class="fab-badge">快速</span>
-          <span class="fab-arrow" aria-hidden="true">▲</span>
-        </button>
+
+        <!-- 分頁 2：函／函稿（純粹只有函的欄位） -->
+        <div class="sec" id="sec-letter" role="tabpanel">
+          <div class="card-box">
+            <div class="tpl-bar">
+              <select class="tpl-select" id="letter-tpl-select" aria-label="套用函範本"></select>
+              <button type="button" class="icon-btn" id="btn-save-letter-tpl">💾 存範本</button>
+            </div>
+            <div class="form-grid">
+              <div class="row-3">
+                <label class="f">年度<input type="text" id="l-year" placeholder="自動 ${ROC_NOW}"></label>
+                <label class="f">分類號<input type="text" id="l-class" placeholder="例如：210299"></label>
+                <label class="f">年限<input type="text" id="l-keep" placeholder="5"></label>
+              </div>
+              <div class="row-2">
+                <label class="f">決行層級<input type="text" id="l-level" placeholder="第一層決行"></label>
+                <label class="f">分層負責<input type="text" id="l-delegation" placeholder="選填"></label>
+              </div>
+              <div class="row-2">
+                <label class="f">正本受文者（頓號隔）<input type="text" id="l-to" placeholder="例如：本局各分局"></label>
+                <label class="f">副本受文者<input type="text" id="l-cc" placeholder="選填"></label>
+              </div>
+              <label class="f">附件說明<input type="text" id="l-att" placeholder="例如：如說明（留空略過）"></label>
+              <div class="adv-box">
+                <div class="adv-title">發文字號（絕不自動取號）</div>
+                <label class="f">發文機關<input type="text" id="l-agency" placeholder="留空維持原值"></label>
+                <div class="row-3-eq">
+                  <label class="f">發文字<input type="text" id="l-word" placeholder="選填"></label>
+                  <label class="f">年度<input type="text" id="l-docYear" placeholder="${ROC_NOW}"></label>
+                  <label class="f">文號<input type="text" id="l-number" placeholder="選填"></label>
+                </div>
+              </div>
+              <label class="f">函內文（先清空原預設字再貼上）
+                <textarea id="l-body" class="compact" placeholder="輸入本件函的內容；留空則不動原本內文"></textarea>
+              </label>
+            </div>
+          </div>
+          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 一鍵寫入「函／函稿」（不自動上傳）</button>
+          <div class="btn-row">
+            <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製函內文</button>
+            <button type="button" class="btn-sm" id="btn-clear-letter">🧹 清空欄位</button>
+          </div>
+        </div>
+
+        <!-- 分頁 3：單純一鍵列印 -->
+        <div class="sec" id="sec-print" role="tabpanel">
+          <div class="card-box">
+            <p class="print-meta" id="print-info"></p>
+            <div class="grid-print">
+              <button type="button" class="btn-print" data-print="簽">🖨 簽</button>
+              <button type="button" class="btn-print" data-print="函稿">🖨 函稿</button>
+              <button type="button" class="btn-print" data-print="函">🖨 函</button>
+            </div>
+            <label class="print-toggle">
+              <input type="checkbox" id="chk-auto-print">
+              <span>直接自動送印（1 頁單面／2 頁↑雙面，印完回編輯頁）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+
+        <div class="foot">
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="icon-btn" id="btn-inspect">🔍 檢查畫面</button>
+            <button type="button" class="icon-btn" id="btn-copy-trace" title="複製最近一次寫入的去識別化追蹤紀錄（不含公文內容）">📋 複製追蹤</button>
+          </div>
+          <span class="foot-guard">🔒 純本機・不自動上傳</span>
+        </div>
       </div>
 
-      <!-- 決行歸檔專用 UI（決行公文） -->
-      <div class="mode-archive" hidden>
-        <div class="guide guide-archive" role="region" aria-label="一鍵歸檔功能引導">
-          <div class="guide-head">
-            <span class="guide-title">🗄 決行公文可直接一鍵歸檔</span>
-            <button class="guide-x" type="button" aria-label="關閉歸檔提示">✕</button>
-          </div>
-          <p class="guide-desc">這份公文已進入決行階段，點下方按鈕就能自動「傳送歸檔 → 檔管人員」。</p>
-          <div class="guide-actions">
-            <button class="guide-open" type="button">立即一鍵歸檔 →</button>
-            <button class="guide-ok" type="button">我知道了</button>
-          </div>
-        </div>
-        <button class="fab fab-archive" type="button" title="存查歸檔：自動執行「傳送歸檔 → 檔管人員」並完成確定">
-          <span class="fab-icon" aria-hidden="true">🗄</span>
-          <span class="fab-text">一鍵歸檔</span>
-          <span class="fab-badge">決行存查</span>
-        </button>
-      </div>
+    <div class="wrap" id="wrap">
+      <button type="button" class="fab" id="fab" aria-expanded="false">
+        <span>✍ 公文小幫手</span>
+        <span class="fab-badge">${EXT_VER}</span>
+      </button>
     </div>
-    <div class="toast" role="status" aria-live="polite">
-      <div class="toast-body">
-        <div class="toast-msg"></div>
-        <div class="toast-actions" hidden></div>
-      </div>
-      <button class="toast-x" type="button" aria-label="關閉提示">✕</button>
-    </div>`;
-  const $ = (s) => shadow.querySelector(s);
-  const modeSign = $('.mode-sign');
-  const modeArchive = $('.mode-archive');
-  const panel = $('.panel');
-  const fab = $('.fab-sign');
-  const fabBadge = $('.fab-sign .fab-badge');
-  const guide = $('.guide-sign');
-  const archiveBtn = $('.fab-archive');
-  const archiveText = $('.fab-archive .fab-text');
-  const archiveGuide = $('.guide-archive');
-  const toast = $('.toast');
-  const toastMsg = $('.toast-msg');
-  const toastActions = $('.toast-actions');
-  let toastTimer = 0;
-  let guideDismissed = false;
-  let fabUsedCount = 0;
-  let archiveGuideDismissed = false;
-  let archiveUsedCount = 0;
-  let storageLoaded = false;
-  let isArchiveMode = false;
-  let running = false;
-  let archiving = false;
-  $('.toast-x').addEventListener('click', () => toast.classList.remove('show'));
-  function say(msg, err, ms, actions) {
-    toastMsg.textContent = msg;
-    toast.classList.toggle('err', !!err);
-    toastActions.textContent = '';
-    if (Array.isArray(actions) && actions.length) {
-      for (const act of actions) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'toast-btn';
-        b.textContent = act.label;
-        b.addEventListener('click', act.onClick);
-        toastActions.appendChild(b);
+  `;
+
+  const $ = (sel) => shadow.querySelector(sel);
+  const panel = $('#panel');
+  const wrap = $('#wrap');
+  const fab = $('#fab');
+  const dragHead = $('#drag-head');
+  const dragShield = $('#drag-shield');
+  const signTplSel = $('#sign-tpl-select');
+  const letterTplSel = $('#letter-tpl-select');
+  const printInfo = $('#print-info');
+  const chkAutoPrint = $('#chk-auto-print');
+  const statusBox = $('#status');
+
+  const signFields = {
+    year: $('#s-year'),
+    cls: $('#s-class'),
+    keep: $('#s-keep'),
+    level: $('#s-level'),
+    body: $('#s-body'),
+  };
+  const letterFields = {
+    year: $('#l-year'),
+    cls: $('#l-class'),
+    keep: $('#l-keep'),
+    delegation: $('#l-delegation'),
+    level: $('#l-level'),
+    to: $('#l-to'),
+    cc: $('#l-cc'),
+    att: $('#l-att'),
+    body: $('#l-body'),
+    agency: $('#l-agency'),
+    word: $('#l-word'),
+    docYear: $('#l-docYear'),
+    number: $('#l-number'),
+  };
+
+  let reqSeq = 0;
+  const pending = new Map();
+
+  function setStatus(msg, isErr = false) {
+    statusBox.textContent = msg;
+    statusBox.classList.toggle('err', !!isErr);
+    statusBox.classList.add('show');
+  }
+
+  function switchTab(tab) {
+    shadow.querySelectorAll('.tab').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    shadow.querySelectorAll('.sec').forEach((s) => s.classList.toggle('active', s.id === `sec-${tab}`));
+  }
+
+  function callMain(type, payload, timeoutMs = 25000) {
+    return new Promise((resolve, reject) => {
+      const reqId = `gw-${Date.now()}-${++reqSeq}`;
+      const timer = setTimeout(() => {
+        pending.delete(reqId);
+        reject(new Error('頁面引擎回應逾時，請確認公文編輯畫面已完全載入。'));
+      }, timeoutMs);
+      pending.set(reqId, { resolve, reject, timer });
+      window.postMessage({ type, reqId, payload }, '*');
+    });
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_DOCNET_RES') return;
+    const rec = pending.get(ev.data.reqId);
+    if (!rec) return;
+    pending.delete(ev.data.reqId);
+    clearTimeout(rec.timer);
+    if (ev.data.ok) rec.resolve(ev.data.data);
+    else rec.reject(new Error(ev.data.error || '執行失敗'));
+  });
+
+  async function copyClipboardSafe(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ---------- 跨 iframe 絲滑拖曳 ----------
+  function clampBox(left, top, el) {
+    const w = (el && el.offsetWidth) || 354;
+    const h = (el && el.offsetHeight) || 120;
+    return {
+      left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8)),
+      top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - Math.min(h, 80) - 8)),
+    };
+  }
+  function applySavedPos() {
+    try {
+      const raw = localStorage.getItem(POS_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.left === 'number' && typeof p.top === 'number') {
+          const c = clampBox(p.left, p.top, panel);
+          panel.style.left = `${c.left}px`;
+          panel.style.top = `${c.top}px`;
+          panel.style.right = 'auto';
+          panel.style.bottom = 'auto';
+        }
       }
-      toastActions.hidden = false;
+      const fraw = localStorage.getItem(FAB_POS_KEY);
+      if (fraw) {
+        const fp = JSON.parse(fraw);
+        if (typeof fp.left === 'number' && typeof fp.top === 'number') {
+          const c = clampBox(fp.left, fp.top, wrap);
+          wrap.style.left = `${c.left}px`;
+          wrap.style.top = `${c.top}px`;
+          wrap.style.right = 'auto';
+          wrap.style.bottom = 'auto';
+        }
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function makeDraggable(handleEl, targetEl, storageKey, opts = {}) {
+    let dragging = null;
+    handleEl.style.touchAction = 'none';
+    handleEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (opts.ignoreButtons && e.target.closest('button')) return;
+      const rect = targetEl.getBoundingClientRect();
+      dragging = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        dx: e.clientX - rect.left,
+        dy: e.clientY - rect.top,
+        moved: false,
+      };
+      try { handleEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      if (!opts.clickAlso) dragShield.classList.add('on');
+    });
+    handleEl.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== dragging.pointerId) return;
+      const dist = Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY);
+      if (!dragging.moved && dist < 4) return;
+      dragging.moved = true;
+      dragShield.classList.add('on');
+      const c = clampBox(e.clientX - dragging.dx, e.clientY - dragging.dy, targetEl);
+      targetEl.style.left = `${c.left}px`;
+      targetEl.style.top = `${c.top}px`;
+      targetEl.style.right = 'auto';
+      targetEl.style.bottom = 'auto';
+    });
+    const endDrag = (e) => {
+      if (!dragging || e.pointerId !== dragging.pointerId) return;
+      const wasMoved = dragging.moved;
+      dragging = null;
+      dragShield.classList.remove('on');
+      try { handleEl.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      if (wasMoved) {
+        try {
+          const rect = targetEl.getBoundingClientRect();
+          localStorage.setItem(storageKey, JSON.stringify({ left: rect.left, top: rect.top }));
+        } catch (err) { /* ignore */ }
+        if (opts.onDragged) opts.onDragged();
+      }
+    };
+    handleEl.addEventListener('pointerup', endDrag);
+    handleEl.addEventListener('pointercancel', endDrag);
+  }
+  let fabJustDragged = false;
+  makeDraggable(dragHead, panel, POS_KEY, { ignoreButtons: true });
+  makeDraggable(fab, wrap, FAB_POS_KEY, {
+    clickAlso: true,
+    onDragged: () => { fabJustDragged = true; setTimeout(() => { fabJustDragged = false; }, 120); },
+  });
+
+  $('#btn-reset-pos').addEventListener('click', () => {
+    panel.style.left = '';
+    panel.style.top = '';
+    panel.style.right = '16px';
+    panel.style.bottom = '64px';
+    wrap.style.left = '';
+    wrap.style.top = '';
+    wrap.style.right = '16px';
+    wrap.style.bottom = '14px';
+    try {
+      localStorage.removeItem(POS_KEY);
+      localStorage.removeItem(FAB_POS_KEY);
+    } catch (e) { /* ignore */ }
+  });
+
+  // ---------- 簽／函範本分離載入 ----------
+  function getSignTemplates() {
+    return (store.getConfig().templates || []).filter((t) => t.docKind === '簽');
+  }
+  function getLetterTemplates() {
+    return (store.getConfig().templates || []).filter((t) => t.docKind !== '簽');
+  }
+
+  function loadSignForm(tpl) {
+    if (!tpl) return;
+    const cfg = store.getConfig();
+    signFields.year.value = tpl.fileYear || '';
+    signFields.cls.value = tpl.fileClass || '';
+    signFields.keep.value = tpl.keepYears || '';
+    signFields.level.value = tpl.level || '';
+    signFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
+  }
+
+  function loadLetterForm(tpl) {
+    if (!tpl) return;
+    const cfg = store.getConfig();
+    letterFields.year.value = tpl.fileYear || '';
+    letterFields.cls.value = tpl.fileClass || '';
+    letterFields.keep.value = tpl.keepYears || '';
+    letterFields.delegation.value = tpl.delegation || '';
+    letterFields.level.value = tpl.level || '';
+    letterFields.to.value = tpl.recipientsTo || '';
+    letterFields.cc.value = tpl.recipientsCc || '';
+    letterFields.att.value = store.renderTemplateText(tpl.attachmentDesc || '', cfg.profile);
+    letterFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
+    letterFields.agency.value = (tpl.docNo && tpl.docNo.agency) || '';
+    letterFields.word.value = (tpl.docNo && tpl.docNo.word) || '';
+    letterFields.docYear.value = (tpl.docNo && tpl.docNo.year) || '';
+    letterFields.number.value = (tpl.docNo && tpl.docNo.number) || '';
+  }
+
+  function renderConfig(fillForms = false) {
+    const cfg = store.getConfig();
+    const sList = getSignTemplates();
+    const lList = getLetterTemplates();
+
+    const prevS = signTplSel.value;
+    signTplSel.innerHTML = '';
+    if (!sList.length) {
+      signTplSel.innerHTML = '<option value="">（尚無簽範本）</option>';
     } else {
-      toastActions.hidden = true;
+      sList.forEach((t, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = t.label;
+        signTplSel.appendChild(opt);
+      });
+      if (prevS && signTplSel.options[Number(prevS)]) signTplSel.value = prevS;
+      if (fillForms) loadSignForm(sList[Number(signTplSel.value) || 0]);
     }
-    toast.classList.add('show');
-    clearTimeout(toastTimer);
-    if (ms !== 0) toastTimer = setTimeout(() => toast.classList.remove('show'), ms || 8000);
-  }
-  function hideGuide(persist) {
-    guide.classList.remove('show');
-    if (persist) {
-      guideDismissed = true;
-      try { chrome.storage.local.set({ edmsGuideDismissed: true }); } catch (e) { /* ignore */ }
+
+    const prevL = letterTplSel.value;
+    letterTplSel.innerHTML = '';
+    if (!lList.length) {
+      letterTplSel.innerHTML = '<option value="">（尚無函範本）</option>';
+    } else {
+      lList.forEach((t, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = t.label;
+        letterTplSel.appendChild(opt);
+      });
+      if (prevL && letterTplSel.options[Number(prevL)]) letterTplSel.value = prevL;
+      if (fillForms) loadLetterForm(lList[Number(letterTplSel.value) || 0]);
     }
+
+    const p = cfg.printPrefs || {};
+    const modeTxt = p.duplexMode === 'simplex'
+      ? '固定單面'
+      : (p.duplexMode === 'duplex' ? '固定雙面' : '1頁單面／2頁↑雙面');
+    const actionTxt = p.autoPrint !== false ? '自動送印' : '停在紅框確定前';
+    printInfo.textContent = `印表機：${p.printerKeyword || '系統預設'}｜${modeTxt}｜${actionTxt}`;
+    if (chkAutoPrint) chkAutoPrint.checked = p.autoPrint !== false;
   }
-  function hideArchiveGuide(persist) {
-    archiveGuide.classList.remove('show');
-    if (persist) {
-      archiveGuideDismissed = true;
-      try { chrome.storage.local.set({ edmsArchiveGuideDismissed: true }); } catch (e) { /* ignore */ }
-    }
-  }
-  function setPanelOpen(open) {
-    if (isArchiveMode && open) return;
+
+  // ---------- 事件綁定 ----------
+  fab.addEventListener('click', async () => {
+    if (fabJustDragged) return;
+    const open = !panel.classList.contains('open');
     panel.classList.toggle('open', open);
     fab.setAttribute('aria-expanded', String(open));
     if (open) {
-      fabUsedCount += 1;
-      applyCalmMode();
-      const shouldPersist = fabUsedCount >= 2;
-      hideGuide(shouldPersist);
-      try { chrome.storage.local.set({ edmsFabUsedCount: fabUsedCount }); } catch (e) { /* ignore */ }
+      applySavedPos();
+      // 自動偵測目前開啟為「簽」或「函」並切到對應分頁
+      try {
+        const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3000);
+        if (info && info.detectedKind === '簽') switchTab('sign');
+        else if (info && info.detectedKind === '函') switchTab('letter');
+      } catch (e) { /* ignore */ }
     }
-  }
-  function showActiveGuideIfNeeded() {
-    if (!storageLoaded || running || archiving) return;
-    if (isArchiveMode) {
-      guide.classList.remove('show');
-      if (!archiveGuideDismissed) archiveGuide.classList.add('show');
-    } else {
-      archiveGuide.classList.remove('show');
-      if (!guideDismissed && !panel.classList.contains('open')) guide.classList.add('show');
-    }
-  }
-  // 依頁面是否出現「傳送歸檔」切換左下角模式：決行歸檔頁只顯示「一鍵歸檔」，主辦公文頁顯示「一鍵簽辦範本」
-  function syncMode() {
-    const nextArchive = hasArchiveMenu();
-    if (nextArchive !== isArchiveMode) {
-      isArchiveMode = nextArchive;
-      modeSign.hidden = isArchiveMode;
-      modeArchive.hidden = !isArchiveMode;
-      if (isArchiveMode) {
-        panel.classList.remove('open');
-        fab.setAttribute('aria-expanded', 'false');
-        guide.classList.remove('show');
-      } else {
-        archiveGuide.classList.remove('show');
-      }
-      showActiveGuideIfNeeded();
-    }
-  }
-  // 熟手模式：用過 3 次以上自動降噪（關閉脈衝動畫、略微縮小）
-  function applyCalmMode() {
-    fab.classList.toggle('calm', fabUsedCount >= 3);
-    archiveBtn.classList.toggle('calm', archiveUsedCount >= 3);
-  }
-  // 還沒看過引導的組長，進入頁面稍等選單就緒後自動浮出對應引導氣泡；按過「我知道了」或使用 2 次後不再干擾
-  try {
-    chrome.storage.local.get(['edmsGuideDismissed', 'edmsFabUsedCount', 'edmsArchiveGuideDismissed', 'edmsArchiveUsedCount']).then((r) => {
-      guideDismissed = !!r.edmsGuideDismissed;
-      fabUsedCount = Number(r.edmsFabUsedCount) || 0;
-      archiveGuideDismissed = !!r.edmsArchiveGuideDismissed;
-      archiveUsedCount = Number(r.edmsArchiveUsedCount) || 0;
-      storageLoaded = true;
-      applyCalmMode();
-      setTimeout(() => { syncMode(); showActiveGuideIfNeeded(); }, 350);
-    });
-  } catch (e) {
-    storageLoaded = true;
-    setTimeout(() => { syncMode(); showActiveGuideIfNeeded(); }, 350);
-  }
+  });
 
-  // 範本、檔號來自每位組長自己的設定（讀完設定才畫；設定頁改了會即時更新）
-  const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-  function renderLists() {
-    if (!globalThis.GW_CONFIGURED) {
-      fabBadge.textContent = '待設定';
-      fabBadge.classList.add('warn');
-      $('.cls').innerHTML = '';
-      $('.list').innerHTML = '<p class="note">還沒設定自己的擬辦範本和檔號。</p><button class="tpl gw-setup" type="button">⚙ 第一次使用：填寫我的設定</button><button class="tpl gw-email-here" type="button"><small>✉ 轉寄此件 Email（Alt+Shift+E）</small></button>';
-      return;
-    }
-    fabBadge.textContent = '快速';
-    fabBadge.classList.remove('warn');
-    const subj = readSubjectHint();
-    const rec = globalThis.GW_RECOMMEND_TEMPLATE ? globalThis.GW_RECOMMEND_TEMPLATE(T, subj) : null;
-    const coTag = (t) => (globalThis.GW_CO_SUMMARY ? globalThis.GW_CO_SUMMARY(t) : (t.coUnit ? '＋會辦' + (t.coUnitParent || t.coUnit) : ''));
-    $('.cls').innerHTML = C.map((c, i) => `<label><input type="radio" name="cls" value="${esc(c.cls)}" ${i === 0 ? 'checked' : ''}> ${esc(c.cls)} ${esc(c.name)}</label>`).join('');
-    $('.list').innerHTML = (rec ? `<div class="rec-note">✨ 本機推薦「<b>${esc(rec.label)}</b>」（${esc(rec.reason)}）</div>` : '') +
-      T.map((t, i) => `<button class="tpl${rec && rec.index === i ? ' rec' : ''}" type="button" data-i="${i}">${rec && rec.index === i ? '<span class="rec-pill">推薦</span>' : ''}${esc(t.label)}<small>內容：${esc(t.text.split('\n').join(' '))}｜${esc(t.level)}${esc(coTag(t))}</small></button>`).join('') +
-      '<button class="tpl gw-email-here" type="button"><small>✉ 轉寄此件 Email（純本機・Alt+Shift+E）</small></button>' +
-      '<button class="tpl gw-setup" type="button"><small>⚙ 修改我的範本與檔號</small></button>';
-  }
-  renderLists();
-  (globalThis.GW_CONFIG_READY || Promise.resolve()).then(renderLists);
-  globalThis.addEventListener('gw-config-changed', renderLists);
-  fab.addEventListener('click', () => setPanelOpen(!panel.classList.contains('open')));
-  $('.panel-x').addEventListener('click', () => setPanelOpen(false));
-  $('.guide-sign .guide-x').addEventListener('click', () => hideGuide(true));
-  $('.guide-sign .guide-ok').addEventListener('click', () => hideGuide(true));
-  $('.guide-sign .guide-open').addEventListener('click', () => {
-    hideGuide(true);
-    setPanelOpen(true);
-  });
-  $('.guide-archive .guide-x').addEventListener('click', () => hideArchiveGuide(true));
-  $('.guide-archive .guide-ok').addEventListener('click', () => hideArchiveGuide(true));
-  $('.guide-archive .guide-open').addEventListener('click', () => {
-    hideArchiveGuide(true);
-    triggerArchiveNow();
-  });
-  archiveBtn.addEventListener('click', () => {
-    archiveUsedCount += 1;
-    applyCalmMode();
-    hideArchiveGuide(archiveUsedCount >= 2);
-    try { chrome.storage.local.set({ edmsArchiveUsedCount: archiveUsedCount }); } catch (e) { /* ignore */ }
-    triggerArchiveNow();
-  });
-  document.addEventListener('click', (e) => {
-    if (panel.classList.contains('open') && !e.composedPath().includes(host)) setPanelOpen(false);
-  });
-  function readSubjectHint() {
-    try {
-      const m = (document.body.innerText || '').match(/主\s*旨\s*[：:]\s*([^\n]{2,120})/);
-      return m ? m[1].trim() : '';
-    } catch (e) { return ''; }
-  }
-  let emailWaiter = null;
-  function requestEmailFromEdms() {
-    if (emailWaiter) return;
+  $('#btn-close').addEventListener('click', () => {
     panel.classList.remove('open');
     fab.setAttribute('aria-expanded', 'false');
-    say('正在整理目前公文的 Email 轉寄草稿…', false, 0);
-    window.postMessage({ type: 'GW_EXTRACT_EMAIL_INFO' }, '*');
-    emailWaiter = setTimeout(() => { emailWaiter = null; say('⚠ 讀不到目前公文內容，請先確認公文已載入完成。', true, 6000); }, 4000);
-  }
-  function bumpStat(kind) {
+  });
+
+  $('#btn-options').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'GW_OPEN_OPTIONS' }).catch(() => {});
+  });
+
+  shadow.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  signTplSel.addEventListener('change', () => {
+    const t = getSignTemplates()[Number(signTplSel.value)];
+    if (t) loadSignForm(t);
+  });
+  letterTplSel.addEventListener('change', () => {
+    const t = getLetterTemplates()[Number(letterTplSel.value)];
+    if (t) loadLetterForm(t);
+  });
+
+  $('#btn-save-sign-tpl').addEventListener('click', async () => {
+    const name = window.prompt('請輸入「簽」範本名稱：', '常用簽辦');
+    if (!name || !name.trim()) return;
+    const cfg = store.getConfig();
+    const next = [...(cfg.templates || []), {
+      id: `tpl-sign-${Date.now()}`,
+      label: name.trim(),
+      docKind: '簽',
+      fileYear: signFields.year.value.trim(),
+      fileClass: signFields.cls.value.trim(),
+      keepYears: signFields.keep.value.trim(),
+      level: signFields.level.value.trim(),
+      body: signFields.body.value,
+    }];
+    await store.saveConfig({ ...cfg, templates: next });
+    renderConfig(false);
+    signTplSel.value = String(getSignTemplates().length - 1);
+    setStatus(`✓ 已存入「簽」範本：${name.trim()}`, false);
+  });
+
+  $('#btn-save-letter-tpl').addEventListener('click', async () => {
+    const name = window.prompt('請輸入「函／函稿」範本名稱：', '常用函復');
+    if (!name || !name.trim()) return;
+    const cfg = store.getConfig();
+    const next = [...(cfg.templates || []), {
+      id: `tpl-letter-${Date.now()}`,
+      label: name.trim(),
+      docKind: '函',
+      fileYear: letterFields.year.value.trim(),
+      fileClass: letterFields.cls.value.trim(),
+      keepYears: letterFields.keep.value.trim(),
+      delegation: letterFields.delegation.value.trim(),
+      level: letterFields.level.value.trim(),
+      recipientsTo: letterFields.to.value.trim(),
+      recipientsCc: letterFields.cc.value.trim(),
+      attachmentDesc: letterFields.att.value.trim(),
+      docNo: {
+        agency: letterFields.agency.value.trim(),
+        word: letterFields.word.value.trim(),
+        year: letterFields.docYear.value.trim(),
+        number: letterFields.number.value.trim(),
+      },
+      body: letterFields.body.value,
+    }];
+    await store.saveConfig({ ...cfg, templates: next });
+    renderConfig(false);
+    letterTplSel.value = String(getLetterTemplates().length - 1);
+    setStatus(`✓ 已存入「函／函稿」範本：${name.trim()}`, false);
+  });
+
+  $('#btn-clear-sign').addEventListener('click', () => {
+    Object.values(signFields).forEach((el) => { el.value = ''; });
+  });
+  $('#btn-clear-letter').addEventListener('click', () => {
+    Object.values(letterFields).forEach((el) => { el.value = ''; });
+  });
+
+  $('#btn-copy-sign').addEventListener('click', async () => {
+    const ok = await copyClipboardSafe(signFields.body.value);
+    setStatus(ok ? '📋 已複製簽內文（Ctrl+A 後 Ctrl+V 貼上）' : '無法存取剪貼簿', !ok);
+  });
+  $('#btn-copy-letter').addEventListener('click', async () => {
+    const ok = await copyClipboardSafe(letterFields.body.value);
+    setStatus(ok ? '📋 已複製函內文（Ctrl+A 後 Ctrl+V 貼上）' : '無法存取剪貼簿', !ok);
+  });
+
+  let lastTraceList = [];
+
+  async function executeFill(btn, job) {
+    btn.disabled = true;
+    setStatus(`⏳ 正在寫入「${job.docKind === '簽' ? '簽' : '函／函稿'}」草稿…`);
     try {
-      const d = new Date();
-      const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      chrome.storage.local.get('gwStats', (r) => {
-        const cur = (r && r.gwStats && r.gwStats.month === mk) ? { ...r.gwStats } : { month: mk, sign: 0, archive: 0, post: 0, save: 0, email: 0 };
-        cur[kind] = (Number(cur[kind]) || 0) + 1;
-        chrome.storage.local.set({ gwStats: cur });
-      });
-    } catch (e) { /* ignore */ }
-  }
-  function isCtxInvalid(err) {
-    try { if (!chrome || !chrome.runtime || !chrome.runtime.id) return true; } catch (e) { return true; }
-    return /context invalidated|message port closed/i.test(String((err && err.message) || err || ''));
-  }
-  function sayReloadNeeded() {
-    say('🔄 「公文自動填入」剛剛在背景自動更新到最新版囉！按下方按鈕重新整理這頁就能繼續使用～', true, 0, [
-      { label: '🔄 立即重新整理', onClick: () => location.reload() },
-    ]);
-  }
-  function openEdmsEmailModal(draft) {
-    const old = shadow.querySelector('.email-back');
-    if (old) old.remove();
-    const groups = Array.isArray(globalThis.GW_EMAIL_GROUPS) ? globalThis.GW_EMAIL_GROUPS : [];
-    const back = document.createElement('div');
-    back.className = 'email-back';
-    back.innerHTML = `<div class="email-card" role="dialog" aria-modal="true" aria-label="轉寄公文 Email 草稿">
-      <div class="email-h"><span>✉ 轉寄公文 Email 草稿（純本機・零 AI）</span><button type="button" class="em-x" aria-label="關閉">✕</button></div>
-      <div class="email-b">
-        <div style="font-size:12.5px;color:#0f766e;margin-bottom:6px;">${draft.speedPrefix ? '<b>' + esc(draft.speedPrefix) + '</b> ' : ''}已從目前編輯畫面整理好主旨與說明（若需夾帶完整附件 PDF，也可回公文清單點「✉ 轉寄」）。</div>
-        ${draft.skipped && draft.skipped.length ? `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:4px 8px;margin-bottom:8px;">已略過干擾檔：${esc(draft.skipped.join('、'))}</div>` : ''}
-        <label><b>收件人（選填，可點群組帶入）</b><input type="text" class="em-to" placeholder="例：a@school.tyc.edu.tw, b@school.tyc.edu.tw"></label>
-        ${groups.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 8px;">${groups.map((g, gi) => `<button type="button" class="em-btn em-grp" data-gi="${gi}" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;padding:2px 9px;border-radius:999px;font-size:12px;">＋ ${esc(g.name)}</button>`).join('')}</div>` : ''}
-        <label><b>信件主旨</b><input type="text" class="em-subj" value="${esc(draft.subject)}"></label>
-        <b>信件內文預覽</b>
-        <div class="email-prev">${esc(draft.plainBody)}</div>
-        <div class="em-st" style="font-size:12.5px;color:#0f766e;margin-top:6px;"></div>
-      </div>
-      <div class="email-f">
-        ${draft.calendar && draft.calendar.url ? `<button type="button" class="em-btn em-cal" title="加入 Google 日曆（${esc(draft.calendar.dateLabel || '')}）">📅 加入日曆</button>` : ''}
-        <button type="button" class="em-btn em-copyid" title="複製「文號｜主旨」">📋 複製文號＋主旨</button>
-        <button type="button" class="em-btn em-a11y" title="複製 AA/AAA 無障礙 HTML 原始碼">&lt;/&gt; 複製無障礙 HTML</button>
-        <button type="button" class="em-btn em-copy">📋 複製內文</button>
-        <button type="button" class="em-btn em-mailto">預設信箱開啟</button>
-        <button type="button" class="em-btn pri em-gmail">開啟 Gmail 寫信</button>
-      </div>
-    </div>`;
-    const prevActive = shadow.activeElement || document.activeElement;
-    const close = () => {
-      back.remove();
-      if (prevActive && prevActive.focus) { try { prevActive.focus(); } catch (e) { /* ignore */ } }
-    };
-    back.querySelector('.em-x').addEventListener('click', close);
-    back.addEventListener('click', (e) => { if (e.target === back) close(); });
-    back.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const list = [...back.querySelectorAll('button:not([disabled]), input:not([disabled])')].filter((x) => x.getClientRects().length);
-      if (!list.length) return;
-      const head = list[0];
-      const tail = list[list.length - 1];
-      if (e.shiftKey && shadow.activeElement === head) { e.preventDefault(); tail.focus(); }
-      else if (!e.shiftKey && shadow.activeElement === tail) { e.preventDefault(); head.focus(); }
-    });
-    const st = back.querySelector('.em-st');
-    const toIn = back.querySelector('.em-to');
-    back.querySelectorAll('.em-grp').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const g = groups[Number(chip.dataset.gi)];
-        if (!g) return;
-        const cur = toIn.value.trim();
-        toIn.value = cur ? `${cur}, ${g.to}` : g.to;
-        st.textContent = `✓ 已加入群組「${g.name}」`;
-      });
-    });
-    const copyIt = async () => {
-      try {
-        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
-          await navigator.clipboard.write([new ClipboardItem({
-            'text/html': new Blob([draft.htmlBody || ''], { type: 'text/html' }),
-            'text/plain': new Blob([draft.plainBody || ''], { type: 'text/plain' }),
-          })]);
-          return true;
-        }
-      } catch (e) { /* fallback */ }
-      try { await navigator.clipboard.writeText(draft.plainBody || ''); return true; } catch (e) { return false; }
-    };
-    const buildUrls = () => {
-      const to = toIn.value.trim();
-      const su = back.querySelector('.em-subj').value.trim() || draft.subject;
-      const body = draft.plainBody.length > 1500 ? draft.plainBody.slice(0, 1480) + '\n…（完整內容請按「複製內文」貼上）' : draft.plainBody;
-      return {
-        gmail: `https://mail.google.com/mail/?view=cm&fs=1${to ? '&to=' + encodeURIComponent(to) : ''}&su=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`,
-        mailto: `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`,
-      };
-    };
-    const calBtn = back.querySelector('.em-cal');
-    if (calBtn && draft.calendar && draft.calendar.url) {
-      calBtn.addEventListener('click', () => {
-        window.open(draft.calendar.url, '_blank', 'noopener');
-        st.textContent = `✓ 已開啟 Google 日曆草稿（${draft.calendar.dateLabel}），確認後按「儲存」即可！`;
-      });
-    }
-    back.querySelector('.em-copyid').addEventListener('click', async () => {
-      const mNo = (draft.plainBody.match(/發文字號[：:]\s*([^\n]+)/) || [])[1] || pageDocNo();
-      const txt = [mNo.trim(), back.querySelector('.em-subj').value.trim() || draft.subject].filter(Boolean).join('｜');
-      try { await navigator.clipboard.writeText(txt); st.textContent = `✓ 已複製：${txt}`; }
-      catch (e) { st.textContent = '⚠ 複製失敗'; }
-    });
-    back.querySelector('.em-a11y').addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(draft.a11yHtml || draft.htmlBody || '');
-        st.textContent = '✓ 已複製 AA/AAA 無障礙 HTML 原始碼！';
-      } catch (e) { st.textContent = '⚠ 複製 HTML 失敗'; }
-    });
-    let emailStatCounted = false;
-    const markEmailUsed = () => {
-      if (emailStatCounted) return;
-      emailStatCounted = true;
-      bumpStat('email');
-    };
-    back.querySelector('.em-copy').addEventListener('click', async () => {
-      const ok = await copyIt();
-      if (ok) markEmailUsed();
-      st.textContent = ok ? '✓ 已複製乾淨排版內文！' : '⚠ 複製失敗，請手動選取文字複製';
-    });
-    back.querySelector('.em-gmail').addEventListener('click', async () => {
-      await copyIt();
-      markEmailUsed();
-      window.open(buildUrls().gmail, '_blank', 'noopener');
-      st.textContent = '✓ 已開啟 Gmail 並預填主旨／內文（完整排版內文已複製）';
-    });
-    back.querySelector('.em-mailto').addEventListener('click', async () => {
-      await copyIt();
-      markEmailUsed();
-      location.href = buildUrls().mailto;
-    });
-    shadow.appendChild(back);
-    setTimeout(() => toIn.focus(), 20);
-  }
-  window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_EMAIL_INFO_RESULT') return;
-    if (emailWaiter) { clearTimeout(emailWaiter); emailWaiter = null; }
-    const info = ev.data.info || {};
-    toast.classList.remove('show');
-    try {
-      chrome.runtime.sendMessage({
-        type: 'GW_EMAIL_FROM_TEXT',
-        meta: { docNo: pageDocNo(), agency: info.agency || '', date: info.date || '', speed: info.speed || '', subject: info.subject || readSubjectHint() },
-        bodyText: info.bodyText || '',
-        attachmentNames: info.attachmentNames || [],
-      }, (res) => {
-        if (chrome.runtime.lastError || !res || !res.ok) {
-          if (isCtxInvalid(chrome.runtime.lastError)) sayReloadNeeded();
-          else say('⚠ 整理轉寄草稿失敗，請稍後再試', true, 5000);
-          return;
-        }
-        openEdmsEmailModal(res.draft);
-      });
-    } catch (e) {
-      if (isCtxInvalid(e)) sayReloadNeeded();
-      else say('⚠ 整理轉寄草稿失敗，請稍後再試', true, 5000);
-    }
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (panel.classList.contains('open')) setPanelOpen(false);
-      const eb = shadow.querySelector('.email-back');
-      if (eb) eb.remove();
-    } else if (e.altKey && e.shiftKey && (e.key === 'E' || e.key === 'e')) {
-      e.preventDefault();
-      requestEmailFromEdms();
-    }
-  });
-  shadow.addEventListener('click', (e) => {
-    if (e.target.closest('.gw-email-here')) {
-      requestEmailFromEdms();
-      return;
-    }
-    if (e.target.closest('.gw-setup')) {
-      try { chrome.runtime.sendMessage({ type: 'GW_OPEN_OPTIONS' }); } catch (err) { sayReloadNeeded(); }
-      return;
-    }
-    const b = e.target.closest('.tpl');
-    if (!b) return;
-    const t = T[Number(b.dataset.i)];
-    if (!t || !C.length) return;
-    const cls = (shadow.querySelector('input[name=cls]:checked') || {}).value || C[0].cls;
-    const c = C.find((x) => x.cls === cls) || C[0];
-    panel.classList.remove('open');
-    fab.setAttribute('aria-expanded', 'false');
-    // 設定有問題就不開始填，直接帶到「我的設定」那一格
-    const fix = globalThis.GW_CHECK_CO && globalThis.GW_CHECK_CO(t);
-    if (fix) {
-      openFix(fix);
-      say(`⚠ ${fix.msg}（已開啟「⚙ 我的設定」並框出那一格）`, true, 0);
-      return;
-    }
-    const autoSend = $('.auto').checked;
-    try { chrome.storage.local.set({ signAutoSend: autoSend }); } catch (err) { /* ignore */ }
-    run({ text: t.text, level: t.level, coUnit: t.coUnit || '', coUnitParent: t.coUnitParent || '', coUnits: t.coUnits || [], label: t.label, fileClass: c.cls, caseNo: c.caseNo, autoSend, allowDecisionSend: !!globalThis.GW_ALLOW_DECISION_SEND });
-  });
-  // 「自動傳送」預設打勾（使用者 2026-11-06 要求一次到位），記住上次的選擇
-  try { chrome.storage.local.get('signAutoSend').then((r) => { $('.auto').checked = r.signAutoSend !== false; }); } catch (e) { $('.auto').checked = true; }
-
-  // 監聽「檔號設定」視窗一鍵存入的請求
-  window.addEventListener('message', async (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_GRAB_CLASS') return;
-    const cls = String(ev.data.cls || '').trim();
-    const name = String(ev.data.name || '').trim();
-    const caseNo = String(ev.data.caseNo || '01').trim() || '01';
-    if (!/^\d{1,6}$/.test(cls)) {
-      window.postMessage({ type: 'GW_GRAB_CLASS_DONE', ok: false, msg: `分類號「${cls}」格式不正確` }, '*');
-      return;
-    }
-    try {
-      const r = await chrome.storage.local.get('gwConfig');
-      const prev = r && r.gwConfig;
-      const baseClasses = (prev && Array.isArray(prev.classes) ? prev.classes : []).map((c) => ({ ...c }));
-      const idx = baseClasses.findIndex((c) => String(c.cls || '').trim() === cls);
-      const isUpdate = idx >= 0;
-      if (isUpdate) baseClasses[idx] = { cls, name: name || baseClasses[idx].name || '', caseNo };
-      else baseClasses.push({ cls, name, caseNo });
-      const defTpls = (globalThis.GW_SUGGESTED_TEMPLATES || globalThis.GW_SIGN_TEMPLATES || []).map((t) => ({ ...t }));
-      const nextCfg = {
-        version: 1,
-        office: (prev && prev.office) || '',
-        title: (prev && prev.title) || '',
-        createUrl: (prev && prev.createUrl) || '',
-        appendFileType: !!(prev && prev.appendFileType),
-        includeDocNoInMain: !!(prev && prev.includeDocNoInMain),
-        uiButtons: prev && prev.uiButtons ? prev.uiButtons : undefined,
-        emailGroups: prev && Array.isArray(prev.emailGroups) ? prev.emailGroups : undefined,
-        allowDecisionSend: !!(prev && prev.allowDecisionSend),
-        classes: baseClasses,
-        templates: (prev && Array.isArray(prev.templates) && prev.templates.length) ? prev.templates : defTpls,
-        updatedAt: new Date().toISOString(),
-      };
-      await chrome.storage.local.set({ gwConfig: nextCfg });
-      const label = `${cls}${name ? ' ' + name : ''}（案次 ${caseNo}）`;
-      const msg = isUpdate ? `已更新「${label}」到我的設定！` : `已新增「${label}」到我的設定！`;
-      say(`✓ ${msg}`, false, 6000);
-      window.postMessage({ type: 'GW_GRAB_CLASS_DONE', ok: true, msg }, '*');
-    } catch (e) {
-      const msg = '儲存失敗，請重新整理頁面再試';
-      say(`⚠ ${msg}`, true, 6000);
-      window.postMessage({ type: 'GW_GRAB_CLASS_DONE', ok: false, msg }, '*');
-    }
-  });
-
-  // 頁面要求「真人點擊」確定時才用：只在擴充功能自己啟動的歸檔／自動傳送工作中、每次工作只准一次
-  let clickAllowed = false;
-
-  // ---------- 叫頁面世界的 edms-main.js 動手 ----------
-  let signSending = false; // 這次簽辦要自動傳送：允許代按一次「確定」
-  let jobDocNo = ''; // 送出後畫面會變成空白首頁、讀不到文號，所以開工時先記下來
-  let jobLabel = ''; // 出錯時要告訴設定頁是哪一個範本
-  function openFix(fix) {
-    try { chrome.runtime.sendMessage({ type: 'GW_OPEN_OPTIONS', fix }); } catch (e) { /* 擴充功能剛更新 */ }
-  }
-  function run(job) {
-    if (running) return;
-    running = true;
-    hideGuide(false);
-    jobLabel = job.label || '';
-    jobDocNo = job.docNo || pageDocNo();
-    signSending = !!job.autoSend;
-    if (signSending) {
-      clickAllowed = true;
-      // 第一次存檔若讓頁面重新載入，載入後接著傳送（2 分鐘內、同文號才算）
-      try { chrome.storage.local.set({ pendingSendOnly: { docNo: jobDocNo, ts: Date.now(), label: job.label } }); } catch (e) { /* ignore */ }
-    }
-    say(job.sendOnly ? '便簽已存檔，接著自動傳送…' : `填入中：${job.label}（檔號 ${job.fileClass}/${job.caseNo}、${job.level}）${job.autoSend ? '，填好後自動傳送' : ''}…`, false, 0);
-    window.postMessage({ type: 'GW_SIGN_FILL', job }, '*');
-  }
-  // 針對不同卡關點給各校組長聽得懂的「原因＋下一步怎麼做」指引與快速救援按鈕
-  function buildHelpHint(rawMsg, steps) {
-    const m = String(rawMsg || '');
-    if (/分類號未立案|306/.test(m)) {
-      return '\n👉 怎麼解決：點下方按鈕打開「我的設定」，照貴校以前辦過公文右上角的「分類號／案次號」修改後儲存即可';
-    }
-    if (/便簽沒有開出來|找不到右下角的「簽」/.test(m)) {
-      return '\n👉 怎麼確認：1. 確認這份在「主辦公文」分頁（受會／決行公文不走簽辦）　2. 可先手動點一下右下角「簽」或按「切換到簽辦面板」再試一次';
-    }
-    if (/沒有出現「傳送」/.test(m)) {
-      return '\n👉 接下來：便簽檔號與內容都已幫您填好！請點開左側或下方「便簽」畫面看有無系統提示窗（常見為該校檔號未立案），或直接按上方「儲存」→「傳送」即可完成';
-    }
-    if (/PIN 碼/.test(m)) {
-      return '\n👉 安全提醒：外掛不讀取也不會儲存密碼，請直接在視窗裡輸入自然人憑證 PIN 碼再按「確定」就完成了';
-    }
-    if (steps && steps.length >= 4) {
-      return '\n👉 便簽內容已經先幫您填好，確認無誤後可手動完成最後傳送';
-    }
-    return '';
-  }
-  window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_SIGN_DONE') return;
-    running = false;
-    signSending = false;
-    clickAllowed = false;
-    try { chrome.storage.local.remove('pendingSendOnly'); } catch (e) { /* ignore */ }
-    const msg = ev.data.ok
-      ? ev.data.steps.includes('傳送')
-        ? `✓ 已填好便簽並送出（${ev.data.msg}）。`
-        : (ev.data.steps.includes('會辦單位')
-        ? '✓ 已填好便簽：檔號、決行層級、內容、會辦單位（設定會辦時公文系統已自動存成草稿，尚未傳送）。請檢查內容，有改再按「儲存」，最後自己按「傳送」。'
-        : '✓ 已填好便簽：檔號、決行層級、內容。請檢查後自己按「儲存」與「傳送」。')
-      : `✗ 自動${ev.data.steps.includes('內容') ? '傳送' : '填入'}停在「${(ev.data.steps.includes('內容') ? '傳送' : ['便簽', '檔號', '決行層級', '內容', '會辦單位'][ev.data.steps.length]) || ''}」：${ev.data.msg}（已完成：${ev.data.steps.join('、') || '無'}）`;
-    // 是設定填錯造成的：直接打開「我的設定」停在那一格
-    const fix = !ev.data.ok && ev.data.fix;
-    if (fix) openFix({ ...fix, tpl: jobLabel });
-    const help = ev.data.ok ? '' : buildHelpHint(ev.data.msg, ev.data.steps);
-    const actions = ev.data.ok ? null : [
-      { label: '⚙ 修改我的檔號／範本', onClick: () => openFix(fix ? { ...fix, tpl: jobLabel } : { field: 'cls', msg: '請核對貴校已立案的分類號與案次號' }) },
-      { label: '✍ 重開簽辦面板', onClick: () => { toast.classList.remove('show'); setPanelOpen(true); } },
-      { label: '💬 回報／許願', onClick: () => window.open('https://cagoooo.github.io/Akai/wish/', '_blank', 'noopener,noreferrer') },
-    ];
-    say(fix ? `${msg}（已自動打開「⚙ 我的設定」）${help}` : `${msg}${help}`, !ev.data.ok, ev.data.ok ? 12000 : 0, actions); // 失敗訊息留著，按 ✕ 才關
-    // 清單那一列也顯示結果（公文系統視窗切回來就看得到）
-    const sent = !!(ev.data.ok && ev.data.steps.includes('傳送'));
-    if (ev.data.ok) bumpStat('sign');
-    try { chrome.storage.local.set({ lastSign: { docNo: jobDocNo || pageDocNo(), ok: !!ev.data.ok, sent, msg, ts: Date.now() } }); } catch (e) { /* ignore */ }
-    if (sent) closeEditorSoon();
-  });
-
-  // ---------- 從公文系統清單送來的工作 ----------
-  // 左上角「文號1150007509」；只看可見的短文字元素，不受頁面其他文字影響
-  const pageDocNo = () => {
-    for (const el of document.querySelectorAll('span, div, td, a, label')) {
-      if (el.children.length) continue;
-      const m = (el.textContent || '').trim().match(/^文號\s*(\d{10})/);
-      if (m && el.getClientRects().length) return m[1];
-    }
-    return '';
-  };
-  let checking = false;
-  async function tryPending() {
-    if (checking || running) return;
-    checking = true;
-    try {
-      const { pendingSign: job, pendingSendOnly: so } = await chrome.storage.local.get(['pendingSign', 'pendingSendOnly']);
-      if (!job && so) {
-        if (Date.now() - so.ts > 2 * 60 * 1000) { await chrome.storage.local.remove('pendingSendOnly'); return; }
-        if (pageDocNo() !== so.docNo) return;
-        await chrome.storage.local.remove('pendingSendOnly');
-        run({ docNo: so.docNo, label: so.label || '傳送', autoSend: true, sendOnly: true, fileClass: '', caseNo: '', level: '' });
-        return;
+      const res = await callMain('GW_DOCNET_REQ_FILL_ALL', job);
+      if (Array.isArray(res.trace)) lastTraceList = res.trace;
+      let msg = `✓ 已寫入：${(res.done || []).join('、') || '無'}`;
+      if (res.clipboardFallbackText) {
+        const copied = await copyClipboardSafe(res.clipboardFallbackText);
+        msg += copied ? '\n📋 內文已放進剪貼簿，請於編輯區 Ctrl+A 後 Ctrl+V。' : '';
       }
-      if (!job) return;
-      if (Date.now() - job.ts > MAX_AGE) { await chrome.storage.local.remove('pendingSign'); return; }
-      const no = pageDocNo();
-      if (!no || no !== job.docNo) return; // 還在載入別份公文
-      await chrome.storage.local.remove('pendingSign');
-      run(job);
-    } catch (e) { /* 擴充功能剛更新 */ } finally { checking = false; }
+      msg += '\n🔒 請核對草稿後再親自按「公文資料上傳」。';
+      setStatus(msg, false);
+    } catch (err) {
+      setStatus(`✗ ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
   }
-  try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.pendingSign && ch.pendingSign.newValue) tryPending(); }); } catch (e) { /* ignore */ }
-  setInterval(tryPending, 1000);
 
-  // ---------- 決行公文「🗄 歸檔」：公文製作在決行模式（有「傳送歸檔」）才切換成一鍵歸檔流程 ----------
-  const hasArchiveMenu = () => [...document.querySelectorAll('a, span, div, li')]
-    .some((e) => e.children.length <= 1 && e.textContent.trim() === '傳送歸檔' && e.getClientRects().length);
-  function triggerArchiveNow(docNoOverride) {
-    if (archiving) return;
-    if (!hasArchiveMenu()) {
-      say('目前頁面沒有「傳送歸檔」功能，請確認這份公文是否已在決行模式。', true, 8000);
+  $('#btn-fill-sign').addEventListener('click', () => {
+    const cfg = store.getConfig();
+    executeFill($('#btn-fill-sign'), {
+      docKind: '簽',
+      fileYear: signFields.year.value.trim(),
+      fileClass: signFields.cls.value.trim(),
+      keepYears: signFields.keep.value.trim(),
+      level: signFields.level.value.trim(),
+      body: store.renderTemplateText(signFields.body.value, cfg.profile),
+    });
+  });
+
+  $('#btn-fill-letter').addEventListener('click', () => {
+    const cfg = store.getConfig();
+    executeFill($('#btn-fill-letter'), {
+      docKind: '函',
+      fileYear: letterFields.year.value.trim(),
+      fileClass: letterFields.cls.value.trim(),
+      keepYears: letterFields.keep.value.trim(),
+      delegation: letterFields.delegation.value.trim(),
+      level: letterFields.level.value.trim(),
+      recipientsTo: letterFields.to.value.trim(),
+      recipientsCc: letterFields.cc.value.trim(),
+      attachmentDesc: store.renderTemplateText(letterFields.att.value.trim(), cfg.profile),
+      docNo: {
+        agency: letterFields.agency.value.trim(),
+        word: letterFields.word.value.trim(),
+        year: letterFields.docYear.value.trim(),
+        number: letterFields.number.value.trim(),
+        subNo: '',
+      },
+      body: store.renderTemplateText(letterFields.body.value, cfg.profile),
+    });
+  });
+
+  if (chkAutoPrint) {
+    chkAutoPrint.addEventListener('change', async () => {
+      const cfg = store.getConfig();
+      const next = {
+        ...cfg,
+        printPrefs: {
+          ...(cfg.printPrefs || {}),
+          autoPrint: chkAutoPrint.checked,
+        },
+      };
+      await store.saveConfig(next);
+      renderConfig(false);
+    });
+  }
+
+  shadow.querySelectorAll('[data-print]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const targetKind = btn.dataset.print;
+      const cfg = store.getConfig();
+      const isAuto = !(cfg.printPrefs && cfg.printPrefs.autoPrint === false);
+      setStatus(isAuto ? `⏳ 正在自動切換「${targetKind}」並依頁數送印…` : `⏳ 準備列印「${targetKind}」…`);
+      try {
+        const res = await callMain('GW_DOCNET_REQ_PRINT', { targetKind, printPrefs: cfg.printPrefs });
+        if (res && res.autoClickedOk) {
+          setStatus(`✓ 已自動送印：${res.summary}`, false);
+        } else {
+          setStatus(`✓ ${res.summary}\n🔒 請核對後親自點擊紅框「確定」。`, false);
+        }
+      } catch (err) {
+        setStatus(`✗ ${err.message}`, true);
+      }
+    });
+  });
+
+  $('#btn-copy-trace').addEventListener('click', async () => {
+    let trace = lastTraceList;
+    if (!trace || !trace.length) {
+      try {
+        const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 5000);
+        if (info && Array.isArray(info.lastFillTrace)) trace = info.lastFillTrace;
+      } catch (e) { /* ignore */ }
+    }
+    if (!trace || !trace.length) {
+      setStatus('尚無寫入追蹤紀錄（請先點一次「一鍵寫入」後再複製）', false);
       return;
     }
-    archiving = true;
-    hideGuide(false);
-    hideArchiveGuide(false);
-    archiveBtn.disabled = true;
-    archiveText.textContent = '歸檔中…';
-    const docNo = docNoOverride || pageDocNo();
-    jobDocNo = docNo;
-    say(`歸檔中${docNo ? '：' + docNo : ''}（存查歸檔 → 檔管人員）…`, false, 0);
-    clickAllowed = true;
-    window.postMessage({ type: 'GW_ARCHIVE', docNo }, '*');
-  }
-  async function tryArchive() {
-    syncMode();
-    if (archiving) return;
+    const text = `[GW_TRACE ${EXT_VER}]\n${JSON.stringify(trace, null, 2)}`;
+    const ok = await copyClipboardSafe(text);
+    setStatus(ok ? `📋 已複製去識別化寫入追蹤（共 ${trace.length} 步，不含任何公文文字）` : '無法存取剪貼簿', !ok);
+  });
+
+  $('#btn-inspect').addEventListener('click', async () => {
     try {
-      const { pendingArchive: job } = await chrome.storage.local.get('pendingArchive');
-      if (!job) return;
-      if (Date.now() - job.ts > MAX_AGE) { await chrome.storage.local.remove('pendingArchive'); return; }
-      if (pageDocNo() !== job.docNo || !hasArchiveMenu()) return;
-      await chrome.storage.local.remove('pendingArchive');
-      triggerArchiveNow(job.docNo);
-    } catch (e) { /* 擴充功能剛更新 */ }
-  }
-  window.addEventListener('message', (ev) => {
-    if (ev.source === window && ev.data && ev.data.type === 'GW_ARCHIVE_ASK') say(ev.data.msg, false, 0);
-  });
-  // 頁面要求「真人點擊」確定：只在擴充功能自己啟動的歸檔工作進行中、且每次工作只准一次
-  window.addEventListener('message', async (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_TRUSTED_CLICK') return;
-    let res;
-    if (!(archiving || signSending) || !clickAllowed) res = { ok: false, error: '不是擴充功能啟動的歸檔或傳送，不代按' };
-    else {
-      clickAllowed = false;
-      try { res = await chrome.runtime.sendMessage({ type: 'GW_TRUSTED_CLICK', x: ev.data.x, y: ev.data.y }); }
-      catch (e) { res = { ok: false, error: String(e && e.message || e) }; }
+      const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 8000);
+      const lines = [
+        `[GW_INSPECT ${EXT_VER}] 文稿判定：${info.detectedKind || '未判定'}｜框架數：${info.frameCount}`,
+        `框架路徑：${(info.paths || []).join(' | ') || '無'}`,
+        `標籤：${(info.docFormLabels || []).join('、') || '無'}`,
+      ];
+      if (info.openDialogs && info.openDialogs.length) {
+        lines.push(`開啟中彈窗：\n${JSON.stringify(info.openDialogs, null, 2)}`);
+      }
+      if (info.paraApis && info.paraApis.length) lines.push(`paraeditx API：${info.paraApis.join(', ')}`);
+      if (info.jdocApis && info.jdocApis.length) lines.push(`jdoc API：${info.jdocApis.join(', ')}`);
+      const text = lines.join('\n');
+      await copyClipboardSafe(text);
+      const summary = info.openDialogs && info.openDialogs.length
+        ? `（已複製含 ${info.openDialogs.length} 個開啟中彈窗之純結構診斷，不含公文內容）`
+        : '（已複製純結構與函式診斷結果，不含公文內容）';
+      setStatus(`${lines[0]}\n${summary}`, false);
+    } catch (err) {
+      setStatus(`✗ ${err.message}`, true);
     }
-    window.postMessage({ type: 'GW_TRUSTED_CLICK_RESULT', ok: !!(res && res.ok), error: res && res.error || '' }, '*');
   });
-  window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_ARCHIVE_DONE') return;
-    archiving = false;
-    archiveBtn.disabled = false;
-    archiveText.textContent = '一鍵歸檔';
-    const msg = ev.data.ok
-      ? '✓ 已送出存查歸檔（檔管人員）。公文系統清單重新整理後，這份會從決行公文消失。'
-      : `✗ 歸檔沒有完成：${ev.data.msg}`;
-    say(msg, !ev.data.ok, ev.data.ok ? 12000 : 0);
-    try { chrome.storage.local.set({ lastArchive: { docNo: jobDocNo || pageDocNo(), ok: !!ev.data.ok, msg, ts: Date.now() } }); } catch (e) { /* ignore */ }
-    if (ev.data.ok) { bumpStat('archive'); closeEditorSoon(); }
-  });
-  setInterval(tryArchive, 1000);
 
-  // 自動送出成功後關掉公文製作視窗（使用者 2026-11-06 要求）：只關公文系統開出來的彈出視窗（名稱 EDMS_Frame），
-  // 自己在分頁開的不關；等 2.5 秒讓結果訊息看得到、清單那一列先收到結果
-  function closeEditorSoon() {
-    if (window.name !== 'EDMS_Frame' && !window.opener) return;
-    setTimeout(() => {
-      try { chrome.runtime.sendMessage({ type: 'GW_CLOSE_EDITOR' }); } catch (e) { try { window.close(); } catch (e2) { /* ignore */ } }
-    }, 2500);
-  }
-
-  let modeObs = null;
   function mount() {
-    if (!host.isConnected) document.body.appendChild(host);
-    syncMode();
-    if (!modeObs && document.body) {
-      let obsTimer = 0;
-      modeObs = new MutationObserver(() => {
-        if (obsTimer) return;
-        obsTimer = setTimeout(() => { obsTimer = 0; syncMode(); }, 120);
-      });
-      modeObs.observe(document.body, { childList: true, subtree: true });
-    }
-    tryPending();
+    if (!document.body) return;
+    if (!document.getElementById(host.id)) document.body.appendChild(host);
+    applySavedPos();
+    store.ready.then(() => renderConfig(true));
+    globalThis.addEventListener('gw-config-changed', () => renderConfig(false));
   }
-  if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+
+  if (document.body) mount();
+  else document.addEventListener('DOMContentLoaded', mount);
 })();

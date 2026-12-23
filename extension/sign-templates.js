@@ -1,163 +1,263 @@
 /*
- * 便簽簽辦範本與檔號（兩版共用）
- * 預設值來自 edition.js（資訊組長版：阿凱老師的範本；各處室版：建議範本、沒有檔號）。
- * 使用者在「我的設定」存過的 gwConfig（chrome.storage.local）優先；讀到後「原地替換」陣列內容，
- * edms.js 等程式拿到的是同一個陣列，所以替換後不用重新取得。
- * 範本欄位：label 按鈕名稱、text 填入便簽的內容（可多行，{活動}{時間} 會從來文自動帶入）、
- *          level 決行層級、coUnit 會辦對象（選填）、coUnitParent 會辦對象所屬單位（會辦個人時填）
+ * 多組公文範本、列印偏好與專案展期設定資料層（純本機 chrome.storage.local）
+ * 支援瀏覽器（ISOLATED content script / options page）與 Node 單元測試。
  */
 (function (root) {
   'use strict';
-  const E = root.GW_EDITION || {};
-  const D = E.defaults || {};
-  function normCoUnits(t) {
-    if (t && Array.isArray(t.coUnits)) {
-      return t.coUnits
-        .map((x) => ({ unit: String(x && x.unit || '').trim(), parent: String(x && x.parent || '').trim() }))
-        .filter((x) => x.unit);
-    }
-    const u = String(t && t.coUnit || '').trim();
-    const p = String(t && t.coUnitParent || '').trim();
-    return u ? [{ unit: u, parent: p }] : [];
+
+  const EDITION = root.GW_EDITION || (typeof require === 'function' ? (() => {
+    try { return require('./edition.js'); } catch (e) { return {}; }
+  })() : {});
+
+  const STORAGE_KEY = EDITION.storageKey || 'gwDocnetConfig';
+  const VALID_KINDS = ['簽', '函', '函稿'];
+
+  function cleanStr(v, maxLen = 4000) {
+    return String(v == null ? '' : v).trim().slice(0, maxLen);
   }
-  function normTemplate(t) {
-    const coUnits = normCoUnits(t);
-    const first = coUnits[0] || { unit: '', parent: '' };
+
+  function splitRecipients(raw) {
+    if (Array.isArray(raw)) {
+      return raw.map((x) => cleanStr(x, 120)).filter(Boolean);
+    }
+    return String(raw || '')
+      .split(/[、，,;\r\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function splitFileNo(fileYear, fileClass, caseNo, legacyFileNo) {
+    let year = cleanStr(fileYear, 10);
+    let cls = cleanStr(fileClass, 40);
+    let cno = cleanStr(caseNo, 20);
+    const legacy = cleanStr(legacyFileNo, 80);
+    // 向後相容舊版只填 fileNo（例如 "210299" 或 "115/210299"）
+    if (!cls && legacy) {
+      const parts = legacy.split(/[\/\-_\s]+/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length === 1) {
+        cls = parts[0];
+      } else if (parts.length >= 2) {
+        if (/^\d{2,3}$/.test(parts[0]) && !year) {
+          year = parts[0];
+          cls = parts[1];
+          if (!cno && parts[2]) cno = parts[2];
+        } else {
+          cls = parts[0];
+          if (!cno) cno = parts[1];
+        }
+      }
+    }
+    return { year, cls, caseNo: cno };
+  }
+
+  function normalizeDocNo(docNo) {
+    const d = (docNo && typeof docNo === 'object') ? docNo : {};
     return {
-      label: String(t && t.label || '').trim(),
-      text: String(t && t.text || ''),
-      level: (t && t.level) || '第二層決行',
-      coUnit: first.unit,
-      coUnitParent: first.parent,
-      coUnits,
+      agency: cleanStr(d.agency, 120),
+      word: cleanStr(d.word, 40),
+      year: cleanStr(d.year, 10),
+      number: cleanStr(d.number, 30),
+      subNo: cleanStr(d.subNo, 20),
     };
   }
-  const copy = (a) => (a || []).map((x) => ({ ...x }));
-  const templates = (D.templates || E.suggested || []).map((t) => normTemplate(t));
-  const classes = copy(D.classes);
-  root.GW_SUGGESTED_TEMPLATES = E.suggested || [];
-  root.GW_SIGN_TEMPLATES = templates;
-  root.GW_FILE_CLASSES = classes;
-  root.GW_CONFIGURED = !!D.configured && templates.length > 0 && classes.length > 0;
-  root.GW_PROFILE = { office: D.office || '', title: D.title || '' };
-  root.GW_CO_SUMMARY = (t) => {
-    const list = normCoUnits(t);
-    if (!list.length) return '';
-    return '＋會辦' + [...new Set(list.map((x) => x.parent || x.unit))].join('、');
-  };
 
-  // 簽辦前先檢查：會辦對象還是內建的範例字就一定送不出去。回傳「要帶老師去設定頁改哪一格」，沒問題回傳 null
-  const DEMO_UNIT = /^(曾主任|人事主任（請改姓名）)$/;
-  root.GW_CHECK_CO = (t) => {
-    const bad = normCoUnits(t).find((x) => DEMO_UNIT.test(x.unit));
-    if (!bad) return null;
-    return { field: 'unit', tpl: String(t.label || ''), unit: bad.unit, msg: `「${bad.unit}」是範例字，請改成貴校實際會辦對象的全名` };
-  };
-
-  const DEFAULT_UI_BUTTONS = { post: true, save: true, email: true, sign: true, archive: true };
-  function normUiButtons(u) {
-    const out = { ...DEFAULT_UI_BUTTONS };
-    if (u && typeof u === 'object') {
-      for (const k of Object.keys(DEFAULT_UI_BUTTONS)) {
-        if (typeof u[k] === 'boolean') out[k] = u[k];
-      }
+  function normalizeTemplate(t, idx = 0) {
+    const src = (t && typeof t === 'object') ? t : {};
+    const docKind = src.docKind === '簽' ? '簽' : (VALID_KINDS.includes(src.docKind) ? '函' : '簽');
+    const parsed = splitFileNo(src.fileYear, src.fileClass, src.caseNo, src.fileNo);
+    const base = {
+      id: cleanStr(src.id, 60) || `tpl-${idx + 1}`,
+      label: cleanStr(src.label, 80) || `未命名範本 ${idx + 1}`,
+      docKind,
+      fileYear: parsed.year,
+      fileClass: parsed.cls,
+      caseNo: parsed.caseNo,
+      keepYears: cleanStr(src.keepYears, 10),
+      level: cleanStr(src.level, 40) || '第一層決行',
+      body: String(src.body == null ? '' : src.body).replace(/\r\n/g, '\n').slice(0, 8000),
+    };
+    if (docKind === '簽') {
+      return {
+        ...base,
+        proposeMode: cleanStr(src.proposeMode, 40),
+      };
     }
-    return out;
+    return {
+      ...base,
+      delegation: cleanStr(src.delegation, 60),
+      docNo: normalizeDocNo(src.docNo),
+      recipientsTo: splitRecipients(src.recipientsTo).join('、'),
+      recipientsCc: splitRecipients(src.recipientsCc).join('、'),
+      attachmentDesc: cleanStr(src.attachmentDesc, 500),
+    };
   }
-  function normalizeEmailList(raw) {
-    return String(raw || '')
-      .replace(/[，、；;\r\n]+/g, ', ')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(', ');
-  }
-  function normEmailGroups(arr) {
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .map((g) => ({
-        name: String((g && g.name) || '').trim().slice(0, 30),
-        to: normalizeEmailList((g && g.to) || '').slice(0, 500),
-      }))
-      .filter((g) => g.name && g.to)
-      .slice(0, 10);
-  }
-  root.GW_DEFAULT_UI_BUTTONS = DEFAULT_UI_BUTTONS;
-  root.GW_UI_BUTTONS = normUiButtons(D.uiButtons);
-  root.GW_EMAIL_GROUPS = normEmailGroups(D.emailGroups);
-  root.GW_ALLOW_DECISION_SEND = !!D.allowDecisionSend;
-  root.GW_NORM_EMAIL_GROUPS = normEmailGroups;
-  root.GW_NORM_EMAIL_LIST = normalizeEmailList;
 
-  // 純本機關鍵字推薦簽辦範本（零 AI、零外部上傳，只看主旨跟範本關鍵字比對）
-  const RECOMMEND_GROUPS = [
-    { tpl: /研習|開會|會議|出席|派員|公假|出差|培訓|增能|說明會/, subj: /開會|會議|說明會|研習|工作坊|講座|座談|研討|增能|培訓|觀議課|觀摩|出席|公假|派員|場次|議程/, reason: '主旨含研習／會議' },
-    { tpl: /公告|周知|週知|轉知|宣導|校網|發布/, subj: /轉知|宣導|公告|週知|周知|廣為|函轉|簡章|比賽|競賽|徵選|徵文|活動|展覽|夏令營|冬令營|海報|報名/, reason: '主旨含轉知／活動公告' },
-    { tpl: /填報|調查|統計|名冊|核報|回報|彙整|繳交/, subj: /填報|調查|統計|名冊|回報|彙整|檢送資料|繳交|名單|清冊/, reason: '主旨含填報／調查' },
-    { tpl: /經費|補助|核銷|請款|採購|預算|動支/, subj: /經費|補助|核銷|撥款|請款|預算|採購|發票|領據|動支/, reason: '主旨含經費／核銷' },
-    { tpl: /存查|閱|知悉|備查|簽核|核定/, subj: /核定|同意|備查|知悉|函復|復如/, reason: '主旨含核定／備查' },
-    { tpl: /如擬|陳\s*鈞長|核示|擬同意/, subj: /簽請|核示|擬辦|陳核|同意|核准/, reason: '適合主管核示／如擬' },
-    { tpl: /無意見|敬悉|配合辦理|同意會辦|會辦/, subj: /會辦|受會|配合|協辦|共同辦理|會銜/, reason: '適合受會／會核意見' },
-    { tpl: /公[（(]?差[）)]?假|差勤|同意公/, subj: /公假|公差|出差|請假|差勤|研習.*假/, reason: '適合差勤／公假會核' },
-  ];
-  root.GW_RECOMMEND_TEMPLATE = (list, subject) => {
-    const subj = String(subject || '').replace(/\s+/g, '');
-    if (!subj || !Array.isArray(list) || !list.length) return null;
-    let best = null;
-    for (let i = 0; i < list.length; i++) {
-      const t = list[i];
-      if (!t || !t.label) continue;
-      const hay = `${t.label} ${t.text || ''}`;
-      let score = 0;
-      let reason = '';
-      for (const g of RECOMMEND_GROUPS) {
-        if (g.tpl.test(hay) && g.subj.test(subj)) {
-          score += 5;
-          if (!reason) reason = g.reason;
-        }
-      }
-      // 直接比對按鈕名稱裡的連續兩字詞
-      const lbl = String(t.label).replace(/[\s（）()／/、，,]/g, '');
-      for (let k = 0; k + 2 <= lbl.length; k++) {
-        const bi = lbl.slice(k, k + 2);
-        if (bi.length === 2 && !/^(的|與|及|或|本|請|依|各|並|於)$/.test(bi) && subj.includes(bi)) {
-          score += 2;
-          if (!reason) reason = `符合「${bi}」`;
-        }
-      }
-      if (score >= 4 && (!best || score > best.score)) {
-        best = { index: i, label: t.label, score, reason };
-      }
-    }
-    return best ? { index: best.index, label: best.label, reason: best.reason } : null;
-  };
+  const VALID_DUPLEX_MODES = ['auto', 'duplex', 'simplex'];
 
-  // 套用使用者存的設定；設定不完整就維持預設（資訊組長版的預設本來就能用）
-  function apply(cfg) {
-    if (cfg && cfg.uiButtons) root.GW_UI_BUTTONS = normUiButtons(cfg.uiButtons);
-    if (cfg && Array.isArray(cfg.emailGroups)) root.GW_EMAIL_GROUPS = normEmailGroups(cfg.emailGroups);
-    if (cfg && typeof cfg.allowDecisionSend === 'boolean') root.GW_ALLOW_DECISION_SEND = cfg.allowDecisionSend;
-    const ok = !!(cfg && Array.isArray(cfg.templates) && cfg.templates.length && Array.isArray(cfg.classes) && cfg.classes.length);
-    if (!ok) return;
-    root.GW_PROFILE = { office: cfg.office || '', title: cfg.title || '' };
-    templates.splice(0, templates.length, ...cfg.templates.map((t) => normTemplate(t)).filter((t) => t.label && t.text));
-    classes.splice(0, classes.length, ...cfg.classes.map((c) => ({
-      cls: String(c.cls || '').trim(), name: String(c.name || '').trim(), caseNo: String(c.caseNo || '01').trim() || '01',
-    })).filter((c) => c.cls));
-    root.GW_CONFIGURED = templates.length > 0 && classes.length > 0;
+  function normalizePrintPrefs(p) {
+    const src = (p && typeof p === 'object') ? p : {};
+    const defPrint = (EDITION.defaults && EDITION.defaults.printPrefs) || {};
+    const targets = Array.isArray(src.defaultTargets)
+      ? src.defaultTargets.filter((x) => VALID_KINDS.includes(x))
+      : ['簽', '函稿', '函'];
+    const duplexMode = VALID_DUPLEX_MODES.includes(src.duplexMode)
+      ? src.duplexMode
+      : (defPrint.duplexMode || 'auto');
+    const autoPrint = typeof src.autoPrint === 'boolean'
+      ? src.autoPrint
+      : (defPrint.autoPrint !== false);
+    const autoClosePreview = typeof src.autoClosePreview === 'boolean'
+      ? src.autoClosePreview
+      : (defPrint.autoClosePreview !== false);
+    return {
+      printerKeyword: cleanStr(src.printerKeyword, 120),
+      duplexMode,
+      duplex: duplexMode === 'simplex' ? false : (src.duplex !== false),
+      autoPrint,
+      autoClosePreview,
+      defaultTargets: targets.length ? targets : ['簽', '函稿', '函'],
+      stopBeforeConfirm: !autoPrint,
+    };
   }
-  root.GW_APPLY_CONFIG = apply;
-  let ready = Promise.resolve();
-  try {
+
+  const VALID_REASON_CODES = ['Reasons1', 'Reasons2', 'Reasons3', 'Reasons4', 'Reasons5', 'Reasons6', 'ReasonsZ'];
+
+  function normalizeExtensionPrefs(e) {
+    const src = (e && typeof e === 'object') ? e : {};
+    const defExt = (EDITION.defaults && EDITION.defaults.extensionPrefs) || {};
+    const days = Number(src.defaultDays);
+    const validDays = Number.isFinite(days) && days >= 0 && days <= 180 ? Math.round(days) : (defExt.defaultDays || 0);
+    const rawReasons = Array.isArray(src.reasons)
+      ? src.reasons
+      : String(src.reasons || '').split(/\r?\n/);
+    const reasons = rawReasons.map((r) => cleanStr(r, 300)).filter(Boolean).slice(0, 20);
+    const fallback = defExt.reasons || [];
+    const reasonCode = VALID_REASON_CODES.includes(src.reasonCode) ? src.reasonCode : (defExt.reasonCode || 'ReasonsZ');
+    return {
+      monitorItemKeyword: cleanStr(src.monitorItemKeyword != null ? src.monitorItemKeyword : defExt.monitorItemKeyword, 100),
+      applyType: src.applyType === 'Electronic' ? 'Electronic' : 'Paper',
+      reasonCode,
+      defaultDays: validDays,
+      workItemTemplate: cleanStr(src.workItemTemplate != null ? src.workItemTemplate : (defExt.workItemTemplate || '{主旨}'), 300),
+      reasons: reasons.length ? reasons : fallback.slice(),
+      stopBeforeConfirm: true,
+    };
+  }
+
+  function normalizeConfig(raw) {
+    const def = (EDITION.defaults && typeof EDITION.defaults === 'object') ? EDITION.defaults : {};
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const rawTpls = Array.isArray(src.templates) && src.templates.length
+      ? src.templates
+      : (Array.isArray(def.templates) ? def.templates : []);
+    const templates = rawTpls
+      .map((t, i) => normalizeTemplate(t, i))
+      .filter((t) => t.label);
+    const profileSrc = (src.profile && typeof src.profile === 'object') ? src.profile : {};
+    return {
+      version: 2,
+      conservativeGuard: true,
+      profile: {
+        unit: cleanStr(profileSrc.unit, 80),
+        title: cleanStr(profileSrc.title, 80),
+      },
+      templates: templates.length ? templates : (def.templates || []).map((t, i) => normalizeTemplate(t, i)),
+      printPrefs: normalizePrintPrefs(src.printPrefs || def.printPrefs),
+      extensionPrefs: normalizeExtensionPrefs(src.extensionPrefs || def.extensionPrefs),
+      updatedAt: cleanStr(src.updatedAt, 40) || '',
+    };
+  }
+
+  function formatRocDate(now = new Date()) {
+    const rocYear = now.getFullYear() - 1911;
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return {
+      rocYear: String(rocYear),
+      adYear: String(now.getFullYear()),
+      zhDate: `${rocYear}年${now.getMonth() + 1}月${now.getDate()}日`,
+      slashDate: `${rocYear}/${m}/${d}`,
+    };
+  }
+
+  function renderTemplateText(text, profile = {}, now = new Date()) {
+    const dt = formatRocDate(now);
+    const unit = cleanStr(profile && profile.unit, 80);
+    const title = cleanStr(profile && profile.title, 80);
+    return String(text || '')
+      .replace(/\{民國年\}/g, dt.rocYear)
+      .replace(/\{西元年\}/g, dt.adYear)
+      .replace(/\{今日\}/g, dt.zhDate)
+      .replace(/\{今日斜線\}/g, dt.slashDate)
+      .replace(/\{單位\}/g, unit)
+      .replace(/\{職稱\}/g, title);
+  }
+
+  let currentConfig = normalizeConfig(null);
+
+  function getConfig() {
+    return currentConfig;
+  }
+
+  async function loadConfig() {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      ready = chrome.storage.local.get('gwConfig').then((r) => apply(r && r.gwConfig)).catch(() => {});
-      chrome.storage.onChanged.addListener((ch, area) => {
-        if (area === 'local' && ch.gwConfig) {
-          apply(ch.gwConfig.newValue);
-          try { root.dispatchEvent && root.dispatchEvent(new Event('gw-config-changed')); } catch (e) { /* ignore */ }
+      try {
+        const res = await chrome.storage.local.get(STORAGE_KEY);
+        currentConfig = normalizeConfig(res && res[STORAGE_KEY]);
+      } catch (e) {
+        currentConfig = normalizeConfig(null);
+      }
+    }
+    return currentConfig;
+  }
+
+  async function saveConfig(next) {
+    const normalized = normalizeConfig({
+      ...next,
+      updatedAt: new Date().toISOString(),
+    });
+    currentConfig = normalized;
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      await chrome.storage.local.set({ [STORAGE_KEY]: normalized });
+    }
+    return normalized;
+  }
+
+  const ready = loadConfig();
+
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes[STORAGE_KEY]) {
+          currentConfig = normalizeConfig(changes[STORAGE_KEY].newValue);
+          if (typeof root.dispatchEvent === 'function') {
+            try { root.dispatchEvent(new Event('gw-config-changed')); } catch (e) { /* ignore */ }
+          }
         }
       });
     }
-  } catch (e) { /* 擴充功能剛更新：用預設值 */ }
-  root.GW_CONFIG_READY = ready;
+  } catch (e) { /* ignore */ }
+
+  const api = {
+    STORAGE_KEY,
+    VALID_KINDS,
+    splitRecipients,
+    splitFileNo,
+    normalizeDocNo,
+    normalizeTemplate,
+    normalizePrintPrefs,
+    normalizeExtensionPrefs,
+    normalizeConfig,
+    formatRocDate,
+    renderTemplateText,
+    getConfig,
+    loadConfig,
+    saveConfig,
+    ready,
+  };
+
+  root.GW_STORE = api;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

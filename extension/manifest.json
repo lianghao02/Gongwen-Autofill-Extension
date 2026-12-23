@@ -1,18 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "公文自動填入小幫手（台南市公文系統）",
+  "name": "公文自動填入小幫手（SPEED30／DocNet）",
   "short_name": "公文自動填入",
-  "version": "1.0.0",
-  "description": "台南市公文系統一鍵簽辦、受會／會核快速會辦、批次歸檔核對、純本機轉寄 Email＋加入 Google 日曆、限辦提醒、各校 XOOPS 送校網公告與 Word 自動轉 PDF；零新增權限、不接外部 AI。",
+  "version": "2.0.14",
+  "description": "SPEED30／DocNet 公文系統純本機輔助工具：支援多組常用範本一鍵填入（簽、函、檔號、文號、受文者、附件）、一鍵列印（函、函稿、簽）與專案展期輔助。零外部 AI、不碰自然人憑證 PIN 碼、最終確認均保留人工核對。",
   "permissions": [
-    "storage",
-    "downloads",
-    "debugger",
-    "nativeMessaging"
+    "storage"
   ],
   "host_permissions": [
-    "https://odm.tn.edu.tw/*",
-    "https://*.tn.edu.tw/*"
+    "https://edoc.tnpd.gov.tw/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -22,7 +18,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "公文自動填入：我的設定",
+    "default_title": "公文自動填入：範本與列印設定",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png"
@@ -36,74 +32,34 @@
   "content_scripts": [
     {
       "matches": [
-        "https://*.tn.edu.tw/*modules/school/*"
-      ],
-      "include_globs": [
-        "*op=school_content_create*"
-      ],
-      "js": [
-        "vendor/pdf.min.js",
-        "vendor/pdf.worker.min.js",
-        "parser.js",
-        "edition.js",
-        "panel.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://*.tn.edu.tw/*modules/school/*"
-      ],
-      "include_globs": [
-        "*op=school_content_create*"
-      ],
-      "js": [
-        "bridge-main.js"
-      ],
-      "world": "MAIN",
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://*.tn.edu.tw/*modules/school/*"
-      ],
-      "js": [
-        "school-news-fab.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://odm.tn.edu.tw/*"
+        "https://edoc.tnpd.gov.tw/SPEED30/*"
       ],
       "exclude_matches": [
-        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
+        "https://edoc.tnpd.gov.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edition.js",
         "sign-templates.js",
         "odis.js"
       ],
-      "all_frames": true,
       "run_at": "document_idle"
     },
     {
       "matches": [
-        "https://odm.tn.edu.tw/*"
+        "https://edoc.tnpd.gov.tw/SPEED30/*"
       ],
       "exclude_matches": [
-        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
+        "https://edoc.tnpd.gov.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "odis-main.js"
       ],
       "world": "MAIN",
-      "all_frames": true,
       "run_at": "document_idle"
     },
     {
       "matches": [
-        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
+        "https://edoc.tnpd.gov.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edition.js",
@@ -114,7 +70,7 @@
     },
     {
       "matches": [
-        "https://odm.tn.edu.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
+        "https://edoc.tnpd.gov.tw/SPEED30/SUPERDESK/SUPERDESK/EIC*"
       ],
       "js": [
         "edms-main.js"

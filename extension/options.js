@@ -1,1316 +1,489 @@
 /*
- * 我的設定（兩版共用）：職稱、檔號、擬辦範本 → chrome.storage.local.gwConfig
- * 還沒存過時顯示 edition.js 的預設（資訊組長版＝阿凱老師的範本與檔號；各處室版＝建議範本、空白檔號）
- * 公文系統（odis.js）、公文製作（edms.js）、校網面板（panel.js）都讀這份設定，存檔後立即生效。
+ * 設定中心前端邏輯（純本機 chrome.storage.local，零外部連線）
+ * 採左側分類導航＋單組範本 Master-Detail 切換編輯，避免長頁面重複捲動。
  */
 (function () {
   'use strict';
-  const $ = (s) => document.querySelector(s);
-  const LEVELS = ['第一層決行', '第二層決行', '第三層決行'];
-  const KEY = 'gwConfig';
-  const hasChrome = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
-  // 不在擴充功能裡（本機預覽）時用 localStorage，方便測試版面
-  const store = {
-    async get() {
-      try {
-        if (hasChrome) return (await chrome.storage.local.get(KEY))[KEY] || null;
-        return JSON.parse(localStorage.getItem(KEY) || 'null');
-      } catch (e) { return null; }
-    },
-    async getAutoCreateUrl() {
-      try {
-        if (hasChrome) return (await chrome.storage.local.get('createUrl')).createUrl || '';
-        return '';
-      } catch (e) { return ''; }
-    },
-    async set(v) {
-      if (hasChrome) return chrome.storage.local.set({ [KEY]: v });
-      localStorage.setItem(KEY, JSON.stringify(v));
-    },
-  };
-  const SUGGESTED = (globalThis.GW_SUGGESTED_TEMPLATES || []).map((t) => ({ ...t }));
+  const store = globalThis.GW_STORE;
+  if (!store) return;
 
-  let cfg = null; // 畫面上的工作副本
-  let autoCreateUrl = ''; // 曾開過支援的校網新增公告頁時自動記住的網址
-  let dirty = false;
-  const ED = globalThis.GW_EDITION || {};
-  const DEF = ED.defaults || {};
-  function normCoUnits(t) {
-    if (t && Array.isArray(t.coUnits)) {
-      return t.coUnits.map((x) => ({ unit: String(x && x.unit || '').trim(), parent: String(x && x.parent || '').trim() }));
-    }
-    const u = String(t && t.coUnit || '').trim();
-    const p = String(t && t.coUnitParent || '').trim();
-    return u ? [{ unit: u, parent: p }] : [];
-  }
-  function normTpl(t) {
-    const coUnits = normCoUnits(t);
-    const first = coUnits.find((x) => x.unit) || { unit: '', parent: '' };
-    return {
-      label: String(t && t.label || ''),
-      text: String(t && t.text || ''),
-      level: LEVELS.includes(t && t.level) ? t.level : '第二層決行',
-      coUnits,
-      coUnit: first.unit,
-      coUnitParent: first.parent,
-    };
-  }
-  function coSummary(t) {
-    const list = normCoUnits(t).filter((x) => x.unit);
-    if (!list.length) return '';
-    // 會辦對象是個人（有所屬單位）時只顯示單位，不顯示個人姓名
-    const names = [...new Set(list.map((x) => x.parent || x.unit))];
-    return '＋會辦' + names.join('、');
-  }
-  const DEF_UI_BTNS = { post: true, save: true, email: true, sign: true, archive: true };
-  function normUiBtns(u) {
-    const out = { ...DEF_UI_BTNS };
-    if (u && typeof u === 'object') {
-      for (const k of Object.keys(DEF_UI_BTNS)) if (typeof u[k] === 'boolean') out[k] = u[k];
-    }
-    return out;
-  }
-  function normEmailGroups(arr) {
-    if (globalThis.GW_NORM_EMAIL_GROUPS) return globalThis.GW_NORM_EMAIL_GROUPS(arr);
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .map((g) => ({ name: String((g && g.name) || '').trim(), to: String((g && g.to) || '').trim() }))
-      .filter((g) => g.name || g.to)
-      .slice(0, 10);
-  }
-  function rawEmailGroups(arr) {
-    if (!Array.isArray(arr)) return [];
-    return arr.map((g) => ({ name: String((g && g.name) || ''), to: String((g && g.to) || '') })).slice(0, 10);
-  }
-  const blank = () => ({
-    version: 1, office: DEF.office || '', title: DEF.title || '', createUrl: DEF.createUrl || '',
-    appendFileType: !!DEF.appendFileType, includeDocNoInMain: !!DEF.includeDocNoInMain,
-    allowDecisionSend: !!DEF.allowDecisionSend,
-    uiButtons: normUiBtns(DEF.uiButtons),
-    emailGroups: rawEmailGroups(DEF.emailGroups),
-    classes: (DEF.classes && DEF.classes.length ? DEF.classes : [{ cls: '', name: '', caseNo: '01' }]).map((c) => ({ ...c })),
-    templates: (DEF.templates || SUGGESTED).map((t) => normTpl(t)),
-  });
-  function shortSchoolUrl(u) {
-    const raw = String(u || '').trim();
-    if (!raw) return '';
-    try {
-      const s = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
-      const p = new URL(s);
-      const tilde = p.pathname.match(/^\/(~[^/]+)/);
-      return `https://${p.host}${tilde ? '/' + tilde[1] : ''}`;
-    } catch (e) { return raw; }
-  }
-  function normalizeCreateUrl(u) {
-    const raw = String(u || '').trim();
-    if (!raw) return '';
-    try {
-      const s = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
-      const p = new URL(s);
-      if (p.protocol !== 'https:' && p.protocol !== 'http:') return null;
-      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.tn\.edu\.tw$/i.test(p.hostname)) return null;
-      if (/\/modules\/school\//i.test(p.pathname) && /op=school_content_create/i.test(p.search)) {
-        const t = (p.searchParams.get('type') || '').toLowerCase();
-        if (!t || t === 'news') return `https://${p.host}${p.pathname}${p.search}`;
-      }
-      const tilde = p.pathname.match(/^\/(~[^/]+)/);
-      const prefix = tilde ? '/' + tilde[1] : '';
-      return `https://${p.host}${prefix}/modules/school/index.php?op=school_content_create&type=news`;
-    } catch (e) { return null; }
-  }
-  function refreshCreateUrlHint() {
-    const h = $('#create-url-hint');
-    if (!h) return;
-    const cur = String((cfg && cfg.createUrl) || '').trim();
-    const norm = cur ? normalizeCreateUrl(cur) : '';
-    const fallback = autoCreateUrl || ED.defaultCreateUrl || '';
-    if (cur && norm) {
-      h.textContent = `已指定校網：${shortSchoolUrl(cur)}（點下方「儲存並套用」生效，送校網時會自動開啟新增公告頁）`;
-    } else if (cur && !norm) {
-      h.textContent = '請輸入桃園市學校的 *.tn.edu.tw 網址（例如 https://www.staes.tn.edu.tw），或先留空。';
-    } else if (fallback) {
-      h.textContent = `目前留空，按「📤 送校網」會使用${autoCreateUrl ? '上次自動記住的校網' : '本版預設校網'}：${shortSchoolUrl(fallback)}`;
-    } else {
-      h.textContent = '只要貼上貴校首頁網址（如 https://www.staes.tn.edu.tw）就好，不用貼後面一長串公告網址；若貴校不是桃園市 XOOPS 校網可留空，不影響簽辦、存檔與歸檔。';
-    }
+  const $ = (id) => document.getElementById(id);
+  const signTabsEl = $('sign-tpl-tabs');
+  const signListEl = $('sign-tpl-list');
+  const letterTabsEl = $('letter-tpl-tabs');
+  const letterListEl = $('letter-tpl-list');
+  const saveMsgEl = $('save-msg');
+  const saveBtnEl = $('btn-save');
+  const navCountSignEl = $('nav-count-sign');
+  const navCountLetterEl = $('nav-count-letter');
+  const profilePreviewEl = $('profile-preview');
+
+  const TAB_STORAGE_KEY = 'gwOptionsActiveTab';
+  const VALID_TABS = ['sign', 'letter', 'print', 'ext', 'profile'];
+  const VAR_TOKENS = ['{民國年}', '{今日}', '{今日斜線}', '{單位}', '{職稱}'];
+
+  let draftConfig = null;
+  let isDirty = false;
+  let activeTab = 'sign';
+  const selectedIdByKind = { 簽: '', 函: '' };
+
+  function setMsg(text, mode = 'ok') {
+    saveMsgEl.textContent = text;
+    saveMsgEl.classList.toggle('err', mode === 'err');
+    saveMsgEl.classList.toggle('dirty', mode === 'dirty');
   }
 
-  // ---------- 畫面 ----------
-  function el(tag, attrs = {}, kids = []) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'class') e.className = v;
-      else if (k === 'text') e.textContent = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else if (v === true) e.setAttribute(k, '');
-      else if (v !== false && v != null) e.setAttribute(k, v);
-    }
-    for (const c of [].concat(kids)) if (c != null) e.append(c);
-    return e;
+  function markDirty(hintText) {
+    isDirty = true;
+    saveBtnEl.classList.add('is-dirty');
+    setMsg(hintText || '● 有尚未儲存的變更（按右上角或 Ctrl+S 儲存）', 'dirty');
   }
-  function field(label, input, small) {
-    return el('label', { class: 'f' }, [label, small ? el('small', { text: small }) : null, input]);
-  }
-  function touch() { dirty = true; setMsg('有修改還沒儲存。', ''); refreshSide(); }
 
-  function renderClasses() {
-    const box = $('#cls-list');
-    box.textContent = '';
-    const n = cfg.classes.length;
-    cfg.classes.forEach((c, i) => {
-      const move = (d) => { const j = i + d;[cfg.classes[i], cfg.classes[j]] = [cfg.classes[j], cfg.classes[i]]; renderClasses(); touch(); box.children[j].querySelector('input').focus(); };
-      const cls = el('input', { type: 'text', value: c.cls, inputmode: 'numeric', placeholder: '例如 019', 'aria-label': `第 ${i + 1} 個檔號`, oninput: (e) => { c.cls = e.target.value.trim(); e.target.classList.remove('bad'); touch(); } });
-      const name = el('input', { type: 'text', value: c.name, placeholder: '例如 綜合業務', 'aria-label': `第 ${i + 1} 個檔號名稱`, oninput: (e) => { c.name = e.target.value; touch(); } });
-      const caseNo = el('input', { type: 'text', value: c.caseNo || '01', placeholder: '01 或 1', inputmode: 'numeric', 'aria-label': `第 ${i + 1} 個案次號`, oninput: (e) => { c.caseNo = e.target.value.trim(); touch(); } });
-      const up = el('button', { type: 'button', class: 'btn sm', text: '↑ 上移', disabled: i === 0, 'aria-label': `將第 ${i + 1} 個檔號往上移`, onclick: () => move(-1) });
-      const down = el('button', { type: 'button', class: 'btn sm', text: '↓ 下移', disabled: i === n - 1, 'aria-label': `將第 ${i + 1} 個檔號往下移`, onclick: () => move(1) });
-      const del = el('button', { type: 'button', class: 'btn sm danger', text: '刪除', 'aria-label': `刪除第 ${i + 1} 個檔號`, onclick: () => { cfg.classes.splice(i, 1); renderClasses(); touch(); } });
-      box.append(el('div', { class: 'cls-row' }, [
-        field(i === 0 ? '檔號（預設）' : '檔號', cls),
-        el('div', { class: 'grow' }, field('名稱', name)),
-        field('案次號', caseNo),
-        el('div', { class: 'row-act cls-act' }, [up, down, del]),
-      ]));
+  function clearDirty(okText) {
+    isDirty = false;
+    saveBtnEl.classList.remove('is-dirty');
+    setMsg(okText || '就緒', 'ok');
+  }
+
+  function switchTab(tabName) {
+    const next = VALID_TABS.includes(tabName) ? tabName : 'sign';
+    activeTab = next;
+    document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+      const on = btn.dataset.tab === next;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    VALID_TABS.forEach((t) => {
+      const panel = $(`panel-${t}`);
+      if (panel) panel.hidden = t !== next;
+    });
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, next);
+    } catch (_) {}
+  }
+
+  function insertAtCursor(el, token) {
+    if (!el) return;
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length;
+    el.value = el.value.slice(0, start) + token + el.value.slice(end);
+    const nextPos = start + token.length;
+    el.focus();
+    if (typeof el.setSelectionRange === 'function') {
+      el.setSelectionRange(nextPos, nextPos);
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function updateProfilePreview() {
+    if (!profilePreviewEl) return;
+    const unit = $('prof-unit').value.trim() || '（未填單位）';
+    const title = $('prof-title').value.trim() || '（未填職稱）';
+    const sample = store.renderTemplateText(
+      '變數預覽：{民國年}年｜{今日}｜{今日斜線}｜{單位} {職稱}',
+      { unit, title }
+    );
+    profilePreviewEl.textContent = sample;
+  }
+
+  function makeNewTemplate(docKind, count) {
+    if (docKind === '簽') {
+      return store.normalizeTemplate({
+        id: `tpl-sign-${Date.now()}-${count}`,
+        label: `新簽範本 ${count}`,
+        docKind: '簽',
+        fileYear: '',
+        fileClass: '',
+        keepYears: '3',
+        level: '第一層決行',
+        body: '',
+      }, count);
+    }
+    return store.normalizeTemplate({
+      id: `tpl-letter-${Date.now()}-${count}`,
+      label: `新函範本 ${count}`,
+      docKind: '函',
+      fileYear: '',
+      fileClass: '',
+      keepYears: '5',
+      level: '第一層決行',
+      recipientsTo: '',
+      recipientsCc: '',
+      attachmentDesc: '',
+      body: '',
+    }, count);
+  }
+
+  function hasAnyDocNo(docNo) {
+    if (!docNo || typeof docNo !== 'object') return false;
+    return ['agency', 'word', 'year', 'number', 'subNo'].some((k) => String(docNo[k] || '').trim() !== '');
+  }
+
+  function renderGroup(tabsEl, container, docKind) {
+    tabsEl.innerHTML = '';
+    container.innerHTML = '';
+
+    const all = (draftConfig && draftConfig.templates) || [];
+    const groupIndices = [];
+    all.forEach((t, i) => {
+      const match = docKind === '簽' ? t.docKind === '簽' : t.docKind !== '簽';
+      if (match) groupIndices.push(i);
+    });
+
+    if (docKind === '簽') {
+      navCountSignEl.textContent = String(groupIndices.length);
+    } else {
+      navCountLetterEl.textContent = String(groupIndices.length);
+    }
+
+    if (!groupIndices.length) {
+      tabsEl.hidden = true;
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      const msg = document.createElement('div');
+      msg.textContent = `目前尚未建立「${docKind === '簽' ? '簽' : '函／函稿'}」範本。`;
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn pri sm';
+      addBtn.textContent = `＋ 建立第一組「${docKind === '簽' ? '簽' : '函／函稿'}」範本`;
+      addBtn.addEventListener('click', () => addTemplate(docKind));
+      empty.appendChild(msg);
+      empty.appendChild(addBtn);
+      container.appendChild(empty);
+      return;
+    }
+
+    tabsEl.hidden = false;
+
+    // 決定目前選中的範本（若原 ID 不存在則回到第 1 筆）
+    let activePos = groupIndices.findIndex((gi) => all[gi].id === selectedIdByKind[docKind]);
+    if (activePos < 0) activePos = 0;
+    const activeGlobalIdx = groupIndices[activePos];
+    const tpl = all[activeGlobalIdx];
+    selectedIdByKind[docKind] = tpl.id;
+
+    // 渲染上方範本切換膠囊列
+    groupIndices.forEach((gi, pos) => {
+      const item = all[gi];
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = `tpl-pill${pos === activePos ? ' is-active' : ''}`;
+      pill.dataset.tplId = item.id;
+      const idxSpan = document.createElement('span');
+      idxSpan.className = 'tpl-pill-idx';
+      idxSpan.textContent = `#${pos + 1}`;
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'tpl-pill-name';
+      nameSpan.textContent = item.label || '未命名範本';
+      pill.appendChild(idxSpan);
+      pill.appendChild(nameSpan);
+      pill.addEventListener('click', () => {
+        selectedIdByKind[docKind] = item.id;
+        renderGroup(tabsEl, container, docKind);
+      });
+      tabsEl.appendChild(pill);
+    });
+
+    // 渲染單一範本編輯卡
+    const card = document.createElement('div');
+    card.className = 'editor-box';
+
+    const varChipsHtml = VAR_TOKENS.map(
+      (tok) => `<button type="button" class="var-chip" data-insert-body="${tok}">＋ ${tok}</button>`
+    ).join('');
+
+    const editorBarHtml = `
+      <div class="editor-bar">
+        <div class="editor-title">
+          <span class="badge">${docKind === '簽' ? `簽 #${activePos + 1}` : `函 #${activePos + 1}`}</span>
+          <span class="editor-name"></span>
+        </div>
+        <div class="row-act">
+          <button type="button" class="btn sm" data-act="up" ${activePos === 0 ? 'disabled' : ''} title="往前移一格">← 前移</button>
+          <button type="button" class="btn sm" data-act="down" ${activePos === groupIndices.length - 1 ? 'disabled' : ''} title="往後移一格">後移 →</button>
+          <button type="button" class="btn sm" data-act="dup">複製</button>
+          <button type="button" class="btn sm danger" data-act="del">刪除</button>
+        </div>
+      </div>
+    `;
+
+    if (docKind === '簽') {
+      card.innerHTML = `
+        ${editorBarHtml}
+        <div class="grid-sign-top">
+          <label class="f">範本名稱<input type="text" data-k="label"></label>
+          <label class="f">決行層級<input type="text" data-k="level" placeholder="例如：第一層決行"></label>
+          <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
+          <label class="f">分類號<input type="text" data-k="fileClass" placeholder="例如：210299"></label>
+          <label class="f">保存年限<input type="text" data-k="keepYears" placeholder="例如：3"></label>
+        </div>
+        <label class="f">
+          <span class="f-head">
+            <span>簽內文（寫入前會先清空原預設字再貼上）</span>
+            <span class="var-chips">${varChipsHtml}</span>
+          </span>
+          <textarea data-k="body" placeholder="輸入簽的常用內文，點右上角可快速插入變數"></textarea>
+        </label>
+      `;
+    } else {
+      const docNoFilled = hasAnyDocNo(tpl.docNo);
+      card.innerHTML = `
+        ${editorBarHtml}
+        <div class="grid-letter-1">
+          <label class="f">範本名稱<input type="text" data-k="label"></label>
+          <label class="f">決行層級<input type="text" data-k="level" placeholder="例如：第一層決行"></label>
+          <label class="f">分層負責（選填）<input type="text" data-k="delegation" placeholder="留空略過"></label>
+        </div>
+        <div class="grid-letter-2">
+          <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
+          <label class="f">分類號<input type="text" data-k="fileClass" placeholder="例如：210299"></label>
+          <label class="f">保存年限<input type="text" data-k="keepYears" placeholder="例如：5"></label>
+          <label class="f">附件說明（選填）<input type="text" data-k="attachmentDesc" placeholder="例如：如說明"></label>
+        </div>
+        <div class="grid-2">
+          <label class="f">正本受文者（頓號分隔）<input type="text" data-k="recipientsTo" placeholder="例如：本局各分局、各直屬隊"></label>
+          <label class="f">副本受文者（頓號分隔）<input type="text" data-k="recipientsCc" placeholder="留空略過"></label>
+        </div>
+        <div class="opt-group">
+          <div class="opt-group-head">
+            <span>發文字號（機關／字／年度／文號／支號・絕不自動取號）</span>
+            <span class="fold-tag${docNoFilled ? ' has-val' : ''}" data-docno-tag>${docNoFilled ? '已填寫' : '留空略過'}</span>
+          </div>
+          <div class="grid-5">
+            <label class="f">發文機關<input type="text" data-dk="agency" placeholder="留空維持原值"></label>
+            <label class="f">發文字<input type="text" data-dk="word" placeholder="選填"></label>
+            <label class="f">年度<input type="text" data-dk="year" placeholder="選填"></label>
+            <label class="f">文號<input type="text" data-dk="number" placeholder="選填"></label>
+            <label class="f">支號<input type="text" data-dk="subNo" placeholder="選填"></label>
+          </div>
+        </div>
+        <label class="f">
+          <span class="f-head">
+            <span>函／函稿內文（寫入前會先清空原預設字再貼上）</span>
+            <span class="var-chips">${varChipsHtml}</span>
+          </span>
+          <textarea data-k="body" class="compact-ta" placeholder="輸入函的常用內文，點右上角可快速插入變數"></textarea>
+        </label>
+      `;
+    }
+
+    const nameLabelEl = card.querySelector('.editor-name');
+    nameLabelEl.textContent = tpl.label || '未命名範本';
+
+    card.querySelectorAll('[data-k]').forEach((el) => {
+      el.value = tpl[el.dataset.k] || '';
+      el.addEventListener('input', () => {
+        tpl[el.dataset.k] = el.value;
+        if (el.dataset.k === 'label') {
+          const display = el.value || '未命名範本';
+          nameLabelEl.textContent = display;
+          const activePill = tabsEl.querySelector('.tpl-pill.is-active .tpl-pill-name');
+          if (activePill) activePill.textContent = display;
+        }
+        markDirty();
+      });
+    });
+
+    card.querySelectorAll('[data-dk]').forEach((el) => {
+      el.value = (tpl.docNo && tpl.docNo[el.dataset.dk]) || '';
+      el.addEventListener('input', () => {
+        tpl.docNo = tpl.docNo || {};
+        tpl.docNo[el.dataset.dk] = el.value;
+        const tag = card.querySelector('[data-docno-tag]');
+        if (tag) {
+          const filled = hasAnyDocNo(tpl.docNo);
+          tag.textContent = filled ? '已填寫' : '留空略過';
+          tag.classList.toggle('has-val', filled);
+        }
+        markDirty();
+      });
+    });
+
+    const bodyTa = card.querySelector('textarea[data-k="body"]');
+    card.querySelectorAll('[data-insert-body]').forEach((btn) => {
+      btn.addEventListener('click', () => insertAtCursor(bodyTa, btn.dataset.insertBody));
+    });
+
+    card.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'up' && activePos > 0) {
+          const prevIdx = groupIndices[activePos - 1];
+          [all[prevIdx], all[activeGlobalIdx]] = [all[activeGlobalIdx], all[prevIdx]];
+        } else if (act === 'down' && activePos < groupIndices.length - 1) {
+          const nextIdx = groupIndices[activePos + 1];
+          [all[nextIdx], all[activeGlobalIdx]] = [all[activeGlobalIdx], all[nextIdx]];
+        } else if (act === 'dup') {
+          const copy = JSON.parse(JSON.stringify(tpl));
+          copy.id = `tpl-${Date.now()}`;
+          copy.label = `${tpl.label}（複本）`;
+          all.splice(activeGlobalIdx + 1, 0, copy);
+          selectedIdByKind[docKind] = copy.id;
+        } else if (act === 'del') {
+          all.splice(activeGlobalIdx, 1);
+          selectedIdByKind[docKind] = '';
+        }
+        renderTemplates();
+        markDirty('● 已調整範本順序／內容（請記得按「儲存所有設定」）');
+      });
+    });
+
+    container.appendChild(card);
   }
 
   function renderTemplates() {
-    const box = $('#tpl-list');
-    box.textContent = '';
-    cfg.templates.forEach((t, i) => {
-      const n = cfg.templates.length;
-      const move = (d) => { const j = i + d;[cfg.templates[i], cfg.templates[j]] = [cfg.templates[j], cfg.templates[i]]; renderTemplates(); touch(); box.children[j].querySelector('input').focus(); };
-      const label = el('input', { type: 'text', value: t.label, placeholder: '例如：網路公告周知', oninput: (e) => { t.label = e.target.value; e.target.classList.remove('bad'); touch(); } });
-      const text = el('textarea', { placeholder: '例如：網路公告周知，請各班導師協助宣導', oninput: (e) => { t.text = e.target.value; e.target.classList.remove('bad'); touch(); } });
-      text.value = t.text || '';
-      const level = el('select', { onchange: (e) => { t.level = e.target.value; touch(); } }, LEVELS.map((v) => el('option', { value: v, text: v, selected: v === (t.level || '第二層決行') })));
-      if (!Array.isArray(t.coUnits)) t.coUnits = normCoUnits(t);
-      const on = t.coUnits.length > 0;
-      const syncFirstCo = () => {
-        const first = t.coUnits.find((x) => String(x.unit || '').trim()) || { unit: '', parent: '' };
-        t.coUnit = String(first.unit || '').trim();
-        t.coUnitParent = String(first.parent || '').trim();
-      };
-      const co = el('div', { class: 'co' + (on ? '' : ' off') });
-      const coRows = el('div', { class: 'co-rows' });
-      const renderCoRows = () => {
-        coRows.textContent = '';
-        t.coUnits.forEach((item, ci) => {
-          const uInput = el('input', {
-            type: 'text', value: item.unit || '', placeholder: '例如：人事室 或 王小明',
-            'aria-label': `範本 ${i + 1} 第 ${ci + 1} 個會辦對象`,
-            oninput: (e) => { item.unit = e.target.value; syncFirstCo(); touch(); },
-          });
-          const pInput = el('input', {
-            type: 'text', value: item.parent || '', placeholder: '會辦個人才填，例如：人事室',
-            'aria-label': `範本 ${i + 1} 第 ${ci + 1} 個會辦所屬單位`,
-            oninput: (e) => { item.parent = e.target.value; syncFirstCo(); touch(); },
-          });
-          const delCo = el('button', {
-            type: 'button', class: 'btn sm danger', text: '刪除',
-            'aria-label': `刪除第 ${ci + 1} 個會辦對象`,
-            onclick: () => {
-              t.coUnits.splice(ci, 1);
-              syncFirstCo();
-              if (!t.coUnits.length) { chk.checked = false; co.classList.add('off'); }
-              renderCoRows();
-              touch();
-            },
-          });
-          coRows.append(el('div', { class: 'co-row' }, [
-            field(ci === 0 ? '會辦對象' : `會辦對象 ${ci + 1}`, uInput),
-            field('所屬單位', pInput, '會辦單位時免填'),
-            delCo,
-          ]));
-        });
-      };
-      const chk = el('input', {
-        type: 'checkbox', checked: on, onchange: (e) => {
-          const v = e.target.checked;
-          co.classList.toggle('off', !v);
-          if (v) {
-            if (!t.coUnits.length) t.coUnits.push({ unit: '', parent: '' });
-            // 有會辦時預設自動切換成「第一層決行」，避免老師忘記改層級（之後仍可手動調整）
-            if (t.level !== '第一層決行') {
-              t.level = '第一層決行';
-              level.value = '第一層決行';
-            }
-            renderCoRows();
-            const firstInput = coRows.querySelector('input');
-            if (firstInput) firstInput.focus();
-          } else {
-            t.coUnits = [];
-            syncFirstCo();
-            renderCoRows();
-          }
-          touch();
-        }
-      });
-      const addCo = el('button', {
-        type: 'button', class: 'btn sm', text: '＋ 新增會辦對象',
-        onclick: () => {
-          t.coUnits.push({ unit: '', parent: '' });
-          if (t.level !== '第一層決行') { t.level = '第一層決行'; level.value = '第一層決行'; }
-          renderCoRows();
-          touch();
-          const rows = coRows.querySelectorAll('.co-row');
-          if (rows.length) rows[rows.length - 1].querySelector('input').focus();
-        },
-      });
-      renderCoRows();
-      co.append(
-        el('div', { class: 'co-head' }, [
-          el('label', { class: 'chk' }, [chk, '要會辦', el('small', { text: '（勾選會自動切為「第一層決行」，可加多個會辦單位）' })]),
-        ]),
-        coRows,
-        el('div', { class: 'row-act co-act' }, [addCo]),
-      );
-      const insertVar = (token) => {
-        const start = typeof text.selectionStart === 'number' ? text.selectionStart : text.value.length;
-        const end = typeof text.selectionEnd === 'number' ? text.selectionEnd : text.value.length;
-        text.value = text.value.slice(0, start) + token + text.value.slice(end);
-        t.text = text.value;
-        text.classList.remove('bad');
-        text.focus();
-        text.setSelectionRange(start + token.length, start + token.length);
-        touch();
-      };
-      const dupTpl = () => {
-        const copy = normTpl(t);
-        copy.label = (copy.label || '範本') + '（複製）';
-        cfg.templates.splice(i + 1, 0, copy);
-        renderTemplates();
-        touch();
-        const cards = box.querySelectorAll('.tpl');
-        if (cards[i + 1]) {
-          cards[i + 1].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-          const inp = cards[i + 1].querySelector('input');
-          if (inp) { inp.focus({ preventScroll: true }); inp.select(); }
-        }
-      };
-      box.append(el('div', { class: 'tpl' }, [
-        el('div', { class: 'tpl-h' }, [
-          el('b', { text: `範本 ${i + 1}` }),
-          el('div', { class: 'row-act' }, [
-            el('button', { type: 'button', class: 'btn sm', text: '📋 複製', onclick: dupTpl }),
-            el('button', { type: 'button', class: 'btn sm', text: '↑ 上移', disabled: i === 0, onclick: () => move(-1) }),
-            el('button', { type: 'button', class: 'btn sm', text: '↓ 下移', disabled: i === n - 1, onclick: () => move(1) }),
-            el('button', { type: 'button', class: 'btn sm danger', text: '刪除', onclick: () => { cfg.templates.splice(i, 1); renderTemplates(); touch(); } }),
-          ]),
-        ]),
-        el('div', { class: 'grid-lv' }, [field('按鈕名稱', label), field('決行層級', level)]),
-        field('填入內容', text, '寫進便簽「擬辦」的字，可以分行'),
-        el('div', { class: 'var-chips' }, [
-          el('span', { text: '點一下插入自動帶入：' }),
-          el('button', { type: 'button', class: 'var-chip', text: '＋{活動}', onclick: () => insertVar('{活動}') }),
-          el('button', { type: 'button', class: 'var-chip', text: '＋{時間}', onclick: () => insertVar('{時間}') }),
-        ]),
-        co,
-      ]));
-    });
+    renderGroup(signTabsEl, signListEl, '簽');
+    renderGroup(letterTabsEl, letterListEl, '函');
   }
 
-  const PLACEHOLDER_CO_RE = /^(曾主任|人事主任（請改姓名）)$/;
-  function findPlaceholderCo() {
-    for (const t of (cfg && cfg.templates) || []) {
-      const hit = normCoUnits(t).find((x) => PLACEHOLDER_CO_RE.test(x.unit));
-      if (hit) return { tpl: t.label || '未命名範本', unit: hit.unit };
-    }
-    return null;
-  }
-
-  function refreshSide() {
-    const curUrl = String((cfg && cfg.createUrl) || '').trim();
-    const hasValidUrl = !!(curUrl && normalizeCreateUrl(curUrl)) || !!(autoCreateUrl || ED.defaultCreateUrl);
-    const ok = {
-      me: !!cfg.title.trim(),
-      cls: cfg.classes.some((c) => /^\d{1,6}$/.test(c.cls)),
-      tpl: cfg.templates.some((t) => t.label.trim() && String(t.text || '').trim()),
-      url: hasValidUrl,
-    };
-    document.querySelectorAll('#check li').forEach((li) => li.classList.toggle('ok', ok[li.dataset.k]));
-    // 主動偵測示範會辦姓名，避免新手第一次簽辦踩雷失敗
-    const coWarnBox = $('#co-warn-box');
-    const coWarnText = $('#co-warn-text');
-    if (coWarnBox && coWarnText) {
-      const ph = findPlaceholderCo();
-      if (ph) {
-        coWarnText.textContent = `⚠ 「${ph.tpl}」的會辦對象還是示範字「${ph.unit}」，請改成貴校實際姓名（或取消勾選會辦），避免第一次簽辦被擋下。`;
-        coWarnBox.hidden = false;
-      } else {
-        coWarnBox.hidden = true;
-      }
-    }
-    // 預覽：跟公文系統上的簽辦選單長得一樣
-    const p = $('#preview');
-    p.textContent = '';
-    p.append(el('div', { class: 'gw-sm-h', text: '✍ 1159900000 簽辦（自動填便簽）' }));
-    p.append(el('label', { class: 'gw-sm-auto' }, [el('input', { type: 'checkbox', checked: true, tabindex: '-1' }), ' 填好後自動傳送（陳核／會辦）']));
-    const cl = cfg.classes.filter((c) => c.cls);
-    p.append(el('div', { class: 'gw-sm-cls' }, cl.length ? cl.map((c, i) => el('label', {}, [el('input', { type: 'radio', name: 'pv', checked: i === 0, tabindex: '-1' }), ` ${c.cls} ${c.name}`])) : [el('span', { text: '（還沒有檔號）' })]));
-    cfg.templates.filter((t) => t.label.trim()).forEach((t) => p.append(el('div', { class: 'gw-sm-tpl' }, [t.label, el('small', { text: (t.level || '第二層決行') + coSummary(t) })])));
-  }
-
-  function renderEmailGroups() {
-    const box = $('#emgrp-list');
-    if (!box) return;
-    box.textContent = '';
-    if (!Array.isArray(cfg.emailGroups)) cfg.emailGroups = [];
-    cfg.emailGroups.forEach((g, i) => {
-      const nameIn = el('input', { type: 'text', value: g.name || '', placeholder: '群組名稱（如：學年主任）', 'aria-label': `第 ${i + 1} 個轉寄群組名稱`, oninput: (e) => { g.name = e.target.value; touch(); } });
-      const toIn = el('input', {
-        type: 'text', value: g.to || '', placeholder: 'a@school.tyc.edu.tw, b@school.tyc.edu.tw',
-        'aria-label': `第 ${i + 1} 個轉寄群組信箱`,
-        oninput: (e) => { g.to = e.target.value; e.target.classList.remove('bad'); touch(); },
-        onblur: (e) => {
-          const fixed = globalThis.GW_NORM_EMAIL_LIST ? globalThis.GW_NORM_EMAIL_LIST(e.target.value) : e.target.value.replace(/[，、；;]+/g, ', ').trim();
-          if (fixed !== e.target.value) { e.target.value = fixed; g.to = fixed; touch(); }
-        },
-      });
-      const del = el('button', { type: 'button', class: 'btn sm danger', text: '刪除', onclick: () => { cfg.emailGroups.splice(i, 1); renderEmailGroups(); touch(); } });
-      box.append(el('div', { class: 'emgrp-row' }, [nameIn, toIn, del]));
-    });
-  }
-  function currentMonthKey() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  }
-  function renderStats(st) {
-    const mk = currentMonthKey();
-    const s = (st && st.month === mk) ? st : { sign: 0, archive: 0, post: 0, save: 0, email: 0 };
-    const sign = Number(s.sign) || 0;
-    const arch = Number(s.archive) || 0;
-    const post = Number(s.post) || 0;
-    const em = (Number(s.email) || 0) + (Number(s.save) || 0);
-    if ($('#st-sign')) $('#st-sign').textContent = String(sign);
-    if ($('#st-archive')) $('#st-archive').textContent = String(arch);
-    if ($('#st-post')) $('#st-post').textContent = String(post);
-    if ($('#st-email')) $('#st-email').textContent = String(em);
-    const min = Math.round(sign * 2 + arch * 1.5 + post * 5 + (Number(s.email) || 0) * 2 + (Number(s.save) || 0) * 1);
-    const elMin = $('#st-min');
-    if (elMin) {
-      elMin.textContent = min > 0 ? `本月估計已幫你省下約 ${min} 分鐘！` : '本月還沒開始累積，開工後自動幫你計算～';
-    }
-  }
-  async function loadStats() {
-    if (!hasChrome) { renderStats(null); return; }
-    try {
-      const r = await chrome.storage.local.get('gwStats');
-      renderStats(r && r.gwStats);
-    } catch (e) { renderStats(null); }
-  }
-  function renderAll() {
-    $('#office').value = cfg.office || '';
-    $('#title').value = cfg.title || '';
-    if ($('#create-url')) $('#create-url').value = cfg.createUrl || '';
-    if ($('#append-file-type')) $('#append-file-type').checked = !!cfg.appendFileType;
-    if ($('#include-docno-main')) $('#include-docno-main').checked = !!cfg.includeDocNoInMain;
-    if ($('#allow-decision-send')) $('#allow-decision-send').checked = !!cfg.allowDecisionSend;
-    const btns = normUiBtns(cfg.uiButtons);
-    for (const k of Object.keys(DEF_UI_BTNS)) {
-      const box = $('#btn-show-' + k);
-      if (box) box.checked = btns[k];
-    }
-    refreshCreateUrlHint();
-    renderClasses();
+  function addTemplate(docKind) {
+    const cnt = draftConfig.templates.filter((t) => (docKind === '簽' ? t.docKind === '簽' : t.docKind !== '簽')).length + 1;
+    const item = makeNewTemplate(docKind, cnt);
+    draftConfig.templates.push(item);
+    selectedIdByKind[docKind] = item.id;
     renderTemplates();
-    renderEmailGroups();
-    refreshSide();
+    markDirty(`● 已新增「${docKind === '簽' ? '簽' : '函／函稿'}」範本（請填寫後按儲存）`);
   }
 
-  function setMsg(t, kind) {
-    const m = $('#msg');
-    m.textContent = t;
-    m.className = 'msg' + (kind ? ' ' + kind : '');
-  }
-  function setBadge(saved) {
-    const b = $('#state-badge');
-    // 資訊組長版沒存過也能用（edition.js 有預設），不顯示新手說明
-    const usingDefault = !saved && !!DEF.configured;
-    b.textContent = saved ? '✓ 已設定' : usingDefault ? '✓ 使用預設設定' : '尚未設定';
-    $('#welcome').hidden = !!saved || usingDefault;
+  function renderAll() {
+    $('prof-unit').value = (draftConfig.profile && draftConfig.profile.unit) || '';
+    $('prof-title').value = (draftConfig.profile && draftConfig.profile.title) || '';
+    const pp = draftConfig.printPrefs || {};
+    $('print-keyword').value = pp.printerKeyword || '';
+    $('print-duplex-mode').value = pp.duplexMode || 'auto';
+    $('print-auto').checked = pp.autoPrint !== false;
+    const ext = draftConfig.extensionPrefs || {};
+    $('ext-monitor').value = ext.monitorItemKeyword || '';
+    $('ext-reason-code').value = ext.reasonCode || 'ReasonsZ';
+    $('ext-days').value = String(ext.defaultDays != null ? ext.defaultDays : 0);
+    $('ext-work-tpl').value = ext.workItemTemplate || '{主旨}';
+    $('ext-reasons').value = (ext.reasons || []).join('\n');
+    updateProfilePreview();
+    renderTemplates();
   }
 
-  // ---------- 公文系統那邊出錯帶過來的：停在要改的那一格 ----------
-  let fixing = null; // { field, tpl, unit, msg }
-  const tplHasUnit = (t, unit) => !!t && normCoUnits(t).some((c) => c.unit === unit);
-  // 存檔後紅框那一格是不是原封不動（檔號有另外的必填檢查，不用在這裡看）
-  function stillWrong(v) {
-    if (fixing.field === 'cls') return false;
-    const key = fixing.field === 'parent' ? 'parent' : 'unit';
-    return v.templates.some((t) => t.label === fixing.tpl
-      && t.coUnits.some((c) => (key === 'unit' || c.unit === fixing.unit) && c[key] === fixing.was));
-  }
-  function clearFixTip() {
-    document.querySelectorAll('.fix-tip').forEach((e) => e.remove());
-  }
-  // 找出要改的輸入框：先找出錯的那個範本，按鈕名稱改過了就找任何填著同一個字的範本
-  function fixTarget(fix) {
-    if (fix.field === 'cls') {
-      const input = $('#cls-list .cls-row input');
-      return input ? { input, row: input.closest('.cls-row') } : null;
-    }
-    let ti = cfg.templates.findIndex((t) => t.label.trim() === fix.tpl && tplHasUnit(t, fix.unit));
-    if (ti < 0) ti = cfg.templates.findIndex((t) => tplHasUnit(t, fix.unit));
-    if (ti < 0) return null;
-    const ci = cfg.templates[ti].coUnits.findIndex((c) => String(c.unit || '').trim() === fix.unit);
-    const card = document.querySelectorAll('#tpl-list .tpl')[ti];
-    const row = card && card.querySelectorAll('.co-row')[ci];
-    const input = row && row.querySelectorAll('input')[fix.field === 'parent' ? 1 : 0];
-    return input ? { input, row, tpl: cfg.templates[ti].label.trim() } : null;
-  }
-  function applyFix(fix) {
-    if (tourIdx >= 0) closeTour(false);
-    document.querySelectorAll('.bad').forEach((e) => e.classList.remove('bad'));
-    clearFixTip();
-    const hit = fixTarget(fix);
-    if (!hit) {
-      fixing = null;
-      setMsg(`設定裡已經沒有「${fix.unit || fix.tpl}」了，回公文系統再按一次範本即可。`, '');
-      return;
-    }
-    fixing = { ...fix, tpl: hit.tpl || fix.tpl, was: String(hit.input.value || '').trim() };
-    const text = fix.msg || '請修改紅框這一格';
-    hit.row.before(el('p', { class: 'fix-tip', role: 'alert', text: `👉 ${text}。改好按下面的「💾 儲存並套用」` }));
-    hit.input.classList.add('bad');
-    hit.input.addEventListener('input', () => hit.input.classList.remove('bad'), { once: true });
-    setMsg('⚠ ' + text, 'err');
-    // 等版面排好再捲過去；已經填的字先選起來，直接打字就能取代
-    setTimeout(() => {
-      hit.input.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      hit.input.focus({ preventScroll: true });
-      hit.input.select();
-    }, 250);
-    // 公文製作是獨立小視窗，把設定頁所在的視窗叫到最前面
-    try { chrome.tabs.getCurrent((tab) => { if (tab) { chrome.tabs.update(tab.id, { active: true }); chrome.windows.update(tab.windowId, { focused: true }); } }); } catch (e) { /* 本機預覽 */ }
-  }
-  // 讀出並用掉提示（只用一次，超過 1 分鐘的不算）
-  async function takeFix() {
-    if (!hasChrome) return null;
-    try {
-      const { gwFix } = await chrome.storage.local.get('gwFix');
-      if (!gwFix) return null;
-      await chrome.storage.local.remove('gwFix');
-      return Date.now() - gwFix.ts < 60000 ? gwFix : null;
-    } catch (e) { return null; }
-  }
-  function showUrlNeeded() {
-    if ($('#url-needed-bar')) $('#url-needed-bar').hidden = false;
-    if ($('#create-url')) {
-      setTimeout(() => {
-        $('#create-url').scrollIntoView({ block: 'center', behavior: 'smooth' });
-        $('#create-url').focus();
-      }, 250);
-    }
-  }
-  let selfSaving = false;
-  // 設定頁本來就開著時，出錯提示或從公文系統抓進來的新檔號會之後才寫進來
-  if (hasChrome && chrome.storage.onChanged) {
-    chrome.storage.onChanged.addListener(async (ch, area) => {
-      if (area !== 'local' || !cfg) return;
-      if (ch.gwConfig && !selfSaving) {
-        const next = ch.gwConfig.newValue;
-        if (next && Array.isArray(next.classes)) {
-          if (!dirty) {
-            cfg = {
-              version: 1, office: next.office || '', title: next.title || '', createUrl: next.createUrl || '',
-              appendFileType: !!next.appendFileType, includeDocNoInMain: !!next.includeDocNoInMain,
-              allowDecisionSend: !!next.allowDecisionSend,
-              uiButtons: normUiBtns(next.uiButtons),
-              emailGroups: rawEmailGroups(next.emailGroups),
-              classes: (next.classes || []).map((c) => ({ ...c })),
-              templates: (next.templates || []).map((t) => normTpl(t)),
-            };
-            if (!cfg.classes.length) cfg.classes.push({ cls: '', name: '', caseNo: '01' });
-            setBadge(true);
-            renderAll();
-            setMsg('✓ 已同步剛從公文系統存進來的檔號／設定！', 'ok');
-          } else {
-            setMsg('⚠ 公文系統那邊剛剛有新增檔號；目前本頁有未儲存修改，可點「↺ 放棄修改」重載以免覆蓋。', 'err');
-          }
-        }
-      }
-      if (ch.gwStats) renderStats(ch.gwStats.newValue);
-      if (ch.gwFix && ch.gwFix.newValue) {
-        const fix = await takeFix();
-        if (fix) applyFix(fix);
-      }
-      if (ch.needCreateUrlHint && ch.needCreateUrlHint.newValue) {
-        chrome.storage.local.remove('needCreateUrlHint').catch(() => { });
-        showUrlNeeded();
-      }
+  function collectDraft() {
+    return store.normalizeConfig({
+      ...draftConfig,
+      profile: {
+        unit: $('prof-unit').value,
+        title: $('prof-title').value,
+      },
+      printPrefs: {
+        printerKeyword: $('print-keyword').value,
+        duplexMode: $('print-duplex-mode').value,
+        duplex: $('print-duplex-mode').value !== 'simplex',
+        autoPrint: $('print-auto').checked,
+        autoClosePreview: true,
+      },
+      extensionPrefs: {
+        monitorItemKeyword: $('ext-monitor').value,
+        reasonCode: $('ext-reason-code').value,
+        defaultDays: Number($('ext-days').value),
+        workItemTemplate: $('ext-work-tpl').value,
+        reasons: $('ext-reasons').value.split(/\r?\n/),
+      },
     });
   }
 
-  // ---------- 檢查與儲存 ----------
-  function clean() {
-    return {
-      version: 1,
-      office: cfg.office || '',
-      title: cfg.title.trim(),
-      createUrl: (() => {
-        const raw = String(cfg.createUrl || '').trim().split('#')[0];
-        if (!raw) return '';
-        if (!normalizeCreateUrl(raw)) return raw;
-        return /op=school_content_create/i.test(raw) ? normalizeCreateUrl(raw) : shortSchoolUrl(raw);
-      })(),
-      appendFileType: !!cfg.appendFileType,
-      includeDocNoInMain: !!cfg.includeDocNoInMain,
-      allowDecisionSend: !!cfg.allowDecisionSend,
-      uiButtons: normUiBtns(cfg.uiButtons),
-      emailGroups: normEmailGroups(cfg.emailGroups),
-      classes: cfg.classes.map((c) => ({ cls: c.cls.trim(), name: c.name.trim(), caseNo: (c.caseNo || '01').trim() || '01' })).filter((c) => c.cls),
-      templates: cfg.templates.map((t) => {
-        const coUnits = normCoUnits(t).filter((x) => x.unit);
-        const first = coUnits[0] || { unit: '', parent: '' };
-        return {
-          label: t.label.trim(), text: String(t.text || '').replace(/\s+$/, ''), level: t.level || '第二層決行',
-          coUnit: first.unit, coUnitParent: first.parent, coUnits,
-        };
-      }).filter((t) => t.label || t.text),
-      updatedAt: new Date().toISOString(),
-    };
-  }
-  function validate(v) {
-    document.querySelectorAll('.bad').forEach((e) => e.classList.remove('bad'));
-    const bad = (sel, msg) => { const e = typeof sel === 'string' ? $(sel) : sel; if (e) { e.classList.add('bad'); e.focus(); e.scrollIntoView({ block: 'center', behavior: 'smooth' }); } return msg; };
-    if (!v.title) return bad('#title', '請填職稱（校網發布者會用它自動選你）');
-    if (v.createUrl && !normalizeCreateUrl(v.createUrl)) return bad('#create-url', '校網網址格式不對：請貼上桃園市學校網址（例如 https://www.ltes.tyc.edu.tw）或「新增公告」完整網址，或先留空');
-    const clsInputs = [...document.querySelectorAll('#cls-list .cls-row input:first-of-type')];
-    if (!v.classes.length) return bad(clsInputs[0] || '#add-cls', '請至少填一個檔號');
-    for (let i = 0; i < cfg.classes.length; i++) {
-      const c = cfg.classes[i].cls.trim();
-      if (c && !/^\d{1,6}$/.test(c)) return bad(document.querySelectorAll('#cls-list .cls-row')[i].querySelector('input'), `檔號「${c}」只能是數字`);
-    }
-    if (!v.templates.length) return bad('#add-tpl', '請至少留一個擬辦範本');
-    const cards = document.querySelectorAll('#tpl-list .tpl');
-    for (let i = 0; i < v.templates.length; i++) {
-      const t = v.templates[i];
-      const k = cfg.templates.findIndex((x) => x.label.trim() === t.label && String(x.text || '').replace(/\s+$/, '') === t.text);
-      const card = cards[k >= 0 ? k : i];
-      if (!t.label) return bad(card && card.querySelector('input'), `範本 ${i + 1} 還沒有按鈕名稱`);
-      if (!t.text.trim()) return bad(card && card.querySelector('textarea'), `「${t.label}」還沒有填入內容`);
-    }
-    const dup = v.templates.map((t) => t.label).find((l, i, a) => a.indexOf(l) !== i);
-    if (dup) return `有兩個範本都叫「${dup}」，請改成不同名稱`;
-    const emRows = document.querySelectorAll('#emgrp-list .emgrp-row');
-    for (let i = 0; i < (v.emailGroups || []).length; i++) {
-      const grp = v.emailGroups[i];
-      const badAddr = grp.to.split(',').map((s) => s.trim()).filter(Boolean).find((s) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
-      if (badAddr) return bad(emRows[i] && emRows[i].querySelectorAll('input')[1], `轉寄群組「${grp.name}」裡的信箱「${badAddr}」格式看起來不對`);
-    }
-    return '';
-  }
-  async function save() {
-    const v = clean();
-    const err = validate(v);
-    if (err) { setMsg('⚠ ' + err, 'err'); return; }
+  async function saveAll() {
     try {
-      selfSaving = true;
-      await store.set(v);
-      dirty = false;
-      setBadge(true);
-      if ($('#go-odis-after-save')) $('#go-odis-after-save').hidden = false;
-      const done = `✓ 已儲存並套用：${v.templates.length} 個範本、${v.classes.length} 個檔號。公文系統下次按「✍ 簽辦」就是新的設定。`;
-      if (!fixing) setMsg(done, 'ok');
-      else if (stillWrong(v)) {
-        setMsg(`⚠ 已儲存，但紅框那一格還沒改到`, 'err');
-      } else {
-        const next = fixing.tpl ? `回公文系統再按一次「${fixing.tpl}」就可以了` : '回公文系統再按一次範本就可以了';
-        fixing = null;
-        clearFixTip();
-        document.querySelectorAll('.bad').forEach((e) => e.classList.remove('bad'));
-        setMsg(`✓ 已儲存！${next}`, 'ok');
-      }
-    } catch (e) {
-      setMsg('⚠ 儲存失敗：' + (e && e.message || e), 'err');
-    } finally {
-      setTimeout(() => { selfSaving = false; }, 300);
+      draftConfig = await store.saveConfig(collectDraft());
+      renderAll();
+      clearDirty(`✓ 已儲存（共 ${draftConfig.templates.length} 組範本，已即時同步至公文系統）`);
+    } catch (err) {
+      setMsg(`✗ 儲存失敗：${err.message}`, 'err');
     }
   }
 
-  // ---------- 匯出／匯入 ----------
-  function exportFile() {
-    const v = clean();
-    const withGroups = !!($('#export-with-groups') && $('#export-with-groups').checked);
-    const hadGroups = Array.isArray(v.emailGroups) && v.emailGroups.length > 0;
-    if (!withGroups) delete v.emailGroups;
-    const blob = new Blob([JSON.stringify(v, null, 2)], { type: 'application/json' });
-    const a = el('a', { href: URL.createObjectURL(blob), download: `公文自動填入設定_${v.title || '我的'}.json` });
-    document.body.append(a);
+  // 左側導航切換
+  document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  $('btn-guard-info').addEventListener('click', () => switchTab('profile'));
+
+  // 靜態表單欄位變更偵測
+  ['prof-unit', 'prof-title', 'print-keyword', 'ext-monitor', 'ext-days', 'ext-work-tpl', 'ext-reasons'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      if (id === 'prof-unit' || id === 'prof-title') updateProfilePreview();
+      markDirty();
+    });
+  });
+  ['print-duplex-mode', 'print-auto', 'ext-reason-code'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('change', () => markDirty());
+  });
+
+  // 展期工作事項插入變數按鈕
+  document.querySelectorAll('[data-insert-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      insertAtCursor($(btn.dataset.insertTarget), btn.dataset.token || '');
+    });
+  });
+
+  $('btn-add-sign').addEventListener('click', () => addTemplate('簽'));
+  $('btn-add-letter').addEventListener('click', () => addTemplate('函'));
+  saveBtnEl.addEventListener('click', saveAll);
+
+  // Ctrl+S / Cmd+S 快速儲存
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      saveAll();
+    }
+  });
+
+  $('btn-export').addEventListener('click', () => {
+    const data = collectDraft();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gongwen-templates-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    setMsg(withGroups && hadGroups
-      ? '✓ 已匯出設定檔（含常用轉寄群組信箱，請留意傳送對象）。'
-      : (hadGroups ? '✓ 已匯出分享用設定檔（已自動去除轉寄群組信箱，放心傳給同事！）。' : '✓ 已匯出設定檔（在瀏覽器的下載資料夾）。'), 'ok');
-  }
-  function importFile(file) {
-    const r = new FileReader();
-    r.onload = () => {
-      try {
-        const v = JSON.parse(r.result);
-        if (!v || !Array.isArray(v.templates) || !Array.isArray(v.classes)) throw new Error('檔案格式不對');
-        cfg = {
-          version: 1, office: String(v.office || ''), title: String(v.title || ''), createUrl: String(v.createUrl || ''),
-          appendFileType: !!v.appendFileType, includeDocNoInMain: !!v.includeDocNoInMain,
-          allowDecisionSend: !!v.allowDecisionSend,
-          uiButtons: normUiBtns(v.uiButtons),
-          emailGroups: rawEmailGroups(v.emailGroups),
-          classes: v.classes.map((c) => ({ cls: String(c.cls || ''), name: String(c.name || ''), caseNo: String(c.caseNo || '01') })),
-          templates: v.templates.map((t) => normTpl(t)),
-        };
-        if (!cfg.classes.length) cfg.classes.push({ cls: '', name: '', caseNo: '01' });
-        renderAll();
-        touch();
-        setMsg('已匯入，確認沒問題後按「儲存並套用」。', '');
-      } catch (e) { setMsg('⚠ 匯入失敗：' + e.message, 'err'); }
-    };
-    r.readAsText(file, 'utf-8');
-  }
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMsg('✓ 已匯出純本機設定備份 JSON', 'ok');
+  });
 
-  // ---------- 複製校內同事安裝步驟 ----------
-  async function copyShareGuide() {
-    const v = clean();
-    const ver = (() => { try { return hasChrome ? 'v' + chrome.runtime.getManifest().version : ''; } catch (e) { return ''; } })();
-    const text = [
-      '公文自動填入小幫手安裝與設定步驟：',
-      '⚡ 讓桃園市公文系統一鍵簽辦、決行歸檔、免下載送校網發公告！',
-      '',
-      '1️⃣ 點這裡安裝擴充功能' + (ver ? `（目前 ${ver}）` : ''),
-      'https://chromewebstore.google.com/detail/mgngigfchifffeiajgekeeadcoglcfbe',
-      '2️⃣ 點 Chrome 右上角「🧩 拼圖」圖示，把本外掛釘選到工具列',
-      '3️⃣ 點進外掛「⚙ 我的設定」→ 按「⬆ 匯入設定檔」選剛剛傳給您的 .json 檔，確認處室／職稱沒問題後按「💾 儲存並套用」就完成了！',
-      '🎬 5 步驟完整教學影片：https://youtu.be/HjLUcOu5ylQ',
-      '',
-      v.createUrl ? `（已預先幫大家填好校網：${shortSchoolUrl(v.createUrl)}）` : '（提醒：檔號與案次號請依自己負責的業務確認，遇到 306 未立案可直接在公文系統「檔號設定」點選後按「存進我的設定」）',
-      '使用上有卡關隨時跟我說～',
-    ].join('\n');
+  $('btn-import').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
     try {
-      await navigator.clipboard.writeText(text);
-      setMsg('✓ 已複製「校內同事安裝步驟」！可直接貼到校內教師群或私訊同事。', 'ok');
-    } catch (e) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); setMsg('✓ 已複製「校內同事安裝步驟」！可直接貼到校內教師群或私訊同事。', 'ok'); }
-      catch (e2) { setMsg('複製失敗，請手動複製安裝連結。', 'err'); }
-      ta.remove();
-    }
-  }
-
-  // ---------- 聚光燈跟隨式導覽教學（參考課程計畫審查） ----------
-  const TOUR_DONE_KEY = 'gwTourDone';
-  const TOUR_STEPS = [
-    { sel: '#sec-me', block: 'center', title: '1. 填寫處室、職稱與貴校網址', desc: '先選自己的處室與職稱（校網公告會自動選你當發布者），也能勾選公文清單要顯示哪些按鈕。若貴校使用桃園市 XOOPS 校網，只要貼上學校首頁網址（如 https://www.ltes.tyc.edu.tw）就好！' },
-    { sel: '#sec-cls', block: 'center', title: '2. 設定我的檔號與案次號（01 或 1）', desc: '填入自己處室常用的檔號（分類號）、名稱與案次號（桃園各校可能是 01 或單數字 1，遇 306 未立案會自動互試）。也可在公文系統「檔號設定」直接點選「存進我的設定」；排第一個就是預設檔號。' },
-    { sel: '#sec-tpl', block: 'start', title: '3. 客製我的擬辦範本與會辦對象', desc: '已內建常用範本可直接修改，公文清單與編輯頁會用純本機關鍵字幫你高亮推薦！有用到「出差研習」會辦時，記得把範例會辦對象改成貴校實際姓名。' },
-    { sel: '#sec-io', block: 'center', title: '4. 組長／六處室主任一鍵範例與備份', desc: '已提供 5 位組長＋6 位處室主任一鍵範例，還能設定常用轉寄 Email 群組、匯出分享用設定檔（預設不含私人信箱名單）給同事匯入。' },
-    { sel: '#savebar', block: 'end', title: '5. 按下「儲存並套用」就開工囉！', desc: '全部確認後按綠色「💾 儲存並套用」！之後隨時可點右上角「❓ 幫助」做一鍵環境檢查，或點「💬 使用回饋」到阿凱老師許願池回報與許願。' },
-  ];
-  let tourIdx = -1;
-  let tourTimer = null;
-
-  function placeTourCard() {
-    if (tourIdx < 0) return;
-    const st = TOUR_STEPS[tourIdx];
-    const target = $(st.sel);
-    const spot = $('#tut-spotlight');
-    const card = $('#tut-card');
-    if (!target || !spot || !card) return;
-    const r = target.getBoundingClientRect();
-    const pad = st.sel === '#savebar' ? 4 : 10;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    // 區塊太高時把聚光燈裁在視窗可視範圍內，確保畫面俐落
-    const sLeft = Math.max(4, r.left - pad);
-    const sTop = Math.max(4, r.top - pad);
-    const sRight = Math.min(vw - 4, r.right + pad);
-    const sBottom = Math.min(vh - 4, r.bottom + pad);
-    const sW = Math.max(40, sRight - sLeft);
-    const sH = Math.max(40, sBottom - sTop);
-    spot.style.left = `${sLeft}px`;
-    spot.style.top = `${sTop}px`;
-    spot.style.width = `${sW}px`;
-    spot.style.height = `${sH}px`;
-
-    const cw = card.offsetWidth || Math.min(390, vw - 24);
-    const ch = card.offsetHeight || 220;
-    let cx;
-    let cy;
-    if (st.sel === '#savebar') {
-      // 底部儲存列：導覽卡浮在儲存列正上方靠右
-      cx = Math.max(12, Math.min(vw - cw - 16, r.right - cw - 16));
-      cy = Math.max(12, sTop - ch - 16);
-    } else if (sRight + 18 + cw <= vw - 12) {
-      // 桌機寬版面：導覽卡浮在高亮區塊右側（不遮擋區塊內容）
-      cx = sRight + 18;
-      cy = Math.max(12, Math.min(vh - ch - 16, sTop));
-    } else if (sLeft - 18 - cw >= 12) {
-      cx = sLeft - 18 - cw;
-      cy = Math.max(12, Math.min(vh - ch - 16, sTop));
-    } else if (sBottom + 14 + ch <= vh - 12) {
-      cx = Math.max(12, Math.min(vw - cw - 12, sLeft));
-      cy = sBottom + 14;
-    } else {
-      cx = Math.max(12, Math.min(vw - cw - 12, sLeft));
-      cy = Math.max(12, sTop - ch - 14);
-    }
-    card.style.left = `${Math.round(cx)}px`;
-    card.style.top = `${Math.round(cy)}px`;
-  }
-
-  function closeTour(markDone, scrollTop) {
-    tourIdx = -1;
-    clearTimeout(tourTimer);
-    const ov = $('#tut-overlay');
-    if (ov) ov.classList.remove('show');
-    if (markDone) {
-      try { localStorage.setItem(TOUR_DONE_KEY, '1'); } catch (e) { /* ignore */ }
-    }
-    if (scrollTop) {
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
-      const firstInput = $('#office') || $('#title');
-      if (firstInput) setTimeout(() => firstInput.focus({ preventScroll: true }), reduced ? 0 : 350);
-    }
-  }
-
-  function showTour(idx) {
-    const ov = $('#tut-overlay');
-    if (!ov) return;
-    if (idx < 0) { closeTour(true, false); return; }
-    if (idx >= TOUR_STEPS.length) { closeTour(true, true); return; }
-    tourIdx = idx;
-    const st = TOUR_STEPS[idx];
-    ov.classList.add('show');
-    $('#tut-tag').textContent = `步驟 ${idx + 1} / ${TOUR_STEPS.length}`;
-    $('#tut-title').textContent = st.title;
-    $('#tut-desc').textContent = st.desc;
-    $('#tut-prev').disabled = idx === 0;
-    $('#tut-next').textContent = idx === TOUR_STEPS.length - 1 ? '完成 ✓' : '下一步 →';
-    const dots = $('#tut-dots');
-    dots.textContent = '';
-    TOUR_STEPS.forEach((_, i) => dots.append(el('span', { class: 'tut-dot' + (i === idx ? ' active' : '') })));
-    const target = $(st.sel);
-    if (target && st.sel !== '#savebar') {
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      target.scrollIntoView({ block: st.block || 'center', behavior: reduced ? 'auto' : 'smooth' });
-    }
-    placeTourCard();
-    clearTimeout(tourTimer);
-    tourTimer = setTimeout(placeTourCard, 420);
-  }
-
-  if ($('#tour-open')) $('#tour-open').addEventListener('click', () => showTour(0));
-  if ($('#tut-prev')) $('#tut-prev').addEventListener('click', () => showTour(Math.max(0, tourIdx - 1)));
-  if ($('#tut-next')) $('#tut-next').addEventListener('click', () => showTour(tourIdx + 1));
-  if ($('#tut-skip')) $('#tut-skip').addEventListener('click', () => closeTour(true));
-  if ($('#tut-overlay')) $('#tut-overlay').addEventListener('click', (e) => { if (e.target === $('#tut-overlay')) closeTour(true); });
-  window.addEventListener('resize', placeTourCard);
-  window.addEventListener('scroll', placeTourCard, { passive: true });
-
-  // ---------- 檢查更新與一鍵立即套用（Chrome 原生 API，免開開發人員模式） ----------
-  function showUpdateBanner(ver) {
-    const bar = $('#upd-bar');
-    const btn = $('#check-update');
-    const tag = $('#upd-tag');
-    if (btn) btn.classList.add('has-new');
-    if (tag) tag.textContent = '有新版!';
-    if (!bar) return;
-    $('#upd-text').textContent = `🆕 已下載新版本${ver ? ' v' + ver : ''}，不用開開發人員模式、也不用重開 Chrome！`;
-    bar.hidden = false;
-  }
-  async function initUpdateBanner() {
-    if (!hasChrome) return;
-    try {
-      const curVer = chrome.runtime.getManifest().version;
-      const { pendingUpdateVer } = await chrome.storage.local.get('pendingUpdateVer');
-      if (pendingUpdateVer && pendingUpdateVer !== curVer) showUpdateBanner(pendingUpdateVer);
-    } catch (e) { /* ignore */ }
-  }
-  if ($('#check-update')) {
-    $('#check-update').addEventListener('click', () => {
-      if (!hasChrome || !chrome.runtime || !chrome.runtime.sendMessage) {
-        setMsg('本機預覽模式無法檢查商店更新。', '');
-        return;
-      }
-      const btn = $('#check-update');
-      const lbl = btn.querySelector('.upd-lbl');
-      const tag = $('#upd-tag');
-      btn.disabled = true;
-      if (lbl) lbl.textContent = '檢查中…';
-      else btn.textContent = '🔄 檢查中…';
-      chrome.runtime.sendMessage({ type: 'GW_CHECK_UPDATE' }, (res) => {
-        btn.disabled = false;
-        if (lbl) lbl.textContent = '檢查更新';
-        else btn.textContent = '🔄 檢查更新';
-        if (chrome.runtime.lastError || !res || !res.ok) {
-          setMsg('⚠ 檢查更新失敗：' + ((res && res.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || '請稍後再試'), 'err');
-          return;
-        }
-        const curVer = chrome.runtime.getManifest().version;
-        const guide = $('#upd-guide');
-        if (res.status === 'update_available') {
-          if (guide) guide.hidden = true;
-          showUpdateBanner(res.version);
-          setMsg(`🆕 找到新版本 v${res.version}！請點頁面上方「⚡ 立即套用更新」（套用後會自動為您開啟公文系統分頁）。`, 'ok');
-          window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-        } else if (res.status === 'throttled') {
-          if (guide) {
-            $('#upd-guide-text').innerHTML = `⏳ <b>Chrome 正在檢查更新冷卻中（目前 v${curVer}）</b>：想立刻強制更新，請點右側按鈕開啟 <code>chrome://extensions</code> → 右上角打開「開發人員模式」→ 點左上角「更新」（更新完可再關掉）；或重開 Chrome 也會自動更新。`;
-            guide.hidden = false;
-            window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-          }
-          setMsg(`目前版本 v${curVer}（Chrome 冷卻時間內無法重複檢查）。想立刻強制更新：開 chrome://extensions → 打開「開發人員模式」→ 點左上角「更新」，或重開 Chrome。`, '');
-        } else {
-          if (guide) guide.hidden = true;
-          btn.classList.remove('has-new');
-          if (tag) tag.textContent = '已最新';
-          setMsg(`✓ 目前已是最新版本（v${curVer}）！`, 'ok');
-        }
-      });
-    });
-  }
-  if ($('#open-extensions')) {
-    $('#open-extensions').addEventListener('click', () => {
-      if (hasChrome && chrome.tabs && chrome.tabs.create) {
-        chrome.tabs.create({ url: 'chrome://extensions/' });
-      } else {
-        setMsg('請在網址列輸入 chrome://extensions 後，開啟右上角「開發人員模式」並點左上角「更新」。', '');
-      }
-    });
-  }
-  if ($('#apply-update')) {
-    $('#apply-update').addEventListener('click', () => {
-      if (!hasChrome || !chrome.runtime || !chrome.runtime.sendMessage) return;
-      $('#apply-update').disabled = true;
-      $('#apply-update').textContent = '套用中…';
-      chrome.runtime.sendMessage({ type: 'GW_APPLY_UPDATE' });
-    });
-  }
-
-  // ---------- 一鍵套用各組長公版範例 ----------
-  const ROLE_PRESETS = {
-    teaching: {
-      office: '教務處', title: '教學組長',
-      templates: [
-        { label: '公告周知，鼓勵師生報名', text: '擬網路公告周知並轉知各班導師，鼓勵有興趣之師生踴躍報名參加。', level: '第二層決行' },
-        { label: '轉知學年／領域教師參閱', text: '擬轉知相關學年及領域教師參閱辦理。', level: '第二層決行' },
-        { label: '陳 鈞長 參酌', text: '陳 鈞長 參酌', level: '第一層決行' },
-        { label: '依說明辦理', text: '依說明辦理', level: '第二層決行' },
-        { label: '擬存參', text: '擬存參', level: '第二層決行' },
-      ],
-    },
-    student: {
-      office: '學務處', title: '生教組長',
-      templates: [
-        { label: '利用朝會與網站加強宣導', text: '擬公告於學校網站並利用集會時間向學生加強宣導，後存查。', level: '第二層決行' },
-        { label: '轉知各班導師協助宣導', text: '擬轉知各班導師協助於班級宣導周知。', level: '第二層決行' },
-        { label: '陳 鈞長 參酌', text: '陳 鈞長 參酌', level: '第一層決行' },
-        { label: '依說明辦理', text: '依說明辦理', level: '第二層決行' },
-        { label: '擬存參', text: '擬存參', level: '第二層決行' },
-      ],
-    },
-    general: {
-      office: '總務處', title: '事務組長',
-      templates: [
-        { label: '依說明辦理並存查', text: '擬依來文說明事項辦理，陳閱後存查。', level: '第二層決行' },
-        { label: '公告周知並轉知相關同仁', text: '擬網路公告周知並轉知相關業務同仁配合辦理。', level: '第二層決行' },
-        { label: '陳 鈞長 參酌', text: '陳 鈞長 參酌', level: '第一層決行' },
-        { label: '擬存參', text: '擬存參', level: '第二層決行' },
-      ],
-    },
-    counseling: {
-      office: '輔導室', title: '輔導組長',
-      templates: [
-        { label: '公告周知並轉知親師生', text: '擬公告於學校網站並轉知全校親師生踴躍參與。', level: '第二層決行' },
-        { label: '轉知特教／輔導團隊參閱', text: '擬轉知輔導及特教團隊同仁參閱辦理。', level: '第二層決行' },
-        { label: '陳 鈞長 參酌', text: '陳 鈞長 參酌', level: '第一層決行' },
-        { label: '擬存參', text: '擬存參', level: '第二層決行' },
-      ],
-    },
-  };
-  const DIRECTOR_PRESETS = {
-    acad_dir: {
-      office: '教務處', title: '教務主任',
-      templates: [
-        { label: '如擬', text: '如擬', level: '第二層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '依計畫辦理，請留意期程', text: '依計畫辦理，請相關組別留意辦理期程。', level: '第二層決行' },
-        { label: '本處無意見，敬悉', text: '本處無意見，敬悉。', level: '第二層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-    stud_dir: {
-      office: '學務處', title: '學務主任',
-      templates: [
-        { label: '如擬', text: '如擬', level: '第二層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '配合宣導辦理', text: '擬如擬，配合宣導辦理。', level: '第二層決行' },
-        { label: '本處無意見，敬悉', text: '本處無意見，敬悉。', level: '第二層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-    gen_dir: {
-      office: '總務處', title: '總務主任',
-      templates: [
-        { label: '如擬', text: '如擬', level: '第二層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '同意動支，請依規定核銷', text: '同意於相關經費項下動支，請依會計規定辦理核銷事宜。', level: '第一層決行' },
-        { label: '本處無意見，配合辦理', text: '本處無意見，配合辦理。', level: '第二層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-    coun_dir: {
-      office: '輔導室', title: '輔導主任',
-      templates: [
-        { label: '如擬', text: '如擬', level: '第二層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '配合輔導團隊辦理', text: '擬如擬，配合輔導室團隊辦理。', level: '第二層決行' },
-        { label: '本室無意見，敬悉', text: '本室無意見，敬悉。', level: '第二層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-    hr_dir: {
-      office: '人事室', title: '人事主任',
-      templates: [
-        { label: '如擬', text: '如擬', level: '第二層決行' },
-        { label: '擬同意公（差）假登記', text: '擬同意以公（差）假登記，課務請依規定辦理。', level: '第一層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '本室無意見，敬悉', text: '本室無意見，敬悉。', level: '第二層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-    acct_dir: {
-      office: '會計室', title: '會計主任',
-      templates: [
-        { label: '同意動支，請依規定核銷', text: '同意依規定動支，並請於期限內檢據辦理核銷。', level: '第一層決行' },
-        { label: '敬悉，依預算科目辦理', text: '敬悉，請依相關預算科目及經費支用規定辦理。', level: '第二層決行' },
-        { label: '本室無意見', text: '本室無意見。', level: '第二層決行' },
-        { label: '擬如擬，陳 鈞長 核示', text: '擬如擬，陳 鈞長 核示。', level: '第一層決行' },
-        { label: '閱畢，擬存查', text: '閱畢，擬存查。', level: '第二層決行' },
-      ],
-    },
-  };
-  document.querySelectorAll('[data-director-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = DIRECTOR_PRESETS[btn.dataset.directorPreset];
-      if (!p) return;
-      cfg.office = p.office;
-      cfg.title = p.title;
-      cfg.templates = p.templates.map((t) => normTpl(t));
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      draftConfig = await store.saveConfig(parsed);
+      selectedIdByKind['簽'] = '';
+      selectedIdByKind['函'] = '';
       renderAll();
-      touch();
-      setMsg(`已套用「${p.title}」常用簽核範本（保留貴校校網網址與既有檔號）。確認檔號後按「💾 儲存並套用」即可！`, 'ok');
-    });
-  });
-  document.querySelectorAll('[data-role-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = ROLE_PRESETS[btn.dataset.rolePreset];
-      if (!p) return;
-      cfg.office = p.office;
-      cfg.title = p.title;
-      cfg.templates = p.templates.map((t) => normTpl(t));
-      renderAll();
-      touch();
-      setMsg(`已套用「${p.title}」常用範本（保留貴校校網網址與既有檔號）。確認檔號填好後按「💾 儲存並套用」即可！`, 'ok');
-    });
-  });
-  if ($('#co-warn-jump')) {
-    $('#co-warn-jump').addEventListener('click', () => {
-      const ph = findPlaceholderCo();
-      if (ph) applyFix({ field: 'unit', tpl: ph.tpl, unit: ph.unit, msg: `請將示範字「${ph.unit}」改成貴校實際會辦對象姓名，或取消勾選「要會辦」` });
-    });
-  }
-  if ($('#go-odis-after-save')) {
-    $('#go-odis-after-save').addEventListener('click', () => {
-      const url = 'https://odis.tycg.gov.tw/';
-      if (hasChrome && chrome.tabs && chrome.tabs.create) chrome.tabs.create({ url });
-      else window.open(url, '_blank', 'noopener');
-    });
-  }
-  if ($('#apply-chief') && ED.chiefPreset) {
-    $('#apply-chief').hidden = false;
-    $('#apply-chief').addEventListener('click', () => {
-      const p = ED.chiefPreset;
-      const hadCls = cfg.classes.some((c) => /^\d{1,6}$/.test((c.cls || '').trim()));
-      cfg.office = p.office || '';
-      cfg.title = p.title || '';
-      if (!hadCls) cfg.classes = (p.classes || []).map((c) => ({ ...c }));
-      cfg.templates = (p.templates || []).map((t) => normTpl(t));
-      renderAll();
-      touch();
-      setMsg(
-        hadCls
-          ? '已載入資訊組長範例（保留您原本填好的檔號與校網網址）。確認後記得按「💾 儲存並套用」。'
-          : '已載入資訊組長範例（注意：範例檔號 019／141 需依貴校今年是否已立案調整，確認後再按「💾 儲存並套用」）。',
-        ''
-      );
-    });
-  }
-
-  // ---------- 事件 ----------
-  $('#office').addEventListener('change', (e) => { cfg.office = e.target.value; touch(); });
-  $('#title').addEventListener('input', (e) => { cfg.title = e.target.value; e.target.classList.remove('bad'); touch(); });
-  if ($('#create-url')) $('#create-url').addEventListener('input', (e) => { cfg.createUrl = e.target.value; e.target.classList.remove('bad'); refreshCreateUrlHint(); touch(); });
-  if ($('#append-file-type')) $('#append-file-type').addEventListener('change', (e) => { cfg.appendFileType = e.target.checked; touch(); });
-  if ($('#include-docno-main')) $('#include-docno-main').addEventListener('change', (e) => { cfg.includeDocNoInMain = e.target.checked; touch(); });
-  if ($('#allow-decision-send')) $('#allow-decision-send').addEventListener('change', (e) => { cfg.allowDecisionSend = e.target.checked; touch(); });
-  for (const k of Object.keys(DEF_UI_BTNS)) {
-    const elChk = $('#btn-show-' + k);
-    if (elChk) {
-      elChk.addEventListener('change', (e) => {
-        cfg.uiButtons = normUiBtns(cfg.uiButtons);
-        cfg.uiButtons[k] = e.target.checked;
-        touch();
-      });
+      clearDirty(`✓ 已匯入並儲存（共 ${draftConfig.templates.length} 組範本）`);
+    } catch (err) {
+      setMsg(`✗ 匯入失敗：JSON 格式不正確（${err.message}）`, 'err');
     }
-  }
-  if ($('#test-create-url')) {
-    $('#test-create-url').addEventListener('click', () => {
-      const raw = String((cfg && cfg.createUrl) || '').trim();
-      if (raw && !normalizeCreateUrl(raw)) {
-        $('#create-url').classList.add('bad');
-        $('#create-url').focus();
-        setMsg('⚠ 校網網址格式不對：請貼上桃園市學校網址（例如 https://www.ltes.tyc.edu.tw）', 'err');
-        return;
-      }
-      if (!raw && !autoCreateUrl && !ED.defaultCreateUrl) {
-        $('#create-url').classList.add('bad');
-        $('#create-url').focus();
-        setMsg('⚠ 請先在上方輸入貴校首頁網址（例如 https://www.smes.tyc.edu.tw），再按前往。', 'err');
-        return;
-      }
-      const btn = $('#test-create-url');
-      if (hasChrome && chrome.runtime && chrome.runtime.sendMessage) {
-        btn.disabled = true;
-        btn.textContent = '🚀 正在偵測處室公告頁…';
-        chrome.runtime.sendMessage({ type: 'GW_OPEN_SCHOOL_CREATE', createUrl: raw, office: cfg.office || '' }, (res) => {
-          btn.disabled = false;
-          btn.textContent = '🚀 前往貴校新增公告頁（確認右下角綠色按鈕）';
-          if (chrome.runtime.lastError || !res || !res.ok) {
-            setMsg('⚠ ' + ((res && res.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || '開啟失敗'), 'err');
-            return;
-          }
-          setMsg('✓ 已開啟貴校「新增公告」頁！確認右下角有綠色「📄 公文自動填入」按鈕即準備完成。', 'ok');
-        });
-      } else {
-        const u = normalizeCreateUrl(raw) || autoCreateUrl || ED.defaultCreateUrl;
-        if (u) window.open(u, '_blank', 'noopener');
-      }
-    });
-  }
-  if ($('#open-odis')) {
-    $('#open-odis').addEventListener('click', () => {
-      const url = 'https://odis.tycg.gov.tw/';
-      if (hasChrome && chrome.tabs && chrome.tabs.create) {
-        chrome.tabs.create({ url });
-      } else {
-        window.open(url, '_blank', 'noopener');
-      }
-    });
-  }
-  if ($('#add-emgrp')) {
-    $('#add-emgrp').addEventListener('click', () => {
-      if (!Array.isArray(cfg.emailGroups)) cfg.emailGroups = [];
-      if (cfg.emailGroups.length >= 10) { setMsg('最多可設定 10 組常用收件人群組', 'err'); return; }
-      cfg.emailGroups.push({ name: '', to: '' });
-      renderEmailGroups();
-      touch();
-      const rows = document.querySelectorAll('#emgrp-list .emgrp-row input');
-      if (rows.length >= 2) rows[rows.length - 2].focus();
-    });
-  }
-  if ($('#st-copy')) {
-    $('#st-copy').addEventListener('click', async () => {
-      const sign = ($('#st-sign') && $('#st-sign').textContent) || '0';
-      const arch = ($('#st-archive') && $('#st-archive').textContent) || '0';
-      const post = ($('#st-post') && $('#st-post').textContent) || '0';
-      const em = ($('#st-email') && $('#st-email').textContent) || '0';
-      const minText = ($('#st-min') && $('#st-min').textContent) || '';
-      const txt = `【公文自動填入｜${currentMonthKey()} 本機使用統計】\n簽辦 ${sign} 件・歸檔 ${arch} 件・送校網 ${post} 件・轉寄／存檔 ${em} 件\n${minText}`;
-      try { await navigator.clipboard.writeText(txt); setMsg('✓ 已複製本月省時小報告！', 'ok'); }
-      catch (e) { setMsg('複製失敗', 'err'); }
-    });
-  }
-  if ($('#st-reset')) {
-    $('#st-reset').addEventListener('click', async () => {
-      if (!window.confirm('要把本月的省時統計歸零重新計算嗎？')) return;
-      const blankSt = { month: currentMonthKey(), sign: 0, archive: 0, post: 0, save: 0, email: 0 };
-      if (hasChrome) await chrome.storage.local.set({ gwStats: blankSt });
-      renderStats(blankSt);
-      setMsg('✓ 已將本月省時小統計歸零。', 'ok');
-    });
-  }
-  if ($('#env-check-btn') && $('#env-check-result')) {
-    $('#env-check-btn').addEventListener('click', async () => {
-      const box = $('#env-check-result');
-      box.hidden = false;
-      box.textContent = '檢查中…';
-      const lines = [];
-      const ver = (() => { try { return hasChrome ? chrome.runtime.getManifest().version : ''; } catch (e) { return ''; } })();
-      lines.push(`• 外掛版本：${ver ? 'v' + ver : '本機預覽'}`);
-      const hasTitle = !!String((cfg && cfg.title) || '').trim();
-      const hasCls = !!(cfg && cfg.classes && cfg.classes.some((c) => /^\d{1,6}$/.test((c.cls || '').trim())));
-      lines.push(`${hasTitle && hasCls ? '✓' : '⚠'} 基本設定：職稱${hasTitle ? '已填' : '未填'}、檔號${hasCls ? '已填' : '未填'}`);
-      const curUrl = String((cfg && cfg.createUrl) || '').trim() || autoCreateUrl || ED.defaultCreateUrl || '';
-      lines.push(`${curUrl && normalizeCreateUrl(curUrl) ? '✓' : '○'} 校網網址：${curUrl ? shortSchoolUrl(curUrl) : '未設定（選填，不影響簽辦／歸檔／轉寄）'}`);
-      if (hasChrome && chrome.runtime && chrome.runtime.sendMessage) {
-        const conv = await new Promise((resolve) => {
-          chrome.runtime.sendMessage({ type: 'GW_PROBE_CONVERT' }, (r) => resolve(chrome.runtime.lastError ? null : r));
-        });
-        lines.push(conv && conv.installed
-          ? '✓ Word 轉 PDF 本機元件：已安裝'
-          : '○ Word 轉 PDF 本機元件：未安裝（選配，一般 PDF 與簽辦完全不受影響）');
-      }
-      box.textContent = lines.join('\n');
-    });
-  }
-  // 幫助與更新亮點抽屜（自動帶入版本號＋Tab 鎖焦點）
-  const helpModal = $('#help-modal');
-  let helpLastFocus = null;
-  try {
-    if (hasChrome && $('#help-ver')) $('#help-ver').textContent = `（v${chrome.runtime.getManifest().version}）`;
-  } catch (e) { /* ignore */ }
-  function closeHelp() {
-    if (!helpModal || helpModal.hidden) return;
-    helpModal.hidden = true;
-    if (helpLastFocus && helpLastFocus.focus) helpLastFocus.focus();
-  }
-  if ($('#help-open') && helpModal) {
-    $('#help-open').addEventListener('click', () => {
-      helpLastFocus = document.activeElement;
-      helpModal.hidden = false;
-      const closeBtn = $('#help-close');
-      if (closeBtn) closeBtn.focus();
-    });
-    if ($('#help-close')) $('#help-close').addEventListener('click', closeHelp);
-    helpModal.addEventListener('click', (e) => { if (e.target === helpModal) closeHelp(); });
-    helpModal.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const list = [...helpModal.querySelectorAll('button:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])')]
-        .filter((el) => el.getClientRects().length);
-      if (!list.length) return;
-      const head = list[0];
-      const tail = list[list.length - 1];
-      if (e.shiftKey && document.activeElement === head) { e.preventDefault(); tail.focus(); }
-      else if (!e.shiftKey && document.activeElement === tail) { e.preventDefault(); head.focus(); }
-    });
-  }
-  $('#add-cls').addEventListener('click', () => { cfg.classes.push({ cls: '', name: '', caseNo: '01' }); renderClasses(); touch(); const rows = document.querySelectorAll('#cls-list .cls-row'); rows[rows.length - 1].querySelector('input').focus(); });
-  $('#add-tpl').addEventListener('click', () => {
-    cfg.templates.push({ label: '', text: '', level: '第二層決行', coUnit: '', coUnitParent: '', coUnits: [] });
-    renderTemplates(); touch();
-    const cards = document.querySelectorAll('#tpl-list .tpl');
-    const last = cards[cards.length - 1];
-    last.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    last.querySelector('input').focus({ preventScroll: true });
-  });
-  $('#add-suggested').addEventListener('click', () => {
-    const have = new Set(cfg.templates.map((t) => t.label.trim()));
-    const add = SUGGESTED.filter((t) => !have.has(t.label));
-    if (!add.length) { setMsg('建議範本都已經在清單裡了。', ''); return; }
-    cfg.templates.push(...add.map((t) => ({ ...t })));
-    renderTemplates(); touch();
-    setMsg(`已加入 ${add.length} 個建議範本，記得儲存。`, '');
-  });
-  $('#export').addEventListener('click', exportFile);
-  $('#import').addEventListener('click', () => $('#import-file').click());
-  if ($('#copy-share')) $('#copy-share').addEventListener('click', copyShareGuide);
-  if ($('#copy-store-url')) {
-    $('#copy-store-url').addEventListener('click', async () => {
-      const storeUrl = 'https://chromewebstore.google.com/detail/mgngigfchifffeiajgekeeadcoglcfbe';
-      try {
-        await navigator.clipboard.writeText(storeUrl);
-        setMsg('✓ 已複製 Chrome 商店安裝網址，可以直接推薦給同事！', 'ok');
-      } catch (e) {
-        setMsg('複製失敗，網址為：' + storeUrl, 'err');
-      }
-    });
-  }
-  if ($('#copy-feedback-tpl')) {
-    $('#copy-feedback-tpl').addEventListener('click', async () => {
-      const ver = (() => { try { return hasChrome ? 'v' + chrome.runtime.getManifest().version : ''; } catch (e) { return ''; } })();
-      const role = [cfg && cfg.office, cfg && cfg.title].filter(Boolean).join(' ') || '（請填處室／職稱）';
-      const tpl = [
-        `【公文自動填入 使用回饋／問題回報】`,
-        `外掛版本：${ver || '（請填版本號）'}（${ED.label || '通用版'}）`,
-        `使用身分：${role}`,
-        `所在頁面：（例：主辦公文／受會公文／會核公文／決行公文／校網新增公告）`,
-        `遇到狀況或許願內容：`,
-        `（請描述狀況，勿貼上機密公文或真實姓名～）`,
-      ].join('\n');
-      try {
-        await navigator.clipboard.writeText(tpl);
-        setMsg('✓ 已複製去識別化回報模板！直接貼到「阿凱老師的許願池」即可～', 'ok');
-      } catch (e) {
-        setMsg('複製失敗，請直接點「前往許願池」留言。', 'err');
-      }
-    });
-  }
-  $('#import-file').addEventListener('change', (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; });
-  $('#save').addEventListener('click', save);
-  $('#reload').addEventListener('click', () => { load(); setMsg('已還原成上次儲存的設定。', ''); });
-  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
-  document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
-    if (e.key === 'Escape' && helpModal && !helpModal.hidden) closeHelp();
-    if (e.key === 'Escape' && tourIdx >= 0) closeTour(true);
   });
 
-  async function load() {
-    const [saved, autoUrl] = await Promise.all([store.get(), store.getAutoCreateUrl()]);
-    autoCreateUrl = autoUrl || '';
-    cfg = saved ? {
-      version: 1, office: saved.office || '', title: saved.title || '', createUrl: saved.createUrl || '',
-      appendFileType: !!saved.appendFileType, includeDocNoInMain: !!saved.includeDocNoInMain,
-      allowDecisionSend: !!saved.allowDecisionSend,
-      uiButtons: normUiBtns(saved.uiButtons),
-      emailGroups: rawEmailGroups(saved.emailGroups),
-      classes: (saved.classes || []).map((c) => ({ ...c })),
-      templates: (saved.templates || []).map((t) => normTpl(t)),
-    } : blank();
-    if (!cfg.classes.length) cfg.classes.push({ cls: '', name: '', caseNo: '01' });
-    dirty = false;
-    setBadge(!!saved);
+  $('btn-reset').addEventListener('click', async () => {
+    if (!window.confirm('確定要重設為預設範例設定？您目前的自訂範本將被覆蓋（建議先匯出備份）。')) return;
+    draftConfig = await store.saveConfig(store.normalizeConfig(null));
+    selectedIdByKind['簽'] = '';
+    selectedIdByKind['函'] = '';
     renderAll();
-    // 若是從公文系統按「📤 送校網」因尚未設定校網網址而跳過來，優先顯示顯眼橫幅並直接聚焦到校網網址欄位
-    const fix = await takeFix();
-    let needUrl = false;
-    if (hasChrome) {
-      try {
-        const { needCreateUrlHint } = await chrome.storage.local.get('needCreateUrlHint');
-        if (needCreateUrlHint && Date.now() - needCreateUrlHint < 60000) {
-          needUrl = true;
-          chrome.storage.local.remove('needCreateUrlHint').catch(() => { });
-          showUrlNeeded();
-        }
-      } catch (e) { /* ignore */ }
-    }
-    const tourDone = (() => { try { return localStorage.getItem(TOUR_DONE_KEY) === '1'; } catch (e) { return false; } })();
-    if (fix) applyFix(fix);
-    else if (!tourDone && !needUrl) setTimeout(() => showTour(0), 400);
-  }
-  if (ED.label) $('#ed-label').textContent = `（${ED.label}）`;
-  try { if (hasChrome) $('#ver').textContent = (ED.label || '公文自動填入') + ' v' + chrome.runtime.getManifest().version; } catch (e) { /* ignore */ }
-  // 預設一律淺色模式（default-light-theme-first），使用者手動切換才進深色
-  const DEFAULT_THEME = 'light';
-  function applyTheme(t) {
-    const mode = t === 'dark' ? 'dark' : DEFAULT_THEME;
-    document.documentElement.dataset.theme = mode;
-    const btn = $('#theme-toggle');
-    if (btn) btn.textContent = mode === 'dark' ? '☀️ 淺色' : '🌙 深色';
-  }
-  applyTheme((() => { try { return localStorage.getItem('gwTheme') || DEFAULT_THEME; } catch (e) { return DEFAULT_THEME; } })());
-  if ($('#theme-toggle')) {
-    $('#theme-toggle').addEventListener('click', () => {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      try { localStorage.setItem('gwTheme', next); } catch (e) { /* ignore */ }
-      applyTheme(next);
-    });
-  }
-  initUpdateBanner();
-  loadStats();
-  load();
+    clearDirty('✓ 已重設為預設範例設定');
+  });
+
+  // 初始載入
+  try {
+    const savedTab = sessionStorage.getItem(TAB_STORAGE_KEY);
+    if (savedTab && VALID_TABS.includes(savedTab)) activeTab = savedTab;
+  } catch (_) {}
+  switchTab(activeTab);
+
+  store.ready.then(() => {
+    draftConfig = JSON.parse(JSON.stringify(store.getConfig()));
+    renderAll();
+    clearDirty('就緒');
+  });
 })();

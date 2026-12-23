@@ -3,540 +3,818 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>我的設定｜公文自動填入</title>
+<title>設定中心｜公文自動填入小幫手（SPEED30／DocNet）</title>
 <style>
-html { font-size: 16px; }
-@media (min-width: 768px) { html { font-size: 17px; } }
-@media (min-width: 1200px) { html { font-size: 18px; } }
-:root {
-  --maxw: min(1480px, 94vw);
-  --paper: #f6f3ec; --surface: #fffdf8; --surface-2: #f1ede3; --ink: #1f2a24; --ink-2: #4b5850; --line: #d6cebc;
-  --green: #2f6f3e; --green-soft: #e3f0e6; --brown: #8a4b08; --brown-soft: #f8ecdc; --red: #b3261e; --red-soft: #fbe7e5;
-  --blue: #2361a3; --blue-soft: #e5eef8; --radius: 14px;
-  --fs-xs: 0.88rem; --fs-sm: 0.95rem; --fs-base: 1rem; --fs-md: 1.08rem; --fs-lg: 1.32rem; --fs-xl: clamp(1.55rem, 2.2vw, 2rem);
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  --paper: #121815; --surface: #1a221d; --surface-2: #212b25; --ink: #e8efe9; --ink-2: #b4c2b9; --line: #36453d;
-  --green: #7cc48f; --green-soft: #1f3326; --brown: #e0a663; --brown-soft: #33271a; --red: #f08a80; --red-soft: #3a2220;
-  --blue: #8bb8ec; --blue-soft: #1d2a3a; color-scheme: dark;
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: var(--fs-base)/1.68 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
-.wrap { width: var(--maxw); margin-inline: auto; }
-header.top { background: linear-gradient(120deg, #2f6f3e, #24563a); color: #fff; }
-header.top .wrap { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; padding-block: clamp(16px, 2vw, 24px); }
-header.top h1 { margin: 0; font-size: var(--fs-xl); letter-spacing: 0.02em; line-height: 1.25; }
-header.top p { margin: 4px 0 0; opacity: 0.94; font-size: var(--fs-sm); }
-.top-act { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.badge { border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 999px; padding: 4px 14px; font-size: var(--fs-xs); white-space: nowrap; }
-.theme-btn { border: 1px solid rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.14); color: #fff; border-radius: 999px; padding: 5px 14px; font-size: var(--fs-xs); white-space: nowrap; min-height: 36px; }
-.theme-btn:hover { background: rgba(255, 255, 255, 0.24); }
-.update-btn {
-  display: inline-flex; align-items: center; gap: 7px;
-  border: 2px solid rgba(255, 255, 255, 0.95);
-  background: linear-gradient(135deg, #fde047 0%, #facc15 100%);
-  color: #143d22; border-radius: 999px; padding: 6px 14px;
-  font-size: var(--fs-sm); font-weight: 800; letter-spacing: 0.02em;
-  white-space: nowrap; min-height: 40px; cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), 0 0 0 0 rgba(253, 224, 71, 0.7);
-  animation: upd-glow 2.4s ease-out infinite;
-  transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
-}
-.update-btn:hover {
-  transform: translateY(-2px);
-  filter: brightness(1.04);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
-  animation: none;
-}
-.update-btn:active { transform: translateY(0); }
-.update-btn:disabled { opacity: 0.8; cursor: wait; transform: none; animation: none; }
-.update-btn .upd-ic { font-size: 1.05em; line-height: 1; }
-.update-btn .upd-tag {
-  display: inline-block; padding: 1px 8px; border-radius: 999px;
-  background: #14532d; color: #fef9c3; font-size: 0.78em; font-weight: 800; line-height: 1.45;
-}
-.update-btn.has-new .upd-tag { background: #b91c1c; color: #fff; }
-@keyframes upd-glow {
-  0%   { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), 0 0 0 0 rgba(253, 224, 71, 0.72); }
-  65%  { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), 0 0 0 11px rgba(253, 224, 71, 0); }
-  100% { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), 0 0 0 0 rgba(253, 224, 71, 0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .update-btn { animation: none; transition: none; }
-}
-main { padding-block: clamp(20px, 2.2vw, 30px) 128px; display: grid; gap: 22px; }
-.welcome { background: var(--brown-soft); border: 1px solid var(--line); border-left: 6px solid var(--brown); border-radius: var(--radius); padding: 16px 22px; }
-.welcome h2 { margin: 0 0 6px; font-size: var(--fs-lg); }
-.welcome ol { margin: 8px 0 0; padding-left: 1.4em; display: grid; gap: 4px; }
-/* 新版本一鍵更新橫幅 */
-.upd-bar { background: var(--green-soft); border: 2px solid var(--green); border-radius: var(--radius); padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
-.upd-bar[hidden] { display: none; }
-.upd-bar p { margin: 0; font-size: var(--fs-sm); font-weight: 700; color: var(--ink); }
-.upd-bar.guide { background: var(--brown-soft); border-color: var(--brown); }
-.upd-bar.guide p { font-weight: 400; line-height: 1.65; }
-/* 聚光燈跟隨式導覽教學（參考課程計畫審查） */
-.tut-overlay { display: none; position: fixed; inset: 0; z-index: 9000; pointer-events: none; }
-.tut-overlay.show { display: block; pointer-events: auto; }
-.tut-spotlight { position: fixed; border-radius: 16px; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.7), 0 0 0 9999px rgba(15, 36, 24, 0.66); transition: left .35s cubic-bezier(.4, 0, .2, 1), top .35s cubic-bezier(.4, 0, .2, 1), width .35s cubic-bezier(.4, 0, .2, 1), height .35s cubic-bezier(.4, 0, .2, 1); z-index: 1; pointer-events: none; }
-.tut-card { position: fixed; background: var(--surface); color: var(--ink); border: 2px solid var(--green); border-radius: 16px; padding: 20px 22px; width: min(390px, calc(100vw - 24px)); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.32); z-index: 2; pointer-events: auto; transition: left .35s cubic-bezier(.4, 0, .2, 1), top .35s cubic-bezier(.4, 0, .2, 1); display: grid; gap: 10px; }
-.tut-tag { display: inline-block; width: fit-content; background: var(--green-soft); color: var(--green); padding: 3px 12px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; }
-.tut-card h3 { margin: 0; font-size: var(--fs-md); line-height: 1.35; }
-.tut-card p { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.68; }
-.tut-nav { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
-.tut-dots { display: flex; gap: 6px; flex: 1; align-items: center; }
-.tut-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background .2s, transform .2s; }
-.tut-dot.active { background: var(--green); transform: scale(1.3); }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 410px; gap: 24px; align-items: start; }
-section.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(18px, 2vw, 26px); display: grid; gap: 16px; scroll-margin-top: 16px; min-width: 0; }
-section.card > * { min-width: 0; }
-section.card > h2 { margin: 0; font-size: var(--fs-lg); display: flex; gap: 12px; align-items: center; }
-.no { width: 34px; height: 34px; border-radius: 50%; background: var(--green); color: #fff; display: inline-grid; place-items: center; font-size: var(--fs-sm); font-weight: 700; flex: none; }
-:root[data-theme="dark"] .no { color: #10170f; }
-.hint { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; word-break: break-word; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-label.f { display: grid; gap: 6px; font-weight: 700; font-size: var(--fs-sm); }
-label.f small { font-weight: 400; color: var(--ink-2); font-size: var(--fs-xs); }
-input[type=text], select, textarea { font: inherit; font-size: var(--fs-base); color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 46px; width: 100%; }
-textarea { min-height: 92px; resize: vertical; line-height: 1.65; }
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
-.bad { border-color: var(--red) !important; background: var(--red-soft) !important; }
-.fix-tip { margin: 0; padding: 10px 14px; border: 2px solid var(--red); border-radius: 10px; background: var(--red-soft); color: var(--ink); font-weight: 700; font-size: var(--fs-sm); }
-button { font: inherit; cursor: pointer; }
-.btn { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 10px; padding: 9px 16px; min-height: 44px; font-size: var(--fs-sm); }
-.btn:hover { border-color: var(--ink-2); }
-.btn.pri { background: var(--green); border-color: var(--green); color: #fff; font-weight: 700; }
-:root[data-theme="dark"] .btn.pri { color: #0f1a12; }
-.btn.ghost { background: transparent; }
-.btn.danger { color: var(--red); }
-.btn.sm { padding: 6px 12px; min-height: 38px; font-size: var(--fs-xs); }
-.row-act { display: flex; flex-wrap: wrap; gap: 8px; }
-/* 檔號表 */
-.cls-list { display: grid; gap: 12px; }
-.cls-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 92px auto; gap: 10px; align-items: end; }
-.cls-row .cls-act { gap: 6px; padding-bottom: 4px; flex-wrap: nowrap; }
-.cls-row .tag { font-size: var(--fs-xs); color: var(--green); font-weight: 700; }
-/* 範本卡片 */
-.tpl-list { display: grid; gap: 16px; }
-.tpl { border: 1px solid var(--line); border-left: 5px solid var(--brown); border-radius: 12px; padding: 16px 18px; background: var(--surface); display: grid; gap: 12px; }
-.tpl-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-.tpl-h b { color: var(--brown); font-size: var(--fs-md); }
-.tpl .grid-lv { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 14px; }
-.var-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; font-size: var(--fs-xs); color: var(--ink-2); }
-.var-chip { border: 1px solid var(--brown); background: var(--brown-soft); color: var(--ink); border-radius: 999px; padding: 2px 10px; font-size: var(--fs-xs); font-weight: 700; min-height: 28px; }
-.var-chip:hover { filter: brightness(0.96); }
-.co { display: grid; gap: 10px; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
-.co-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
-.co .chk { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: var(--fs-sm); cursor: pointer; }
-.co .chk small { font-weight: 400; color: var(--ink-2); font-size: var(--fs-xs); }
-.co-rows { display: grid; gap: 10px; }
-.co-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
-.co-row .btn { margin-bottom: 4px; }
-.co.off .co-rows, .co.off .co-act { display: none; }
-.tips { background: var(--blue-soft); border-radius: 12px; padding: 14px 18px; font-size: var(--fs-sm); }
-.tips ul, .tips ol { margin: 6px 0 0; padding-left: 1.35em; display: grid; gap: 4px; }
-.tips .row-act { margin-top: 10px; }
-.opt-box { border-top: 1px dashed var(--line); padding-top: 12px; display: grid; gap: 10px; }
-.opt-box > b { font-size: var(--fs-sm); color: var(--ink); }
-.opt-chk { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-sm); cursor: pointer; }
-.opt-chk input { width: 18px; height: 18px; margin-top: 3px; flex: none; }
-.opt-chk small { display: block; color: var(--ink-2); font-size: var(--fs-xs); font-weight: 400; }
-code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
-/* 右側預覽 */
-.side { position: sticky; top: 16px; display: grid; gap: 16px; max-height: calc(100vh - 104px); overflow-y: auto; }
-.preview h2 { font-size: var(--fs-md) !important; }
-.gw-signmenu { width: 100%; background: #fff; border: 2px solid #8a4b08; border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14); padding: 12px; font-size: var(--fs-sm); line-height: 1.5; color: #1c2a21; }
-.gw-sm-h { font-weight: 700; margin: 0 0 8px; font-size: var(--fs-base); }
-.gw-sm-auto { display: block; font-size: var(--fs-xs); margin: 0 0 8px; color: #8e1f14; font-weight: 700; }
-.gw-sm-cls { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); margin: 0 0 10px; }
-.gw-sm-tpl { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; text-align: left; margin: 0 0 7px; padding: 8px 10px; border: 1px solid #e0c9a8; background: #fdf6ec; border-radius: 8px; color: #1c2a21; }
-.gw-sm-tpl small { flex: none; white-space: nowrap; color: #6b4a1c; font-size: 0.85em; }
-.check { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: var(--fs-sm); }
-.check li::before { content: "○ "; color: var(--ink-2); }
-.check li.ok::before { content: "✓ "; color: var(--green); font-weight: 700; }
-.co-warn { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--brown-soft); border: 1px solid var(--brown); font-size: var(--fs-xs); color: var(--ink); display: grid; gap: 6px; }
-.co-warn[hidden] { display: none; }
-.co-warn button { justify-self: start; }
-.pin-tip { margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--surface); border: 1px dashed var(--brown); font-size: var(--fs-xs); color: var(--ink); }
-.savebar .btn.go-odis { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 700; }
-.savebar .btn.go-odis:hover { background: #1e40af; }
-.savebar .btn.go-odis[hidden] { display: none; }
-/* 底部儲存列 */
-.savebar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--surface); border-top: 2px solid var(--green); box-shadow: 0 -6px 18px rgba(10, 20, 15, 0.15); }
-.savebar .wrap { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding-block: 14px; }
-.savebar .msg { flex: 1; min-width: 200px; font-size: var(--fs-sm); }
-.savebar .msg.ok { color: var(--green); font-weight: 700; }
-.savebar .msg.err { color: var(--red); font-weight: 700; }
-.savebar .btn.pri { font-size: var(--fs-md); padding: 10px 26px; }
-/* 頁尾 */
-footer.foot { border-top: 1px solid var(--line); background: var(--surface-2); padding-block: 20px 108px; font-size: var(--fs-sm); color: var(--ink-2); }
-footer.foot .wrap { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: space-between; align-items: center; }
-footer.foot p { margin: 0; }
-.site-credit__author { color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; }
-.site-credit__author:hover { color: var(--green); }
-.ver { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 14px; font-size: var(--fs-xs); }
-@media (max-width: 1024px) {
-  .layout { grid-template-columns: 1fr; }
-  .side { position: static; order: -1; max-height: none; overflow: visible; }
-  section.card.preview { display: none; }
-}
-@media (max-width: 680px) {
-  .grid2, .tpl .grid-lv { grid-template-columns: 1fr; }
-  .cls-row { grid-template-columns: 1fr 1fr; }
-  .cls-row .grow { grid-column: 1 / -1; }
-  .cls-row .cls-act { grid-column: 1 / -1; padding-bottom: 0; flex-wrap: wrap; }
-  .co-row { grid-template-columns: 1fr; }
-  footer.foot .wrap { justify-content: center; text-align: center; }
-}
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-/* 幫助抽屜／常用群組／本月省時統計 */
-.help-back { position: fixed; inset: 0; z-index: 60; background: rgba(10, 20, 15, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.help-back[hidden] { display: none; }
-.help-card { width: min(760px, 100%); max-height: 86vh; display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 2px solid var(--green); border-radius: var(--radius); box-shadow: 0 20px 50px rgba(0,0,0,0.3); overflow: hidden; }
-.help-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; background: var(--green); color: #fff; }
-.help-head h2 { margin: 0; font-size: var(--fs-lg); }
-.help-head button { border: 1px solid rgba(255,255,255,0.7); background: transparent; color: #fff; border-radius: 8px; padding: 3px 11px; font-size: var(--fs-sm); cursor: pointer; }
-.help-body { padding: 16px 20px; overflow-y: auto; display: grid; gap: 14px; font-size: var(--fs-sm); }
-.help-whatsnew { background: var(--green-soft); border: 1px solid var(--green); border-radius: 10px; padding: 12px 14px; }
-.help-whatsnew h3 { margin: 0 0 6px; font-size: var(--fs-md); color: var(--green); }
-.help-whatsnew ul { margin: 0; padding-left: 1.3em; }
-details.qa { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); padding: 10px 13px; }
-details.qa summary { font-weight: 700; cursor: pointer; color: var(--ink); }
-details.qa p { margin: 8px 0 0; color: var(--ink-2); }
-.emgrp-list { display: grid; gap: 8px; margin: 8px 0; }
-.emgrp-row { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-@media (max-width: 680px) { .emgrp-row { grid-template-columns: 1fr; } }
-.stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: var(--fs-xs); }
-.stat-cell { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; text-align: center; }
-.stat-cell b { display: block; font-size: 1.25rem; color: var(--green); line-height: 1.2; }
-.stat-sum { margin: 10px 0 0; font-size: var(--fs-sm); font-weight: 700; color: var(--green); text-align: center; }
-.stat-note { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--ink-2); text-align: center; }
-a.theme-btn { text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
-.fb-card { background: linear-gradient(135deg, var(--green-soft), var(--surface)); border: 2px solid var(--green); }
-.fb-card .btn.pri { text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-.fb-card a.btn { text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-.help-fb { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--green-soft); border: 1.5px solid var(--green); }
-.help-fb a { text-decoration: none; }
-.video-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
-  background: #dc2626; border: 1.5px solid #dc2626; color: #fff; max-width: 100%;
-  font-weight: 700; border-radius: 999px; padding: 6px 14px; line-height: 1.3;
-  font-size: var(--fs-sm); white-space: nowrap; transition: filter .15s ease, transform .15s ease;
-}
-.video-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
-.video-btn.sm { padding: 4px 11px; font-size: var(--fs-xs); }
-.video-btn.on-dark { border-color: rgba(255,255,255,0.9); min-height: 36px; font-size: var(--fs-xs); }
-@media (max-width: 600px) {
-  .video-btn { white-space: normal; text-align: center; border-radius: 14px; }
-}
-.welcome-cta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 0; }
-.tut-video-row { margin: 8px 0 2px; }
+  :root {
+    /* 暖紙手帳觸感系（對齊 design-system/mobile-series）＋公文森林綠主色 */
+    --bg-canvas: #faf5e8;
+    --bg-dot: #e4d7be;
+    --surface: #ffffff;
+    --surface-warm: #fffdf7;
+    --surface-subtle: #f3ecd9;
+    --ink: #1e293b;
+    --muted: #475569;
+    --border-strong: #1e293b;
+    --border-soft: #d8c8aa;
+    --accent: #1f6640;
+    --accent-hover: #175132;
+    --accent-soft: #e6f3eb;
+    --gold: #ffd23f;
+    --gold-soft: #fef6d5;
+    --gold-deep: #9a6700;
+    --danger: #b3261e;
+    --danger-soft: #fdeceb;
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --shadow-card: 0 3px 0 var(--border-strong);
+    --shadow-ctl: 0 2px 0 var(--border-strong);
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(var(--bg-dot) 1.25px, transparent 1.25px);
+    background-size: 24px 24px;
+    color: var(--ink);
+    font: 14.5px/1.5 var(--font-sans);
+  }
+
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--gold-deep); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  code {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-soft);
+    border-radius: 5px;
+    padding: 0 5px;
+    font-size: 12.5px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+
+  /* ===== 單行緊湊頂欄（首屏即工作台） ===== */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--surface-warm);
+    border-bottom: 2px solid var(--border-strong);
+  }
+  .topbar-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    border: 2px solid var(--border-strong);
+    box-shadow: var(--shadow-ctl);
+    display: grid;
+    place-items: center;
+    font-weight: 900;
+    font-size: 17px;
+  }
+  .brand-text {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .brand-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .guard-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--gold-soft);
+    border: 1.5px solid var(--gold-deep);
+    color: #78350f;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .guard-pill:hover { background: var(--gold); }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+  #save-msg {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    max-width: 340px;
+    text-align: right;
+  }
+  #save-msg.dirty { color: var(--gold-deep); }
+  #save-msg.err { color: var(--danger); }
+
+  /* ===== 觸感按鈕 ===== */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 13px;
+    border: 2px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 700;
+    box-shadow: var(--shadow-ctl);
+    transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.12s ease;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-subtle); }
+  .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+  .btn.pri {
+    background: var(--accent);
+    color: #fff;
+  }
+  .btn.pri:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn.pri.is-dirty {
+    background: var(--gold);
+    color: var(--ink);
+  }
+  .btn.danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: var(--danger);
+    box-shadow: 0 2px 0 var(--danger);
+  }
+  .btn.danger:hover:not(:disabled) { background: #fadbd8; }
+  .btn.sm {
+    min-height: 30px;
+    padding: 3px 9px;
+    font-size: 12.5px;
+    border-width: 1.5px;
+    box-shadow: 0 1.5px 0 var(--border-strong);
+  }
+  .btn.sm.danger { box-shadow: 0 1.5px 0 var(--danger); }
+
+  /* ===== 主雙欄工作台：左導航 ＋ 右舞台 ===== */
+  .shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px 20px 28px;
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* 左側導航欄 */
+  .sidenav {
+    position: sticky;
+    top: 74px;
+    display: grid;
+    gap: 12px;
+  }
+  .nav-card {
+    background: var(--surface-warm);
+    border: 2px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    padding: 10px;
+    display: grid;
+    gap: 6px;
+  }
+  .nav-btn {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 2px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    transition: background-color 0.12s ease, transform 0.08s ease;
+  }
+  .nav-btn:hover { background: var(--surface-subtle); }
+  .nav-btn.is-active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-ctl);
+  }
+  .nav-btn-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .nav-badge {
+    min-width: 24px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    border: 1.5px solid var(--border-soft);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+  }
+  .nav-btn.is-active .nav-badge {
+    background: var(--gold);
+    border-color: var(--border-strong);
+    color: var(--ink);
+  }
+
+  .nav-meta {
+    background: var(--surface-warm);
+    border: 1.5px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    display: grid;
+    gap: 4px;
+  }
+  .nav-meta strong { color: var(--ink); font-size: 12.5px; }
+
+  /* 右側主面板（跨分頁一致外框與重心） */
+  .stage {
+    min-width: 0;
+    background: var(--surface-warm);
+    border: 2px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    padding: 16px 18px 18px;
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1.5px dashed var(--border-soft);
+  }
+  .panel-head-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .panel-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--accent);
+  }
+  .panel-sub {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* ===== Master-Detail 範本切換列 ===== */
+  .tpl-switcher {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    background: var(--surface-subtle);
+    border: 1.5px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+  }
+  .tpl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1.5px solid var(--border-soft);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    max-width: 240px;
+  }
+  .tpl-pill:hover { border-color: var(--border-strong); }
+  .tpl-pill.is-active {
+    background: var(--gold);
+    border-color: var(--border-strong);
+    box-shadow: 0 2px 0 var(--border-strong);
+  }
+  .tpl-pill-idx {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--accent);
+  }
+  .tpl-pill-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 單組範本編輯卡 */
+  .editor-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    display: grid;
+    gap: 10px;
+  }
+  .editor-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #ebe4d5;
+  }
+  .editor-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    font-size: 14.5px;
+  }
+  .badge {
+    display: inline-block;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid #bdd9c6;
+    border-radius: 999px;
+    padding: 1px 9px;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .row-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+  /* ===== 高密度緊湊欄位格線（避免短欄獨佔一行） ===== */
+  .grid-sign-top {
+    display: grid;
+    grid-template-columns: minmax(170px, 2fr) minmax(130px, 1.3fr) 86px minmax(110px, 1fr) 82px;
+    gap: 8px;
+  }
+  .grid-letter-1 {
+    display: grid;
+    grid-template-columns: minmax(170px, 1.8fr) minmax(130px, 1.1fr) minmax(130px, 1.1fr);
+    gap: 8px;
+  }
+  .grid-letter-2 {
+    display: grid;
+    grid-template-columns: 86px 124px 82px minmax(160px, 1fr);
+    gap: 8px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .grid-ext-top {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.5fr) minmax(180px, 1.5fr) 136px;
+    gap: 10px;
+  }
+  .grid-5 {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  label.f {
+    display: grid;
+    gap: 3px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    align-content: start;
+  }
+  .f-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  label.f small {
+    font-weight: 400;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%;
+    padding: 6px 9px;
+    background: var(--surface-warm);
+    border: 1.5px solid var(--border-soft);
+    border-radius: 8px;
+    font-size: 14px;
+    color: var(--ink);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: #fff;
+  }
+  textarea {
+    min-height: 140px;
+    resize: vertical;
+    line-height: 1.55;
+  }
+  textarea.compact-ta { min-height: 112px; }
+
+  /* 內文變數一鍵插入膠囊 */
+  .var-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .var-chip {
+    border: 1px solid var(--border-soft);
+    background: var(--surface-subtle);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .var-chip:hover {
+    background: var(--gold-soft);
+    border-color: var(--gold-deep);
+  }
+
+  /* 發文字號常駐區塊 */
+  .opt-group {
+    border: 1.5px dashed var(--border-soft);
+    border-radius: 9px;
+    padding: 8px 10px;
+    background: var(--surface-warm);
+    display: grid;
+    gap: 8px;
+  }
+  .opt-group-head {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fold-tag {
+    font-size: 11.5px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    color: var(--muted);
+  }
+  .fold-tag.has-val {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  /* 勾選開關卡 */
+  .toggle-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1.5px solid var(--border-soft);
+    border-radius: 9px;
+    background: var(--surface-warm);
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .toggle-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .toggle-card input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  /* 資訊區塊與預覽盒 */
+  .sub-section {
+    background: var(--surface);
+    border: 1.5px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    display: grid;
+    gap: 10px;
+  }
+  .sub-section + .sub-section { margin-top: 12px; }
+  .sub-section h3 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .preview-line {
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    border: 1px solid #bdd9c6;
+    font-size: 12.5px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .guard-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--muted);
+    display: grid;
+    gap: 4px;
+  }
+  .empty-state {
+    padding: 22px 16px;
+    text-align: center;
+    border: 1.5px dashed var(--border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+  }
+
+  /* ===== RWD：窄螢幕改為頂部橫向導航 ===== */
+  @media (max-width: 960px) {
+    .grid-sign-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-letter-1, .grid-letter-2, .grid-ext-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 820px) {
+    .shell {
+      grid-template-columns: 1fr;
+      padding: 12px 12px 24px;
+      gap: 12px;
+    }
+    .sidenav { position: static; }
+    .nav-card {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px;
+    }
+    .nav-btn {
+      width: auto;
+      flex: 1 1 auto;
+      min-height: 40px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .nav-meta { display: none; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .topbar-inner { padding: 8px 12px; }
+    #save-msg { max-width: none; text-align: left; }
+  }
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <div>
-      <h1>⚙ 我的設定</h1>
-      <p>公文自動填入<span id="ed-label"></span>：填好自己的職稱、檔號和常用擬辦內容，公文系統的「✍ 簽辦」就會照你的設定自動填便簽。</p>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">公</div>
+      <div class="brand-text">
+        <h1 class="brand-title">公文自動填入｜設定中心</h1>
+        <button type="button" class="guard-pill" id="btn-guard-info" title="查看最保守安全護欄與本機儲存說明">
+          🔒 純本機・不自動送出
+        </button>
+      </div>
     </div>
-    <div class="top-act">
-      <button type="button" class="update-btn" id="check-update" title="按一下馬上向 Chrome 商店檢查並取得最新版本"><span class="upd-ic" aria-hidden="true">🔄</span><span class="upd-lbl">檢查更新</span><span class="upd-tag" id="upd-tag">拿最新版</span></button>
-      <a class="video-btn on-dark" id="hdr-video" href="https://youtu.be/HjLUcOu5ylQ" target="_blank" rel="noopener noreferrer" title="觀看 5 步驟完整使用教學影片（YouTube）">▶ 教學影片</a>
-      <button type="button" class="theme-btn" id="help-open" title="常見問題 Q&A 與本版更新亮點">❓ 幫助</button>
-      <a class="theme-btn" id="hdr-feedback" href="https://cagoooo.github.io/Akai/wish/" target="_blank" rel="noopener noreferrer" title="前往阿凱老師的許願池回報問題或許願新功能">💬 使用回饋</a>
-      <button type="button" class="theme-btn" id="tour-open">🧭 導覽教學</button>
-      <button type="button" class="theme-btn" id="theme-toggle" aria-label="切換淺色或深色模式">🌙 深色</button>
-      <span class="badge" id="state-badge">尚未設定</span>
+    <div class="topbar-actions">
+      <span id="save-msg" role="status" aria-live="polite">就緒</span>
+      <button type="button" class="btn pri" id="btn-save" title="儲存所有變更（快捷鍵 Ctrl+S）">💾 儲存所有設定</button>
     </div>
   </div>
 </header>
 
-<main class="wrap">
-  <div class="upd-bar" id="upd-bar" hidden role="status" aria-live="polite">
-    <p id="upd-text">🆕 已下載新版本，不用開開發人員模式、也不用重開 Chrome！</p>
-    <button type="button" class="btn pri" id="apply-update">⚡ 立即套用更新（更新後自動開啟公文系統）</button>
-  </div>
-  <div class="upd-bar guide" id="upd-guide" hidden role="status" aria-live="polite">
-    <p id="upd-guide-text">⏳ Chrome 目前在檢查更新冷卻時間內，剛才沒有連去商店重查。想立刻強制更新：請到 <code>chrome://extensions</code> → 右上角打開「開發人員模式」→ 點左上角「更新」（更新完可再關掉）；或直接重開 Chrome 也會自動更新。</p>
-    <button type="button" class="btn" id="open-extensions">🧩 前往擴充功能頁</button>
-  </div>
-  <div class="upd-bar guide" id="url-needed-bar" hidden role="status" aria-live="polite">
-    <p>📢 <b>剛剛按「📤 送校網」還不知道貴校校網網址！</b>請在下方「貴校校網網址」貼上貴校首頁（例如 <code>https://www.smes.tyc.edu.tw</code>）→ 按「💾 儲存並套用」，也可點「🚀 前往貴校新增公告頁」立刻確認右下角綠色按鈕已常駐。</p>
-  </div>
-  <div class="welcome" id="welcome" hidden>
-    <h2>👋 第一次使用，只要填一次</h2>
-    <ol>
-      <li><b>我是誰</b>：處室、職稱，以及貴校校網「新增公告」網址（選填，用來一鍵送校網）。</li>
-      <li><b>我的檔號</b>：便簽要用的檔號，第一個是預設。</li>
-      <li><b>我的擬辦範本</b>：平常最常寫的擬辦內容和決行層級，已先放幾個建議範本，改成自己的就好。</li>
-    </ol>
-    <p class="pin-tip">📌 <b>超實用小步驟：</b>點 Chrome 右上角「🧩 拼圖」圖示 → 找到「公文自動填入」按旁邊的「📌 釘選」，以後點工具列圖示就能一秒回來改範本或按「檢查更新」拿最新版。</p>
-    <div class="welcome-cta">
-      <a class="video-btn" id="welcome-video-link" href="https://youtu.be/HjLUcOu5ylQ" target="_blank" rel="noopener noreferrer">▶ 先看 5 步驟教學影片（一鍵簽辦／歸檔／送校網）</a>
-      <span class="hint" style="margin:0">填好按最下面的「💾 儲存並套用」，立刻就能前往公文系統開工！</span>
+<div class="shell">
+  <aside class="sidenav" aria-label="設定分類導航">
+    <nav class="nav-card" role="tablist" aria-orientation="vertical">
+      <button type="button" class="nav-btn is-active" role="tab" aria-selected="true" aria-controls="panel-sign" data-tab="sign">
+        <span class="nav-btn-label"><span>✍</span><span>「簽」範本</span></span>
+        <span class="nav-badge" id="nav-count-sign">0</span>
+      </button>
+      <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-letter" data-tab="letter">
+        <span class="nav-btn-label"><span>✉</span><span>「函／函稿」範本</span></span>
+        <span class="nav-badge" id="nav-count-letter">0</span>
+      </button>
+      <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-print" data-tab="print">
+        <span class="nav-btn-label"><span>🖨</span><span>一鍵列印</span></span>
+      </button>
+      <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-ext" data-tab="ext">
+        <span class="nav-btn-label"><span>📅</span><span>專案展期</span></span>
+      </button>
+      <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-profile" data-tab="profile">
+        <span class="nav-btn-label"><span>👤</span><span>個人與備份</span></span>
+      </button>
+    </nav>
+    <div class="nav-meta">
+      <strong>運作範圍與操作提示</strong>
+      <span>網域鎖定：<code>edoc.tnpd.gov.tw</code></span>
+      <span>儲存方式：純本機瀏覽器</span>
+      <span>快速存檔：按 <code>Ctrl+S</code></span>
     </div>
-  </div>
+  </aside>
 
-  <div class="layout">
-    <div style="display:grid;gap:20px;min-width:0">
-      <section class="card" id="sec-me" aria-labelledby="h-me">
-        <h2 id="h-me"><span class="no">1</span>我是誰</h2>
-        <div class="grid2">
-          <label class="f">處室
-            <select id="office">
-              <option value="">請選擇</option>
-              <option>教務處</option><option>學務處</option><option>總務處</option><option>輔導室</option>
-              <option>人事室</option><option>會計室</option><option>幼兒園</option><option>校長室</option><option>其他</option>
+  <main class="stage">
+    <!-- 分頁 1：「簽」範本 -->
+    <section id="panel-sign" class="tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>「簽」常用範本</h2>
+          <p class="panel-sub">僅含簽專用欄位；年度留空會自動帶今年民國年。</p>
+        </div>
+        <button type="button" class="btn pri sm" id="btn-add-sign">＋ 新增「簽」範本</button>
+      </div>
+      <div class="tpl-switcher" id="sign-tpl-tabs" aria-label="選擇要編輯的簽範本"></div>
+      <div id="sign-tpl-list"></div>
+    </section>
+
+    <!-- 分頁 2：「函／函稿」範本 -->
+    <section id="panel-letter" class="tab-panel" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>「函／函稿」常用範本</h2>
+          <p class="panel-sub">與「簽」分開管理；受文者多筆用頓號「、」分隔，留空欄位自動略過。</p>
+        </div>
+        <button type="button" class="btn pri sm" id="btn-add-letter">＋ 新增「函／函稿」範本</button>
+      </div>
+      <div class="tpl-switcher" id="letter-tpl-tabs" aria-label="選擇要編輯的函範本"></div>
+      <div id="letter-tpl-list"></div>
+    </section>
+
+    <!-- 分頁 3：一鍵列印 -->
+    <section id="panel-print" class="tab-panel" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>一鍵列印偏好</h2>
+          <p class="panel-sub">編輯頁點一下即自動切換文稿／格式、依頁數決定單／雙面並銜接列印。</p>
+        </div>
+      </div>
+      <div class="sub-section" style="display:grid;gap:12px;">
+        <div class="grid-2">
+          <label class="f">預設印表機名稱關鍵字
+            <input type="text" id="print-keyword" placeholder="例如：SHARP（留空則維持系統預設）">
+            <small>不區分大小寫模糊比對 <code>#elmPrinter</code> 下拉清單；若有填關鍵字但找不到相符印表機，將自動停手不亂印。</small>
+          </label>
+          <label class="f">單／雙面列印規則（<code>#elmDuplex</code>）
+            <select id="print-duplex-mode">
+              <option value="auto">依頁數自動：1 頁單面／2 頁以上雙面（推薦）</option>
+              <option value="duplex">永遠雙面列印</option>
+              <option value="simplex">永遠單面列印</option>
+            </select>
+            <small>開啟預覽時自動讀取「共 N 頁」頁數，1 頁取消雙面、2 頁以上勾選雙面。</small>
+          </label>
+        </div>
+        <label class="f">送印執行模式
+          <span class="toggle-card">
+            <input type="checkbox" id="print-auto">
+            <span>在編輯頁點列印後直接自動送印，印完自動關閉預覽返回編輯頁</span>
+          </span>
+          <small>取消勾選則會在選好印表機與單／雙面後紅框停在「確定」按鈕前由您手動按下。</small>
+        </label>
+      </div>
+    </section>
+
+    <!-- 分頁 4：一鍵專案展期 -->
+    <section id="panel-ext" class="tab-panel" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>一鍵專案展期設定</h2>
+          <p class="panel-sub">對應 SPEED30 專案管制申請表單，填入後紅框停在「申請」按鈕前。</p>
+        </div>
+      </div>
+      <div class="sub-section">
+        <div class="grid-ext-top">
+          <label class="f">擬修正列管項目關鍵字
+            <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
+            <small>比對 <code>#ApplyMonitorItem</code> 下拉清單。</small>
+          </label>
+          <label class="f">預設事由勾選（<code>#Reasons</code>）
+            <select id="ext-reason-code">
+              <option value="Reasons1">因涉及政策，需核定後始可核辦</option>
+              <option value="Reasons2">因涉法令釋疑，尚需協商之案件</option>
+              <option value="Reasons3">需定期審查之案件</option>
+              <option value="Reasons4">需經會議審定後始可核辦之案件</option>
+              <option value="Reasons5">需深入調查，研究之計畫</option>
+              <option value="Reasons6">需彙集其他機關表示意見之案件</option>
+              <option value="ReasonsZ">其他（#ReasonsZ）</option>
             </select>
           </label>
-          <label class="f">職稱 <small>要跟校網「發布者」選單上的名稱一樣</small>
-            <input type="text" id="title" placeholder="例如：教學組長" autocomplete="off">
+          <label class="f">自訂展期天數
+            <input type="number" id="ext-days" min="0" max="180" value="0">
+            <small><code>0</code>＝依系統帶算。</small>
           </label>
         </div>
-        <label class="f">貴校校網網址 <small>選填｜只要貼桃園市學校首頁網址即可</small>
-          <input type="text" id="create-url" placeholder="例如：https://www.ltes.tyc.edu.tw" autocomplete="off">
+
+        <label class="f">
+          <span class="f-head">
+            <span>預定工作事項預設文字</span>
+            <span class="var-chips">
+              <button type="button" class="var-chip" data-insert-target="ext-work-tpl" data-token="{主旨}">＋ {主旨}</button>
+            </span>
+          </span>
+          <input type="text" id="ext-work-tpl" placeholder="{主旨}">
+          <small><code>{主旨}</code> 會自動帶入該筆公文的 <code>#Subject</code> 主旨；起日帶今日、迄日帶變更後限辦日。</small>
         </label>
-        <p class="hint" id="create-url-hint">只要貼上貴校首頁網址（如 https://www.ltes.tyc.edu.tw）就好，不用貼後面一長串公告網址；若貴校不是桃園市 XOOPS 校網可留空，不影響簽辦、存檔與歸檔。</p>
-        <div class="row-act">
-          <button class="btn sm" type="button" id="test-create-url">🚀 前往貴校新增公告頁（確認右下角綠色按鈕）</button>
+
+        <label class="f">常用申請原因（每行一組，供快速切換）
+          <textarea id="ext-reasons" class="compact-ta" placeholder="每行輸入一則常用申請原因"></textarea>
+        </label>
+      </div>
+    </section>
+
+    <!-- 分頁 5：個人基本資料、備份與護欄 -->
+    <section id="panel-profile" class="tab-panel" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>個人資料與本機備份</h2>
+          <p class="panel-sub">設定範本內文變數，並管理純本機 JSON 備份還原。</p>
         </div>
-        <div class="opt-box">
-          <b>附檔命名偏好（無障礙選配）</b>
-          <label class="opt-chk">
-            <input type="checkbox" id="append-file-type">
-            <span>附檔名結尾標示檔案格式，例如 <code>(PDF)</code>、<code>(Excel)</code>、<code>(圖片)</code><small>若貴校校網列表預設隱藏副檔名、只靠圖示區分，勾選後可讓報讀軟體明確唸出格式</small></span>
+      </div>
+
+      <div class="sub-section">
+        <h3>1. 個人基本資料（供範本變數自動代換）</h3>
+        <div class="grid-2">
+          <label class="f">單位名稱
+            <input type="text" id="prof-unit" placeholder="例如：偵查隊">
           </label>
-          <label class="opt-chk">
-            <input type="checkbox" id="include-docno-main">
-            <span>公文本文檔名加上發文日期，例如 <code>1151215函-主旨（公文）.pdf</code><small>適合需要區分同主題多次來文或依日期排序的學校</small></span>
-          </label>
-          <label class="opt-chk">
-            <input type="checkbox" id="allow-decision-send">
-            <span>允許「決行」時自動傳送（<b>處室主任專用</b>，預設關閉）<small>已預設支援「陳核／會辦／核稿」自動傳送；勾選後若遇到第二層決行也會自動按確定，「退回」永遠不自動送出</small></span>
+          <label class="f">承辦職稱
+            <input type="text" id="prof-title" placeholder="例如：巡官">
           </label>
         </div>
-        <div class="opt-box">
-          <b>公文清單顯示哪些按鈕（讓版面更清爽）</b>
-          <div style="display:flex;flex-wrap:wrap;gap:10px 18px;font-size:var(--fs-sm)">
-            <label class="opt-chk" style="gap:6px"><input type="checkbox" id="btn-show-post" checked><span>📤 送校網</span></label>
-            <label class="opt-chk" style="gap:6px"><input type="checkbox" id="btn-show-save" checked><span>📥 存檔</span></label>
-            <label class="opt-chk" style="gap:6px"><input type="checkbox" id="btn-show-email" checked><span>✉ 轉寄</span></label>
-            <label class="opt-chk" style="gap:6px"><input type="checkbox" id="btn-show-sign" checked><span>✍ 簽辦</span></label>
-            <label class="opt-chk" style="gap:6px"><input type="checkbox" id="btn-show-archive" checked><span>🗄 歸檔</span></label>
-          </div>
-          <small style="color:var(--ink-2);font-size:var(--fs-xs)">例如平常不發校網公告的處室，可取消勾選「📤 送校網」，公文清單列會立即隱藏。</small>
-        </div>
-      </section>
+        <div class="preview-line" id="profile-preview">變數預覽：載入中…</div>
+      </div>
 
-      <section class="card" id="sec-cls" aria-labelledby="h-cls">
-        <h2 id="h-cls"><span class="no">2</span>我的檔號</h2>
-        <p class="hint"><b>第一個是簽辦預設檔號</b>，可用「↑／↓」調整順序，簽辦時也能再切換。忘記自己常用的號碼可照下方步驟馬上查到：</p>
-        <div class="tips">
-          <b>⚠️ 各校最常卡關的 1 件事：分類表看得到 ≠ 今年已立案！</b>
-          <ol>
-            <li><b>最快不踩雷查法</b>：打開自己以前<b>已經簽辦／存檔過的公文</b>，照右上角那組「<code>檔號：115/分類號/案次號</code>」填寫。</li>
-            <li><b>注意「案次號」是否補 0</b>：有的學校立案成 <code>01</code>，也有學校立案成 <code>1</code>（例如 <code>115/149/1</code>），請依貴校「案名資料維護」實際位數填寫（遇 306 未立案時外掛新版也會自動幫您互試 <code>01</code> 與 <code>1</code>）。</li>
-            <li><b>或進公文系統查</b>：點進任一件「主辦公文」→ 點右下角<b>「簽」</b>→ 按左側<b>「檔號」</b>看清單（若出現「<b>狀態碼 306 分類號未立案</b>」，代表該號今年度尚未向貴校文書／檔管人員立案，請改用其他已立案號碼）。</li>
-          </ol>
-          <div class="row-act">
-            <button class="btn sm" type="button" id="open-odis">📂 開啟桃園市公文系統查檔號</button>
-          </div>
-        </div>
-        <div class="cls-list" id="cls-list"></div>
-        <div class="row-act"><button class="btn" type="button" id="add-cls">＋ 新增檔號</button></div>
-      </section>
-
-      <section class="card" id="sec-tpl" aria-labelledby="h-tpl">
-        <h2 id="h-tpl"><span class="no">3</span>我的擬辦範本</h2>
-        <div class="tips">
-          <b>小技巧</b>
-          <ul>
-            <li>「按鈕名稱」是選單上看到的字；「填入內容」是真正寫進便簽的字。</li>
-            <li>內容可以分好幾行，公文系統會自動排成「一、二、」的項次。</li>
-            <li>寫 <code>{活動}</code>、<code>{時間}</code> 會自動從來文帶入活動名稱和時間；有好幾個場次會把日期都帶入，找不到時間就把含 <code>{時間}</code> 的那一小句拿掉，讓句子保持通順。</li>
-            <li>需要會辦時勾「要會辦」：會辦單位直接填單位名稱（例如：人事室）；會辦個人要填姓名和他所屬的單位。</li>
-          </ul>
-        </div>
-        <div class="tpl-list" id="tpl-list"></div>
+      <div class="sub-section">
+        <h3>2. 本機備份與還原（JSON）</h3>
         <div class="row-act">
-          <button class="btn" type="button" id="add-tpl">＋ 新增範本</button>
-          <button class="btn ghost" type="button" id="add-suggested">加入建議範本</button>
+          <button type="button" class="btn" id="btn-export">⬇ 匯出設定 JSON</button>
+          <button type="button" class="btn" id="btn-import">⬆ 匯入設定 JSON</button>
+          <button type="button" class="btn danger" id="btn-reset">↺ 重設為預設範例</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
         </div>
-      </section>
+      </div>
 
-      <section class="card" id="sec-io" aria-labelledby="h-io">
-        <h2 id="h-io"><span class="no">4</span>快速套用、備份與分享（選用）</h2>
-        <p class="hint">各組組長可點下方一鍵套用對應職稱與常用擬辦範本（保留貴校校網網址）；也能「匯出設定檔」分享給同校同事或換電腦一鍵匯入。</p>
-        <div class="row-act">
-          <button class="btn" type="button" id="apply-chief" hidden>⚡ 一鍵套用資訊組長範例</button>
-          <button class="btn" type="button" data-role-preset="teaching">📚 教學組長範例</button>
-          <button class="btn" type="button" data-role-preset="student">🛡 生教組長範例</button>
-          <button class="btn" type="button" data-role-preset="general">🏢 事務組長範例</button>
-          <button class="btn" type="button" data-role-preset="counseling">💛 輔導組長範例</button>
-        </div>
-        <div class="row-act" aria-label="各處室主任一鍵範例">
-          <button class="btn ghost" type="button" data-director-preset="acad_dir">🎓 教務主任</button>
-          <button class="btn ghost" type="button" data-director-preset="stud_dir">🧭 學務主任</button>
-          <button class="btn ghost" type="button" data-director-preset="gen_dir">🏗 總務主任</button>
-          <button class="btn ghost" type="button" data-director-preset="coun_dir">🌱 輔導主任</button>
-          <button class="btn ghost" type="button" data-director-preset="hr_dir">📋 人事主任</button>
-          <button class="btn ghost" type="button" data-director-preset="acct_dir">💰 會計主任</button>
-        </div>
-        <div class="row-act">
-          <button class="btn" type="button" id="export">⬇ 匯出設定檔</button>
-          <button class="btn" type="button" id="import">⬆ 匯入設定檔</button>
-          <button class="btn ghost" type="button" id="copy-share">📋 複製校內同事安裝步驟</button>
-          <label class="opt-chk" style="gap:6px;align-items:center;font-size:var(--fs-xs)"><input type="checkbox" id="export-with-groups"><span>匯出含我的轉寄群組信箱（分享同事建議取消）</span></label>
-          <input type="file" id="import-file" accept="application/json,.json" hidden>
-        </div>
-        <div class="opt-box">
-          <b>常用轉寄 Email 收件人群組（選填）</b>
-          <p class="hint" style="margin:0">存在本機瀏覽器，按公文「✉ 轉寄」時可一鍵把整組信箱帶入 Gmail 收件人（多組信箱用逗號 <code>,</code> 分隔）。</p>
-          <div class="emgrp-list" id="emgrp-list"></div>
-          <div class="row-act"><button class="btn sm" type="button" id="add-emgrp">＋ 新增收件人群組</button></div>
-        </div>
-      </section>
-
-      <section class="card fb-card" id="sec-feedback" aria-labelledby="h-fb">
-        <h2 id="h-fb"><span class="no">5</span>使用回饋與許願池</h2>
-        <p class="hint" style="margin:0 0 10px">使用上有卡關、發現某校公文格式對不上，或是有超想要的新功能？歡迎直接到 <b>阿凱老師教育科技創新專區・許願池</b> 留言回饋，讓全桃園的組長與主任一起越用越順～</p>
-        <div class="row-act">
-          <a class="video-btn" id="fb-video-link" href="https://youtu.be/HjLUcOu5ylQ" target="_blank" rel="noopener noreferrer">▶ 觀看使用教學影片</a>
-          <a class="btn pri" id="fb-wish-link" href="https://cagoooo.github.io/Akai/wish/" target="_blank" rel="noopener noreferrer">💬 前往許願池／填寫回饋</a>
-          <button class="btn" type="button" id="copy-feedback-tpl">📋 複製回報小模板（含版本號）</button>
-          <button class="btn" type="button" id="copy-store-url">🔗 複製商店安裝網址</button>
-          <a class="btn ghost" id="fb-home-link" href="https://cagoooo.github.io/Akai/" target="_blank" rel="noopener noreferrer">🏠 阿凱老師教育科技創新專區</a>
-        </div>
-        <p class="hint" style="margin:8px 0 0">溫馨提醒：回報時請勿貼上機密公文內容、學生或同仁真實全名，只需描述操作畫面與錯誤訊息即可。</p>
-      </section>
-    </div>
-
-    <aside class="side" aria-label="設定進度與預覽">
-      <section class="card">
-        <h2 style="font-size:var(--fs-md)">完成度</h2>
-        <ul class="check" id="check">
-          <li data-k="me">填好職稱</li>
-          <li data-k="cls">至少一個檔號</li>
-          <li data-k="tpl">至少一個擬辦範本</li>
-          <li data-k="url">貴校校網網址（送校網用・選填）</li>
-        </ul>
-        <div class="co-warn" id="co-warn-box" hidden role="status">
-          <span id="co-warn-text"></span>
-          <button class="btn sm" type="button" id="co-warn-jump">👉 帶我去修改那一格</button>
-        </div>
-      </section>
-      <section class="card" id="sec-stats">
-        <h2 style="font-size:var(--fs-md)">⏱ 本月省時小統計</h2>
-        <div class="stat-grid">
-          <div class="stat-cell"><b id="st-sign">0</b>簽辦</div>
-          <div class="stat-cell"><b id="st-archive">0</b>歸檔</div>
-          <div class="stat-cell"><b id="st-post">0</b>送校網</div>
-          <div class="stat-cell"><b id="st-email">0</b>轉寄／存檔</div>
-        </div>
-        <p class="stat-sum" id="st-min">本月還沒開始累積，開工後自動幫你計算～</p>
-        <div class="row-act" style="justify-content:center;margin-top:8px">
-          <button class="btn sm" type="button" id="st-copy">📋 複製小報告</button>
-          <button class="btn sm ghost" type="button" id="st-reset">↺ 歸零</button>
-        </div>
-        <p class="stat-note">資料僅存本機瀏覽器，絕不上傳雲端</p>
-      </section>
-      <section class="card preview">
-        <h2>公文系統上會看到</h2>
-        <p class="hint">按清單上咖啡色「✍ 簽辦」跳出的選單：</p>
-        <div class="gw-signmenu" id="preview" aria-hidden="true"></div>
-      </section>
-    </aside>
-  </div>
-</main>
-
-<div class="savebar" id="savebar" role="region" aria-label="儲存">
-  <div class="wrap">
-    <p class="msg" id="msg" role="status" aria-live="polite">改完記得儲存。</p>
-    <button class="btn go-odis" type="button" id="go-odis-after-save" hidden>🚀 前往桃園市公文系統開工</button>
-    <button class="btn ghost" type="button" id="reload">↺ 放棄修改</button>
-    <button class="btn pri" type="button" id="save">💾 儲存並套用</button>
-  </div>
-</div>
-
-<footer class="foot">
-  <div class="wrap">
-    <p class="site-credit">Made with <span aria-label="愛心">❤️</span> by <a href="https://cagoooo.github.io/Akai/" target="_blank" rel="noopener noreferrer" class="site-credit__author">阿凱老師</a>・桃園市龍潭區石門國民小學</p>
-    <p class="ver" id="ver">公文自動填入</p>
-  </div>
-</footer>
-<div class="help-back" id="help-modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
-  <div class="help-card">
-    <div class="help-head">
-      <h2 id="help-title">❓ 幫助・常見問題與更新亮點</h2>
-      <button type="button" id="help-close" aria-label="關閉幫助視窗">關閉 ✕</button>
-    </div>
-    <div class="help-body">
-      <div class="help-whatsnew">
-        <h3 style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
-          <span>🎉 本版最新升級亮點<span id="help-ver"></span></span>
-          <button class="btn sm" type="button" id="env-check-btn">🩺 一鍵環境檢查</button>
-        </h3>
-        <div id="env-check-result" hidden style="margin:6px 0 10px;padding:8px 11px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:var(--fs-xs);white-space:pre-line"></div>
-        <ul>
-          <li><b>窄螢幕「⋯ 精簡模式」</b>：公文清單上方可一鍵切換精簡，把次常用按鈕收進 <code>⋯</code> 小選單，表格不再被撐高</li>
-          <li><b>更新後一鍵重整卡片</b>：分頁開一整天遇到外掛自動升版，直接按黃卡上的「立即重整」就能繼續用，不再冒英文錯</li>
-          <li><b>常用轉寄群組 ＋ 複製無障礙 HTML</b>：轉寄視窗可一鍵套用常用收件人群組，還能直接複製 AA/AAA 無障礙 HTML 貼去其他平台</li>
-          <li><b>純本機本月省時統計</b>：自動統計本月處理的簽辦／歸檔／送校網／轉寄件數與預估省下時間，只存自己電腦裡</li>
-          <li><b>決行「批次一鍵歸檔」＋ PDF 附件首頁標題辨識</b>：自動核對主管批示（<code>如擬</code> 綠標）且預設全不勾選，安全又省時</li>
+      <div class="sub-section">
+        <h3>3. 最保守安全護欄（強制啟用）</h3>
+        <ul class="guard-list">
+          <li><strong>純本機運行</strong>：所有範本與設定僅存於此電腦之 <code>chrome.storage.local</code>，零外部連線、零外部 AI。</li>
+          <li><strong>網域嚴格鎖定</strong>：僅於 <code>https://edoc.tnpd.gov.tw/*</code> 啟用，不讀取其他網頁。</li>
+          <li><strong>不碰自然人憑證 PIN 碼</strong>：偵測到密碼或憑證輸入框立即中止。</li>
+          <li><strong>最終決定權留給承辦人</strong>：絕不自動取公文號、不上傳陳核、不直接送印或送出展期，皆停在最後確定鈕前以紅框提示。</li>
         </ul>
       </div>
-      <details class="qa" open>
-        <summary>出現「狀態碼 306 分類號未立案」怎麼辦？</summary>
-        <p>分類表裡看得到號碼，不代表貴校今年已經立案～最準的做法是打開以前成功辦過的公文，照右上角「<code>檔號：115/分類號/案次號</code>」設定，或直接在公文系統「檔號設定」點選後按頂端的綠色「<b>存進我的設定</b>」鈕。</p>
-      </details>
-      <details class="qa">
-        <summary>案次號填 <code>01</code> 跟 <code>1</code> 會有差別嗎？</summary>
-        <p>會的！桃園各校檔管立案格式不同，有的學校建 <code>01</code>、有的建單數字 <code>1</code>。外掛遇 306 未立案時會自動幫你互試一次 <code>01 ↔ 1</code>，建議平時直接照貴校案名表格式填寫最穩。</p>
-      </details>
-      <details class="qa">
-        <summary>自然人憑證 PIN 碼歸檔會不會有安全疑慮？</summary>
-        <p>完全不會！外掛<b>絕不讀取、不儲存、也不填入 PIN 碼</b>，只會確認公文系統自己有沒有已經記住密碼，有記住才送出「確定」點擊；如果還沒輸入，會立刻停下來請你親自輸入。</p>
-      </details>
-      <details class="qa">
-        <summary>決行「批次一鍵歸檔」怎麼用最安全？</summary>
-        <p>進「決行公文」清單後點上方藍色「<b>🗄 批次歸檔</b>」，彈窗會先讀主管批示（<code>如擬</code> 綠標、<code>悉／閱</code> 黃標），且<b>預設全部不勾選</b>，讓你親眼確認後才依序送出，遇憑證視窗會自動暫停。</p>
-      </details>
-      <details class="qa">
-        <summary>我們學校不是用桃園 XOOPS 校網，也能用嗎？</summary>
-        <p>可以！簽辦、歸檔、存檔、<code>Alt+Shift+E</code> 轉寄 Email 全部通用；而且轉寄視窗內建「<b>&lt;/&gt; 複製無障礙 HTML</b>」，可以直接貼到 Google Sites 或其他公告系統，免填校網網址。</p>
-      </details>
-      <details class="qa">
-        <summary>公文分頁放了一整天沒關，突然點按鈕沒反應怎麼辦？</summary>
-        <p>這通常是 Chrome 背景剛幫你自動更新完新版外掛。新版會跳出黃底「<b>立即重新整理</b>」按鈕，按一下重新載入分頁就能立刻用上最新版！</p>
-      </details>
-      <div class="help-fb">
-        <span>💬 <b>想看示範影片、找不到解答，或想許願新功能？</b></span>
-        <span style="display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center">
-          <a class="video-btn sm" id="help-video-link" href="https://youtu.be/HjLUcOu5ylQ" target="_blank" rel="noopener noreferrer">▶ 教學影片</a>
-          <a class="btn sm pri" id="help-wish-link" href="https://cagoooo.github.io/Akai/wish/" target="_blank" rel="noopener noreferrer">前往許願池 →</a>
-        </span>
-      </div>
-    </div>
-  </div>
+    </section>
+  </main>
 </div>
-<div class="tut-overlay" id="tut-overlay" role="dialog" aria-modal="true" aria-labelledby="tut-title">
-  <div class="tut-spotlight" id="tut-spotlight"></div>
-  <div class="tut-card" id="tut-card">
-    <span class="tut-tag" id="tut-tag">步驟 1 / 5</span>
-    <h3 id="tut-title"></h3>
-    <p id="tut-desc"></p>
-    <div class="tut-video-row">
-      <a class="video-btn sm" id="tut-video-link" href="https://youtu.be/HjLUcOu5ylQ" target="_blank" rel="noopener noreferrer">▶ 看 5 步驟使用教學影片（YouTube）</a>
-    </div>
-    <div class="tut-nav">
-      <div class="tut-dots" id="tut-dots"></div>
-      <button class="btn sm ghost" type="button" id="tut-skip">跳過</button>
-      <button class="btn sm" type="button" id="tut-prev">← 上一步</button>
-      <button class="btn sm pri" type="button" id="tut-next">下一步 →</button>
-    </div>
-  </div>
-</div>
+
 <script src="edition.js"></script>
 <script src="sign-templates.js"></script>
 <script src="options.js"></script>
