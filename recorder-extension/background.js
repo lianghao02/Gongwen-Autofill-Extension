@@ -209,8 +209,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         const state = await getState();
-        const tab = await chrome.tabs.get(targetTabId);
-        if (!state.recording || !GW_REC_SANITIZER.matchesAllowlist(new URL(tab.url).hostname, state.allowlist)) {
+        let url;
+        try {
+          const tab = await chrome.tabs.get(targetTabId);
+          if (tab?.url) url = new URL(tab.url);
+        } catch { /* 分頁已關閉或網址無法解析 */ }
+        if (!url || !['http:', 'https:'].includes(url.protocol)) {
+          sendResponse({ ok: false, error: '請切換到 HTTP 或 HTTPS 公文網頁後再掃描' });
+          return;
+        }
+        if (!state.recording || !GW_REC_SANITIZER.matchesAllowlist(url.hostname, state.allowlist)) {
           sendResponse({ ok: false, error: '請先在白名單分頁開始側錄' });
           return;
         }

@@ -90,11 +90,11 @@
       visited.add(d);
       try {
         const title = String(d.title || '');
-        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(title)) {
+        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄中止自動填入，請人工親自操作。';
         }
         const modalTitles = [...(d.querySelectorAll ? d.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title') : [])];
-        if (modalTitles.some((t) => isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(String(t.textContent || '')))) {
+        if (modalTitles.some((t) => isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(String(t.textContent || '')))) {
           return '偵測到憑證簽章對話窗，已依安全護欄中止自動填入，請人工親自操作。';
         }
         const pw = [...(d.querySelectorAll ? d.querySelectorAll('input[type="password"]') : [])].find((el) => isVisible(el));
@@ -276,16 +276,18 @@
     return findAll();
   }
 
+  class IncompletePlanError extends Error {}
+
   async function fillPlanWorkItem(doc, descText, startRoc, endRoc, opts = null) {
     assertNotAborted(opts);
     const pinErr1 = hasPinGuard(doc);
     if (pinErr1) throw new Error(pinErr1);
 
-    const gridEl = doc.getElementById('PlanWorkItemGrid');
     const win = doc.defaultView || (IS_BROWSER ? window : null);
     const $ = win && (win.jQuery || win.$);
     const startDate = parseRocSlashToDate(startRoc);
     const endDate = parseRocSlashToDate(endRoc);
+    if (!descText.trim() || !startDate || !endDate) throw new IncompletePlanError();
 
     const addBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-default')
       || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /新增預定工作事項/.test(a.textContent || ''));
@@ -299,46 +301,33 @@
     const pinErr2 = hasPinGuard(doc);
     if (pinErr2) throw new Error(pinErr2);
 
-    if (addBtn || descInp || startInp || endInp) {
+    if (descInp || startInp || endInp) {
+      // 部分渲染時不能再新增 Grid 資料列，避免重複或儲存半筆。
       if (![descInp, startInp, endInp].every(el => el && !el.disabled && el.type !== 'password')) {
-        throw new Error('預定工作事項欄位不齊，已停止儲存，請人工核對說明、起日和迄日。');
+        throw new IncompletePlanError();
       }
       setFieldValue(descInp, descText);
       setDatePickerValue(startInp, startRoc, startDate, $);
       setDatePickerValue(endInp, endRoc, endDate, $);
-      await sleep(160);
-      assertNotAborted(opts);
-      const pinErr3 = hasPinGuard(doc);
-      if (pinErr3) throw new Error(pinErr3);
-      const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
-        || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
-      if (saveBtn) saveBtn.click();
-      return true;
+    } else {
+      const gridEl = doc.getElementById('PlanWorkItemGrid');
+      const source = gridEl && $ && $(gridEl)?.data?.('kendoGrid')?.dataSource;
+      if (typeof source?.add !== 'function') throw new IncompletePlanError();
+      const fields = source.options?.schema?.model?.fields || {};
+      source.add({
+        PlanWorkItemDesc: descText,
+        PlanWorkDateTimeStart: fields.PlanWorkDateTimeStart?.type === 'date' ? startDate : startRoc,
+        PlanWorkDateTimeEnd: fields.PlanWorkDateTimeEnd?.type === 'date' ? endDate : endRoc,
+      });
     }
 
-    if (gridEl && $ && typeof $(gridEl).data === 'function') {
-      const grid = $(gridEl).data('kendoGrid');
-      if (grid && grid.dataSource && typeof grid.dataSource.add === 'function') {
-        const fields = (grid.dataSource.options && grid.dataSource.options.schema && grid.dataSource.options.schema.model && grid.dataSource.options.schema.model.fields) || {};
-        const startIsDate = fields.PlanWorkDateTimeStart && fields.PlanWorkDateTimeStart.type === 'date';
-        const endIsDate = fields.PlanWorkDateTimeEnd && fields.PlanWorkDateTimeEnd.type === 'date';
-        grid.dataSource.add({
-          PlanWorkItemDesc: descText,
-          PlanWorkDateTimeStart: startIsDate ? (startDate || startRoc) : startRoc,
-          PlanWorkDateTimeEnd: endIsDate ? (endDate || endRoc) : endRoc,
-        });
-        await sleep(160);
-        assertNotAborted(opts);
-        const guard = hasPinGuard(doc);
-        if (guard) throw new Error(guard);
-        const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
-          || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
-        if (saveBtn) saveBtn.click();
-        return true;
-      }
-    }
-
-    return false;
+    await sleep(160);
+    assertNotAborted(opts);
+    const guard = hasPinGuard(doc);
+    if (guard) throw new Error(guard);
+    const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
+      || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
+    if (saveBtn) saveBtn.click();
   }
 
   const VALID_REASON_RE = /^Reasons([1-6]|Z)$/;
@@ -438,17 +427,24 @@
     const workDesc = workTpl.replace(/\{主旨\}/g, subjectVal || reasonText || '辦理本案相關作業');
     const endRoc = String((deadlineEl && deadlineEl.value) || '').trim() || computeTargetDate(customDays || 30, now).rocSlash;
 
-    if (workDesc) {
-      const workOk = await fillPlanWorkItem(doc, workDesc, todayRoc, endRoc, opts);
-      if (workOk) filled.push(`預定工作事項（${todayRoc}～${endRoc}）`);
+    let warning = '';
+    try {
+      await fillPlanWorkItem(doc, workDesc, todayRoc, endRoc, opts);
+      filled.push(`預定工作事項（${todayRoc}～${endRoc}）`);
+    } catch (err) {
+      if (!(err instanceof IncompletePlanError)) throw err;
+      warning = (filled.length ? '基本欄位已填入，但' : '') + '預定工作事項欄位不齊已停手，請人工補填與核對';
     }
+    assertNotAborted(opts);
+    const finalGuard = hasPinGuard(doc);
+    if (finalGuard) throw new Error(finalGuard);
 
     // 🔒 最保守護欄：絕不自動點擊 #ApplyProjectControl（申請），改以紅框高亮停手！
     if (applyBtn) {
       highlightGuard(
         doc,
         applyBtn,
-        '🔒 專案管制申請欄位與預定工作事項已填入完成，請目視核對日期與原因無誤後，親自按紅框「申請」。'
+        warning || '🔒 專案管制申請欄位與預定工作事項已填入完成，請目視核對日期與原因無誤後，親自按紅框「申請」。'
       );
     }
 
@@ -458,7 +454,8 @@
       autoSubmitted: false,
       endRoc,
       filled,
-      error: filled.length ? '' : '未找到可寫入的專案管制申請欄位',
+      warning,
+      error: filled.length ? '' : (warning || '未找到可寫入的專案管制申請欄位'),
     };
   }
 

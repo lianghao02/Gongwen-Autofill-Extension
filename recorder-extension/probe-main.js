@@ -111,9 +111,11 @@
           const valField = (ddl.options && ddl.options.dataValueField) || 'value';
           const textField = (ddl.options && ddl.options.dataTextField) || 'text';
           const rawItems = (ddl.dataSource && typeof ddl.dataSource.data === 'function')
-            ? Array.from(ddl.dataSource.data() || [])
+            ? (ddl.dataSource.data() || [])
             : [];
-          const items = (el.id === 'DecisionType' ? rawItems.slice(0, 40) : []).map((it) => {
+          // 只保留系統代碼選單，與 ISOLATED world 的 isSystemCodeSelect 一致。
+          const allowed = /DecisionType|^ApplyMonitorItem$/i.test(el.id || '');
+          const items = (allowed ? Array.prototype.slice.call(rawItems, 0, 40) : []).map((it) => {
             if (it && typeof it === 'object') {
               return {
                 value: safeShortText(it[valField], 24),

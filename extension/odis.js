@@ -580,7 +580,9 @@
       setStatus('⏳ 正在填入專案管制申請表單與預定工作事項…', false);
       try {
         const res = await callMain('GW_SPEED30_EXT_FILL', payload);
-        if (res.ok) {
+        if (res.warning) {
+          setStatus(`⚠ ${res.warning}`, true);
+        } else if (res.ok) {
           setStatus(`✓ 已填入：${(res.filled || []).join('、')}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false);
         } else {
           setStatus(`⚠ ${res.error}`, true);

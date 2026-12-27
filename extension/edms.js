@@ -165,6 +165,7 @@
         border-radius: 8px; padding: 5px 6px; font-size: 12px; font-weight: 700;
         box-shadow: 0 2px 0 #1e293b;
       }
+      [data-create] { width: 100%; margin-bottom: 6px; }
       .btn-sm:hover { background: #f3ecd9; }
       .btn-sm:active { transform: translateY(1.5px); box-shadow: none; }
 
@@ -246,7 +247,7 @@
               </label>
             </div>
           </div>
-          <button type="button" class="icon-btn" data-create="sign">創簽稿・搜尋樣板</button>
+          <button type="button" class="btn-sm" data-create="sign">創簽稿・搜尋樣板</button>
           <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 一鍵寫入「簽」（不自動上傳）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製簽內文</button>
@@ -291,7 +292,7 @@
               </label>
             </div>
           </div>
-          <button type="button" class="icon-btn" data-create="letter">創簽稿・搜尋樣板</button>
+          <button type="button" class="btn-sm" data-create="letter">創簽稿・搜尋樣板</button>
           <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 一鍵寫入「函」（不自動上傳）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製函內文</button>

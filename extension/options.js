@@ -172,7 +172,7 @@
       pill.dataset.tplId = item.id;
       const idxSpan = document.createElement('span');
       idxSpan.className = 'tpl-pill-idx';
-      idxSpan.textContent = `#${pos + 1}`;
+      idxSpan.textContent = `${item.isDefault ? '★ ' : ''}#${pos + 1}`;
       const nameSpan = document.createElement('span');
       nameSpan.className = 'tpl-pill-name';
       nameSpan.textContent = item.label || '未命名範本';
@@ -279,6 +279,7 @@
     defaultBox.checked = tpl.isDefault;
     defaultBox.addEventListener('change', () => {
       for (const index of groupIndices) all[index].isDefault = defaultBox.checked && index === activeGlobalIdx;
+      renderGroup(tabsEl, container, docKind);
       markDirty();
     });
     const nameLabelEl = card.querySelector('.editor-name');

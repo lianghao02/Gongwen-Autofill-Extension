@@ -205,6 +205,15 @@
     return out;
   }
 
+  // MAIN world 的 probe-main.js 也在讀取選項前套用相同規則。
+  function isDecisionSelect(id) {
+    return /DecisionType/i.test(id || '');
+  }
+
+  function isSystemCodeSelect(id) {
+    return isDecisionSelect(id) || /^ApplyMonitorItem$/i.test(id || '');
+  }
+
   function captureHints(events) {
     const snaps = events.filter(e => e.kind === 'snapshot');
     const hasGrid = e => e.kendoSchemas?.grids?.some(g => g.columns?.length || g.dataItemKeys?.length)
@@ -215,8 +224,8 @@
         && /簽|函|來文|編輯/.test(e.element?.labelHint || ''))],
       ['創簽稿視窗', snaps.some(e => hasField(e, 'rDesc_Inp') || /files_dlg_newprj\.htm$/i.test(e.frame?.url?.pathname))],
       ['歸檔清單', snaps.some(e => e.tag?.startsWith('歸檔：') && hasGrid(e))],
-      ['決行選項', snaps.some(e => e.kendoSchemas?.dropDowns?.some(d => d.id === 'DecisionType' && d.items?.length)
-        || e.fields?.some(f => f.id === 'DecisionType' && f.inputState?.options?.length))],
+      ['決行選項', snaps.some(e => e.kendoSchemas?.dropDowns?.some(d => isDecisionSelect(d.id) && d.items?.length)
+        || e.fields?.some(f => isDecisionSelect(f.id) && f.inputState?.options?.length))],
       ['管制表單', snaps.some(e => hasField(e, 'ApplyDescription') || hasField(e, 'ApplyMonitorItem'))],
       ['主辦清單', snaps.some(e => e.tag?.startsWith('批次簽文：') && hasGrid(e))],
       ['文號鍵名', snaps.some(e => e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber'))],
@@ -224,6 +233,7 @@
   }
 
   const api = {
+    isSystemCodeSelect,
     captureHints,
     sanitizeUrl,
     sanitizeIdentifier,

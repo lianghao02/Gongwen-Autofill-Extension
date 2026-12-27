@@ -57,7 +57,7 @@
   // 安全護欄：若目前畫面有可見密碼欄或自然人憑證 PIN 視窗，暫停記錄敏感互動
   function hasVisiblePinOrPassword() {
     try {
-      if (/PIN\s*碼|自然人憑證|憑證密碼|讀卡機/i.test(document.title)) return true;
+      if (/PIN\s*碼|自然人憑證|憑證密碼|讀卡機|HiPKI/i.test(document.title)) return true;
       const pws = document.querySelectorAll('input[type="password"]');
       for (const el of pws) {
         if (isVisible(el)) return true;
@@ -166,9 +166,12 @@
     return parts.join(' > ');
   }
 
+  const PRIVATE_ROW = '.k-grid-content, tbody tr.k-master-row, tr[data-uid], [role="option"], .k-list-item, .k-list-container';
+  const NAV_CONTROLS = 'span.Menu, div.Menu, #elmDocMenu div, #elmSwitchMode div, [role="button"], [role="tab"], [role="menuitem"], [role="treeitem"], [onclick], [data-speed-id]';
+
   function findLabelHint(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.closest('.k-grid-content, tbody tr.k-master-row, tr[data-uid], [role="option"], .k-list-item, .k-list-container')) return '';
+    if (el.closest(PRIVATE_ROW) || el.isContentEditable) return '';
     const candidates = [];
 
     const aria = el.getAttribute('aria-label');
@@ -195,8 +198,12 @@
     }
 
     const tag = el.tagName.toLowerCase();
-    // 避開 Kendo 資料列內的動態主旨連結，只取按鈕／頁籤／標籤文字
-    if (tag === 'button' || tag === 'a' || tag === 'th' || tag === 'label' || el.matches('[role="tab"]')) {
+    // 不擷取整個容器的表單值、資料列或選項。無互動屬性的 div 只認已知導航短詞。
+    const isNav = el.matches(NAV_CONTROLS) || (tag === 'div' && !el.childElementCount
+      && /^(簽|函|函稿|來文|編輯|文件編輯|文稿編輯|創簽稿)$/.test((el.textContent || '').trim()));
+    if ((['button', 'a', 'th', 'label'].includes(tag) || isNav)
+        && !['input', 'select', 'textarea', 'option'].includes(tag)
+        && !el.querySelector(`${PRIVATE_ROW}, select, textarea, [contenteditable]`)) {
       candidates.push(el.textContent || '');
     } else if (tag === 'input' && /^(button|submit|reset)$/i.test(el.type || '')) {
       candidates.push(el.value || '');
@@ -244,14 +251,12 @@
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName.toLowerCase();
     if (['a', 'button', 'input', 'select', 'textarea', 'label', 'option'].includes(tag)) return true;
-    if (el.isContentEditable) return true;
+    if (el.isContentEditable || el.matches(NAV_CONTROLS)) return true;
     const role = (el.getAttribute('role') || '').toLowerCase();
     if (['button', 'tab', 'menuitem', 'option', 'checkbox', 'radio', 'combobox', 'listbox', 'link', 'treeitem'].includes(role)) return true;
     if (
-      el.hasAttribute('onclick') ||
       el.hasAttribute('data-role') ||
       el.hasAttribute('data-bind') ||
-      el.hasAttribute('data-speed-id') ||
       el.hasAttribute('data-speed-control')
     ) return true;
     const cls = getClassString(el);
@@ -330,7 +335,7 @@
     if (isPassword) {
       desc.inputState = { kind: 'password', redacted: true };
     } else if (['input', 'select', 'textarea'].includes(tag) || el.isContentEditable) {
-      const selectOpts = tag === 'select' && el.id === 'DecisionType' && el.options
+      const selectOpts = tag === 'select' && S.isSystemCodeSelect(el.id) && el.options
         ? [...el.options].slice(0, 40).map((o) => ({ value: o.value, label: o.textContent || '' }))
         : undefined;
       desc.inputState = S.classifyInputState({
@@ -472,7 +477,7 @@
 
     const buttons = [];
     const btnNodes = document.querySelectorAll(
-      'button, input[type="button"], input[type="submit"], a[onclick], a[data-speed-id], a[data-speed-control], a.k-button, a.btn, [data-speed-id], [role="button"], [role="tab"]'
+      `button, input[type="button"], input[type="submit"], a[data-speed-control], a.k-button, a.btn, ${NAV_CONTROLS}`
     );
     const seenBtn = new Set();
     for (const el of btnNodes) {
@@ -583,7 +588,12 @@
         chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { activeTag: sel.value } }, () => { void chrome.runtime.lastError; });
       });
       barEl.querySelector('button[data-act="snap"]').addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_TRIGGER_SNAPSHOT', tag: sel.value }, () => { void chrome.runtime.lastError; });
+        const failure = '掃描失敗，請重新整理公文分頁後再試。';
+        try {
+          chrome.runtime.sendMessage({ type: 'GW_REC_TRIGGER_SNAPSHOT', tag: sel.value }, res => {
+            if (chrome.runtime.lastError || !res?.ok) showNotice(res?.error || failure);
+          });
+        } catch { showNotice(failure); }
       });
       barEl.querySelector('button[data-act="stop"]').addEventListener('click', () => {
         chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { recording: false } }, res => {

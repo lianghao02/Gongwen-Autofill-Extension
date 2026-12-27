@@ -189,11 +189,152 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(create.clicks, 1);
     assert.strictEqual(ok.clicks, 0);
   }
+  // 單欄訊息的兩段輪詢都要在收到 ABORT 後退出，不等待原本的 4–5 秒。
   {
-    const desc = makeEl('input', { id: 'PlanWorkItemDesc' });
-    const form = makeDoc([desc, makeEl('textarea', { id: 'ApplyDescription' })]);
-    await assert.rejects(speed30.fillExtensionModal({ reason: '測試' }, form), /欄位不齊/);
-    assert.strictEqual(desc.value, '');
+    const win = makeFrame('/EIC', makeDoc([]));
+    win.location.origin = 'https://fixture.test';
+    let receive;
+    let reply;
+    win.addEventListener = (type, fn) => { if (type === 'message') receive = fn; };
+    win.postMessage = msg => { if (msg.type === 'GW_DOCNET_RES') reply = msg; };
+    require('node:vm').runInNewContext(fs.readFileSync(path.join(extDir, 'edms-main.js'), 'utf8'),
+      { window: win, document: win.document, setTimeout });
+    const send = data => receive({ source: win, origin: win.location.origin, data });
+    const form = makeDoc([makeEl('span', { name: 'label', text: '受文者' })]);
+    const blank = makeDoc([]);
+    for (const [reqId, child] of [
+      ['opening', makeFrame('/file_system/docnet/frame/DocForm.htm', form)],
+      ['loading', makeFrame('/file_system/docnet/instance/acceptersx.htm', blank)],
+    ]) {
+      win.frames = [child];
+      const start = Date.now();
+      const task = send({ type: 'GW_DOCNET_REQ_FILL_FIELD', reqId,
+        payload: { field: 'recipients', job: { recipientsTo: '測試' } } });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await send({ type: 'GW_DOCNET_REQ_ABORT', reqId });
+      await task;
+      assert.strictEqual(reply.reqId, reqId);
+      assert.match(reply.error, /逾時或取消/);
+      assert.ok(Date.now() - start < 1500);
+    }
+    const meta = makeEl('input', { id: 'tempStorage', value: '{"EditorKeyInfo":{"DocNumber":"001"}}' });
+    win.document = makeDoc([meta]);
+    const field = makeEl('input', { id: 'SelectXObject_INPUT5' });
+    const label = makeEl('span', { name: 'label', text: '檔號', onClick() {
+      meta.value = '{"EditorKeyInfo":{"DocNumber":"002"}}';
+      win.frames.push(makeFrame('/file_system/docnet/instance/selectx.htm', makeDoc([field])));
+    } });
+    win.frames = [makeFrame('/file_system/docnet/frame/DocForm.htm', makeDoc([label]))];
+    await send({ type: 'GW_DOCNET_REQ_FILL_FIELD', reqId: 'changed',
+      payload: { field: 'fileNo', job: { keepYears: '3' } } });
+    assert.match(reply.error, /文號變更/);
+    assert.strictEqual(field.value, '');
+  }
+
+  // 預定工作事項只在沒有任何輸入欄時使用 Grid。
+  {
+    function planFixture({ addButton = false, partial = false, grid = true, onAdd } = {}) {
+      const apply = makeEl('a', { id: 'ApplyProjectControl' });
+      const reason = makeEl('textarea', { id: 'ApplyDescription' });
+      const desc = makeEl('input', { id: 'PlanWorkItemDesc' });
+      const add = makeEl('a');
+      const save = makeEl('a');
+      const rows = [];
+      const form = makeDoc([apply, reason, makeEl('input', { id: 'ApplicationDeadline', value: '116/03/01' }),
+        ...(partial ? [desc] : []), ...(grid ? [makeEl('div', { id: 'PlanWorkItemGrid' })] : [])]);
+      const query = form.querySelector.bind(form);
+      form.querySelector = sel => {
+        if (sel.includes('btn-default')) return addButton ? add : null;
+        if (sel.includes('btn-primary')) return save;
+        return query(sel);
+      };
+      const dataSource = {
+        options: { schema: { model: { fields: { PlanWorkDateTimeStart: { type: 'date' } } } } },
+        add(row) { rows.push(row); onAdd?.(form); },
+      };
+      form.defaultView.$ = () => ({ data: name => name === 'kendoGrid' ? { dataSource } : null });
+      return { form, apply, reason, desc, add, save, rows };
+    }
+    const run = f => speed30.fillExtensionModal({ reason: '測試' }, f.form);
+    const grid = planFixture({ addButton: true });
+    const ok = await run(grid);
+    assert.ok(ok.ok && !ok.warning);
+    assert.strictEqual(grid.add.clicks, 1);
+    assert.strictEqual(grid.rows.length, 1);
+    assert.strictEqual(grid.rows[0].PlanWorkItemDesc, '測試');
+    assert.ok(grid.rows[0].PlanWorkDateTimeStart instanceof Date);
+    assert.strictEqual(grid.rows[0].PlanWorkDateTimeEnd, '116/03/01');
+    assert.strictEqual(grid.save.clicks, 1);
+    assert.strictEqual(grid.apply.clicks, 0);
+
+    for (const f of [planFixture({ partial: true }), planFixture({ grid: false })]) {
+      const res = await run(f);
+      assert.ok(res.ok && res.pausedAtConfirm && !res.autoSubmitted);
+      assert.strictEqual(res.warning, '基本欄位已填入，但預定工作事項欄位不齊已停手，請人工補填與核對');
+      assert.strictEqual(f.reason.value, '測試');
+      assert.strictEqual(f.desc.value, '');
+      assert.strictEqual(f.rows.length, 0);
+      assert.strictEqual(f.save.clicks, 0);
+      assert.strictEqual(f.apply.clicks, 0);
+      assert.match(f.apply.style.outline, /#dc2626/);
+    }
+    const pin = planFixture({ onAdd(form) { form.title = 'HiPKI'; } });
+    await assert.rejects(run(pin), /憑證/);
+    assert.strictEqual(pin.save.clicks, 0);
+    assert.strictEqual(pin.apply.clicks, 0);
+  }
+
+  // 「函」與「函稿」必須核對格式，文號鎖從選稿前維持到印表機確認。
+  {
+    function previewFixture(format, hooks = {}) {
+      const no = makeEl('input', { id: 'tempStorage' });
+      const changeDoc = n => { no.value = JSON.stringify({ EditorKeyInfo: { DocNumber: n } }); };
+      changeDoc('001');
+      const ok = makeEl('input', { id: 'elmOK', type: 'button' });
+      const printer = makeFrame('/file_system/docnet/dialog/printer.htm', makeDoc([ok]));
+      const select = (id, textContent) => makeEl('select', { id, options: [{ value: '1', textContent }] });
+      const doc = select('ctlDocList', '1.函');
+      const fmt = select('ctlFormatList', format);
+      const preview = makeFrame('/file_system/docnet/dialog/preview.htm',
+        makeDoc([doc, ...(format ? [fmt] : []), select('ctlPageSelect', '1')]));
+      preview.document.body.textContent = '共 1 頁';
+      const rootWin = makeFrame('/EIC', makeDoc([no]), [preview]);
+      const change = () => changeDoc('002');
+      doc.dispatchEvent = () => hooks.onDoc?.(change);
+      fmt.dispatchEvent = () => hooks.onFormat?.(change);
+      preview.OnPrint = () => {
+        rootWin.frames.push(printer);
+        hooks.onPrint?.(change, printer.document, fmt);
+      };
+      const run = kind => docnet.preparePrint(kind, { autoPrint: true }, { rootWin });
+      return { ok, run, rootWin };
+    }
+    for (const kind of ['函', '函稿']) {
+      for (const fmt of [null, kind === '函' ? '函稿' : '函']) {
+        const f = previewFixture(fmt);
+        const res = await f.run(kind);
+        assert.strictEqual(res.pausedAtConfirm, true);
+        assert.strictEqual(res.autoClickedOk, false);
+        assert.match(res.forcedStopReason, /格式/);
+        assert.match(f.ok.style.outline, /#dc2626/);
+        assert.strictEqual(f.ok.clicks, 0);
+      }
+    }
+    for (const stage of ['onDoc', 'onFormat', 'onPrint']) {
+      const f = previewFixture('函', { [stage]: change => change() });
+      await assert.rejects(f.run('函'), /文號變更/);
+      assert.strictEqual(f.ok.clicks, 0);
+      if (stage !== 'onPrint') assert.strictEqual(f.rootWin.frames.length, 1);
+    }
+    const late = previewFixture('函', { onPrint(change) { setTimeout(change, 180); } });
+    await assert.rejects(late.run('函'), /文號變更/);
+    assert.strictEqual(late.ok.clicks, 0);
+    const pin = previewFixture('函', { onPrint(change, doc) { doc.title = 'HiPKI'; } });
+    await assert.rejects(pin.run('函'), /憑證/);
+    assert.strictEqual(pin.ok.clicks, 0);
+    const reset = previewFixture('函', { onPrint(change, doc, fmt) { fmt.selectedIndex = -1; } });
+    assert.match((await reset.run('函')).forcedStopReason, /格式/);
+    assert.strictEqual(reset.ok.clicks, 0);
   }
 
   // 4. 實測一鍵列印：避開空 #ctlDocList/#ctlFormatList、選「函稿」＋SHARP＋雙面，且絕不自動點擊 #elmOK

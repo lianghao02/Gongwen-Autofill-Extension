@@ -91,4 +91,11 @@ const S = require('../recorder-extension/sanitizer');
   assert.deepStrictEqual(S.filterClasses({ baseVal: 'k-button gw-rec-x 12345 btn-primary' }), ['k-button', 'btn-primary']);
 }
 
+for (const id of ['DecisionType', 'ddlDecisionType', 'ctl00_decisiontype_code', 'ApplyMonitorItem']) {
+  assert.strictEqual(S.isSystemCodeSelect(id), true);
+}
+for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
+  assert.strictEqual(S.isSystemCodeSelect(id), false);
+}
+
 console.log('ALL recorder-sanitizer tests passed!');

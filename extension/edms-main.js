@@ -118,7 +118,7 @@
           }
         }
         const title = String(f.doc.title || '');
-        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(title)) {
+        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄自動停止操作，請人工親自完成簽章。';
         }
       } catch (e) { /* ignore */ }
@@ -273,8 +273,9 @@
     return null;
   }
 
-  async function openDocFormDialog(labelPattern, framePathRe, framePred, rootWin, optionalField = false) {
-    assertSafeNoPin(rootWin);
+  async function openDocFormDialog(labelPattern, framePathRe, framePred, opts) {
+    const { rootWin, optionalField } = opts;
+    assertFillSafe(opts);
     const existing = findLatestFrame(framePathRe, framePred, rootWin);
     if (existing) return existing;
 
@@ -288,12 +289,12 @@
       throw new Error('本份公文沒有對應欄位（例如「簽」通常不含受文者或發文字號）');
     }
     clickSafe(lbl);
-    const dlg = await waitFor(() => findLatestFrame(framePathRe, framePred, rootWin), 5000, 120);
+    const dlg = await waitFor(() => findLatestFrame(framePathRe, framePred, rootWin), 5000, 120, opts);
+    assertFillSafe(opts);
     if (!dlg) {
       if (optionalField) return null;
       throw new Error('點擊欄位標籤後未開啟對應設定視窗，請先確認目前文稿是否支援該欄位');
     }
-    assertSafeNoPin(rootWin);
     return dlg;
   }
 
@@ -313,8 +314,7 @@
       /檔號/,
       /\/file_system\/docnet\/instance\/selectx\.htm$/i,
       (f) => !!f.doc.getElementById('SelectXObject_INPUT5'),
-      opts.rootWin,
-      !!opts.optionalField
+      opts
     );
     if (!dlg) return { skipped: true, reason: '本份公文無檔號欄' };
 
@@ -360,8 +360,7 @@
       /決行層級|分層負責/,
       /\/file_system\/docnet\/instance\/selectx\.htm$/i,
       (f) => !!f.doc.getElementById('SelectXObject_INPUT0') && !f.doc.getElementById('SelectXObject_INPUT5'),
-      opts.rootWin,
-      !!opts.optionalField
+      opts
     );
     if (!dlg) return { skipped: true, reason: '本份公文無決行層級欄' };
 
@@ -429,8 +428,7 @@
       /發文字號|發文機關|文號/,
       /\/file_system\/docnet\/instance\/corpinfo\.htm$/i,
       null,
-      opts.rootWin,
-      !!opts.optionalField
+      opts
     );
     if (!outer) return { skipped: true, reason: '本份公文無發文字號欄' };
 
@@ -450,8 +448,10 @@
         opts.rootWin
       ),
       5000,
-      120
+      120,
+      opts
     );
+    assertFillSafe(opts);
     const fallbackInner = inner || findLatestFrame(/\/file_system\/docnet\/instance\/corpinfo_relativex\.htm$/i, null, opts.rootWin);
     const targetDoc = (fallbackInner && hasCorpInputs(fallbackInner.doc))
       ? fallbackInner.doc
@@ -552,15 +552,15 @@
       /受文者|正本|副本/,
       /\/file_system\/docnet\/instance\/acceptersx\.htm$/i,
       null,
-      opts.rootWin,
-      !!opts.optionalField
+      opts
     );
     if (!dlg) return { skipped: true, reason: '本份公文無受文者欄' };
 
     assertFillSafe(opts);
     const d = dlg.doc;
     // 等待受文者視窗內部元件與初始 XML 載入完成，避免過早點擊新增觸發 cloneNode 錯誤
-    await waitFor(() => d.getElementById('elmInput') && (d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]')), 4000, 120);
+    await waitFor(() => d.getElementById('elmInput') && (d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]')), 4000, 120, opts);
+    assertFillSafe(opts);
     await sleep(250);
     assertFillSafe(opts);
 
@@ -655,8 +655,7 @@
       /^附件[：:]?$|^附件說明/,
       /\/file_system\/docnet\/instance\/(textarea|attchx)\.htm$/i,
       null,
-      opts.rootWin,
-      !!opts.optionalField
+      opts
     );
     if (!dlg) return { skipped: true, reason: '本份公文無附件說明欄' };
 
@@ -1082,7 +1081,7 @@
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
     if (!main) throw new Error('找不到 Main2.aspx 主控台框架');
     const dialogPath = /\/file_system\/docnet\/dialog\/files_dlg_newprj\.htm$/i;
-    const check = createDocumentGuard(opts);
+    const check = opts.checkDocument || createDocumentGuard(opts);
     let dlg = findLatestFrame(dialogPath, null, opts.rootWin);
     if (!dlg) {
       const buttons = [...main.doc.querySelectorAll('#elmCreateHdn input[type="button"]')]
@@ -1153,12 +1152,12 @@
 
   function locatePreviewSelects(previewDoc) {
     const allSelects = [...previewDoc.querySelectorAll('select')].filter((s) => s.options && s.options.length > 0);
-    let docSelect = null;
-    let formatSelect = null;
+    let docSelect = allSelects.find(s => s.id === 'ctlDocList') || null;
+    let formatSelect = allSelects.find(s => s.id === 'ctlFormatList') || null;
 
     // 優先依側錄實證特徵辨識（避開選項數為 0 的 #ctlDocList / #ctlFormatList）
     for (const s of allSelects) {
-      if (s.id === 'ctlPageSelect' || s.id === 'ctlScale') continue;
+      if (s === docSelect || s === formatSelect || s.id === 'ctlPageSelect' || s.id === 'ctlScale') continue;
       const texts = [...s.options].map((o) => String(o.textContent || '').trim());
       if (!docSelect && texts.some((t) => /^\d+\s*[.、]/.test(t) || /(簽|函|書函|開會通知)/.test(t)) && !texts.some((t) => t === '函稿')) {
         docSelect = s;
@@ -1170,11 +1169,11 @@
     // 備援：依側錄的 MenuVtxt 位置回退
     if (!docSelect) {
       const s1 = previewDoc.querySelector('div.MenuVtxt:nth-of-type(1) select');
-      if (s1 && s1.options && s1.options.length > 0) docSelect = s1;
+      if (s1 && s1 !== formatSelect && s1.options && s1.options.length > 0) docSelect = s1;
     }
     if (!formatSelect) {
       const s2 = previewDoc.querySelector('div.MenuVtxt:nth-of-type(2) select');
-      if (s2 && s2.options && s2.options.length > 0) formatSelect = s2;
+      if (s2 && s2 !== docSelect && s2.options && s2.options.length > 0) formatSelect = s2;
     }
 
     return { docSelect, formatSelect };
@@ -1186,8 +1185,7 @@
   }
 
   function matchFormatOption(targetKind) {
-    if (targetKind === '函稿') return (txt) => /函稿/.test(txt);
-    if (targetKind === '函') return (txt) => txt === '函' || (/函/.test(txt) && !/函稿/.test(txt));
+    if (targetKind === '函稿' || targetKind === '函') return (txt) => txt === targetKind;
     return (txt) => txt === '簽' || /簽/.test(txt);
   }
 
@@ -1196,6 +1194,7 @@
     await waitFor(() => pd.getElementById('elmOK') || pd.querySelector('input[onclick*="OnOK"]'), 3500, 100, opts);
     assertNotAborted(opts);
     await sleep(120);
+    opts.checkDocument();
 
     const printerSel = pd.getElementById('elmPrinter');
     const duplexChk = pd.getElementById('elmDuplex');
@@ -1246,13 +1245,14 @@
       forcedStopReason = '無法確認本份公文頁數以自動切換單／雙面，已安全改為紅框停手，請核對後親自按「確定」。';
     }
 
-    const shouldAutoPrint = !!(prefs && prefs.autoPrint === true) && !forcedStopReason && !!okBtn;
+    const shouldAutoPrint = prefs?.autoPrint === true && !forcedStopReason && !!okBtn;
     if (shouldAutoPrint) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      opts.checkDocument();
       await sleep(150);
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      opts.checkDocument();
+      if (opts.checkFormat) forcedStopReason = opts.checkFormat();
+    }
+    if (shouldAutoPrint && !forcedStopReason) {
       clickSafe(okBtn);
       const closed = await waitFor(
         () => !findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, (f) => f.doc === pd, opts.rootWin),
@@ -1318,9 +1318,8 @@
     };
   }
 
-  async function triggerPreviewDirectPrint(preview, rootWin, opts = null) {
-    assertSafeNoPin(rootWin);
-    assertNotAborted(opts);
+  async function triggerPreviewDirectPrint(preview, rootWin, opts) {
+    opts.checkDocument();
     const pdoc = preview.doc;
     const pwin = preview.win;
     const findPrinter = () => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, rootWin);
@@ -1340,6 +1339,7 @@
     // 2. 備援：點擊隱藏或可見的「直接列印」按鈕（input[onclick*="OnPrint()"]）
     const directPrintBtn = findDirectBtn();
     if (directPrintBtn) {
+      opts.checkDocument();
       clickSafe(directPrintBtn);
       const p2 = await waitFor(findPrinter, 2600, 120, opts);
       if (p2) return p2;
@@ -1349,8 +1349,10 @@
     const toolbarPrint = [...pdoc.querySelectorAll('span, a, div, td, input[type="button"], button')]
       .find((el) => isVisible(el) && /^列印$/.test(String(el.textContent || el.value || '').trim()));
     if (toolbarPrint) {
+      opts.checkDocument();
       clickSafe(toolbarPrint);
       await sleep(220);
+      opts.checkDocument();
       const refreshedBtn = findDirectBtn();
       if (refreshedBtn) clickSafe(refreshedBtn);
       const p3 = await waitFor(findPrinter, 2600, 120, opts);
@@ -1380,8 +1382,9 @@
   }
 
   async function preparePrint(targetKind, printPrefs = {}, opts = {}) {
-    assertSafeNoPin(opts.rootWin);
-    assertNotAborted(opts);
+    const checkDocument = createDocumentGuard(opts);
+    checkDocument();
+    opts = { ...opts, checkDocument };
     const kind = ['函', '函稿', '簽'].includes(targetKind) ? targetKind : '簽';
     const docKind = kind === '函稿' ? '函' : kind;
 
@@ -1394,8 +1397,7 @@
         || (inlinePreview && detectPreviewPageCount(inlinePreview.doc))
         || null;
       return applyPrinterPreferencesAndPrint(existingPrinter, printPrefs, `目前視窗（目標：${kind}）`, {
-        rootWin: opts.rootWin,
-        runToken: opts.runToken,
+        ...opts,
         pageCount,
         openedPreviewByUs: false,
         previewFrame: existingPreview,
@@ -1417,8 +1419,7 @@
       }
 
       await ensureEditModeForPrint(main.doc, opts);
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      checkDocument();
 
       const previewMenu = findMainMenuButton(main.doc, /^預覽$|^列印預覽$/)
         || findMainMenuButton(main.doc, /預覽/);
@@ -1442,7 +1443,7 @@
       if (!preview) {
         const printMenu = findMainMenuButton(main.doc, /^列印$/);
         if (printMenu) {
-          assertSafeNoPin(opts.rootWin);
+          checkDocument();
           clickSafe(printMenu);
           const directPrinter = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140, opts);
           if (directPrinter) {
@@ -1451,8 +1452,7 @@
               printPrefs,
               `直接列印（目標：${kind}）`,
               {
-                rootWin: opts.rootWin,
-                runToken: opts.runToken,
+                ...opts,
                 pageCount: cachedPageCount,
                 openedPreviewByUs: false,
                 forceStopReason: `未經預覽視窗核對文稿是否為「${kind}」，已安全改為紅框停手，請確認後親自按「確定」。`,
@@ -1486,6 +1486,7 @@
 
     if (docSelect && !mismatchReason) {
       const curDocTxt = docSelect.selectedIndex >= 0 ? String(docSelect.options[docSelect.selectedIndex].textContent || '').trim() : '';
+      checkDocument();
       const hitDoc = selectOptionByMatcher(docSelect, matchDocOption(docKind));
       if (hitDoc) {
         chosenDoc = hitDoc.text;
@@ -1498,8 +1499,12 @@
       }
     }
 
-    const refreshed = locatePreviewSelects(pdoc);
-    const fmtSel = refreshed.formatSelect || formatSelect;
+    // 切換文稿後系統可能重建選單，不能沿用舊節點。
+    checkDocument();
+    const fmtSel = locatePreviewSelects(pdoc).formatSelect;
+    if (!fmtSel && docKind === '函' && !mismatchReason) {
+      mismatchReason = `找不到列印格式選單，無法核對「${kind}」，已改為紅框停手。`;
+    }
     if (fmtSel && !mismatchReason) {
       const curFmtTxt = fmtSel.selectedIndex >= 0 ? String(fmtSel.options[fmtSel.selectedIndex].textContent || '').trim() : '';
       const hitFmt = selectOptionByMatcher(fmtSel, matchFormatOption(kind));
@@ -1538,8 +1543,19 @@
     await sleep(180);
     const pageCount = detectPreviewPageCount(pdoc) || ((!docChanged && !fmtChanged) ? cachedPageCount : null);
 
+    const checkFormat = () => {
+      if (docKind !== '函') return '';
+      const current = locatePreviewSelects(pdoc).formatSelect;
+      const selected = current?.options[current.selectedIndex];
+      const label = String(selected?.textContent || selected?.label || '').trim();
+      return matchFormatOption(kind)(label) ? '' : `無法確認目前列印格式為「${kind}」，已改為紅框停手。`;
+    };
+    if (!mismatchReason) mismatchReason = checkFormat();
+
     // 3. 觸發「直接列印」開啟 printer.htm（優先直接呼叫 OnPrint()，不再受下拉選單收合阻礙）
     let printer = await triggerPreviewDirectPrint(preview, opts.rootWin, opts);
+
+    checkDocument();
 
     // 3B. 若在單稿且未切換格式狀態下 preview.htm 的 OnPrint() 仍未跳出 printer.htm，關閉預覽改點頂部「列印」
     //     若曾切換文稿或格式（docChanged || fmtChanged），走頂部列印無法保證套用切換後的格式，一律強制紅框停手
@@ -1555,12 +1571,12 @@
           }
         } catch (e) { /* ignore */ }
         await sleep(220);
-        assertSafeNoPin(opts.rootWin);
+        checkDocument();
         clickSafe(printMenu);
         printer = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140, opts);
         if (printer) {
           openedPreviewByUs = false;
-          if (fmtChanged || docChanged) {
+          if (docKind === '函' || fmtChanged || docChanged) {
             mismatchReason = `預覽視窗未能直接開啟列印，改由頂部列印無法保證已套用「${kind}」格式，已安全改為紅框停手。`;
           }
         }
@@ -1571,13 +1587,14 @@
       const directPrintBtn = pdoc.querySelector('#ctlPrintTR input.ActBtn')
         || pdoc.querySelector('input[onclick*="OnPrint()"]')
         || [...pdoc.querySelectorAll('input[type="button"]')].find((b) => String(b.value || '').trim() === '直接列印');
-      highlightFinalButton(pdoc, directPrintBtn, `🔒 已切換為「${chosenDoc || kind}／${chosenFormat || kind}」，未能自動彈出印表機視窗，請點上方「列印」→「直接列印」。`);
+      highlightFinalButton(pdoc, directPrintBtn, mismatchReason || `🔒 已切換為「${chosenDoc || kind}／${chosenFormat || kind}」，未能自動彈出印表機視窗，請點上方「列印」→「直接列印」。`);
       return {
         ok: true,
         pausedAtConfirm: true,
         autoClickedOk: false,
         pageCount,
-        summary: `已切換至「${chosenDoc || kind}／${chosenFormat || kind}」（請手動點上方列印）`,
+        forcedStopReason: mismatchReason,
+        summary: mismatchReason || `已切換至「${chosenDoc || kind}／${chosenFormat || kind}」（請手動點上方列印）`,
       };
     }
 
@@ -1586,11 +1603,11 @@
       printPrefs,
       `文稿「${chosenDoc || kind}」・格式「${chosenFormat || kind}」`,
       {
-        rootWin: opts.rootWin,
-        runToken: opts.runToken,
+        ...opts,
         pageCount,
         openedPreviewByUs,
         previewFrame: preview,
+        checkFormat,
         forceStopReason: mismatchReason,
       }
     );
@@ -1950,6 +1967,8 @@
             const field = payload && payload.field;
             const job = (payload && payload.job) || {};
             const singleOpts = { rootWin: window, stopOnDialog: true, runToken };
+            singleOpts.checkDocument = createDocumentGuard(singleOpts);
+            singleOpts.checkDocument();
             if (field === 'fileNo') result = await fillFileNo(job, singleOpts);
             else if (field === 'level') result = await fillLevel(job, singleOpts);
             else if (field === 'docNo') result = await fillDocNo(job, singleOpts);
