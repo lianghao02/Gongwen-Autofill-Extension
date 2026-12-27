@@ -202,6 +202,40 @@
     return '1 頁單面，2 頁以上雙面';
   }
 
+  const VALID_BATCH_MODES = ['semi-auto', 'step'];
+  const VALID_BATCH_ERRORS = ['pause', 'stop'];
+  const VALID_BATCH_PRINT_TARGETS = ['簽', '函稿', '函', '申請單'];
+
+  function normalizeBatchPrefs(b) {
+    const src = isPlainObject(b) ? b : {};
+    const defBatch = (EDITION.defaults && EDITION.defaults.batchPrefs) || {};
+    const executionMode = VALID_BATCH_MODES.includes(src.executionMode)
+      ? src.executionMode
+      : (VALID_BATCH_MODES.includes(defBatch.executionMode) ? defBatch.executionMode : 'semi-auto');
+    const onError = VALID_BATCH_ERRORS.includes(src.onError)
+      ? src.onError
+      : (VALID_BATCH_ERRORS.includes(defBatch.onError) ? defBatch.onError : 'pause');
+    const defaultPrintTarget = VALID_BATCH_PRINT_TARGETS.includes(src.defaultPrintTarget)
+      ? src.defaultPrintTarget
+      : (VALID_BATCH_PRINT_TARGETS.includes(defBatch.defaultPrintTarget) ? defBatch.defaultPrintTarget : '函稿');
+    return {
+      executionMode,
+      autoFillDoc: typeof src.autoFillDoc === 'boolean' ? src.autoFillDoc : (defBatch.autoFillDoc !== false),
+      confirmBeforeBatchPrint: typeof src.confirmBeforeBatchPrint === 'boolean'
+        ? src.confirmBeforeBatchPrint
+        : (defBatch.confirmBeforeBatchPrint !== false),
+      onError,
+      defaultPrintTarget,
+      // 強制鎖定之安全護欄，任何匯入或修改皆不可覆寫
+      defaultSelectAll: false,
+      verifyDocNumber: true,
+      autoUploadSubmit: false,
+      autoSubmitProjectControl: false,
+      autoSubmitArchive: false,
+      stopOnPin: true,
+    };
+  }
+
   function normalizeConfig(raw) {
     const def = isPlainObject(EDITION.defaults) ? EDITION.defaults : {};
     const src = isPlainObject(raw) ? raw : {};
@@ -232,6 +266,7 @@
         : (templates.length ? templates : deduplicateTemplates((def.templates || []).map((t, i) => normalizeTemplate(t, i)))),
       printPrefs: normalizePrintPrefs(src.printPrefs || def.printPrefs),
       extensionPrefs: normalizeExtensionPrefs(src.extensionPrefs || def.extensionPrefs),
+      batchPrefs: normalizeBatchPrefs(src.batchPrefs || def.batchPrefs),
       updatedAt: cleanStr(src.updatedAt, 40) || '',
     };
   }
@@ -244,7 +279,7 @@
     if (parsed.templates !== undefined && !hasTemplates) {
       return { ok: false, error: 'templates 必須為陣列' };
     }
-    const sectionKeys = ['printPrefs', 'extensionPrefs', 'profile', 'panelPrefs'];
+    const sectionKeys = ['printPrefs', 'extensionPrefs', 'batchPrefs', 'profile', 'panelPrefs'];
     for (const key of sectionKeys) {
       if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
         return { ok: false, error: `${key} 欄位格式必須為 JSON 物件` };
@@ -353,6 +388,7 @@
     mergePrintPrefs,
     normalizePrintPrefs,
     normalizeExtensionPrefs,
+    normalizeBatchPrefs,
     panelStyle,
     printRule,
     normalizeConfig,

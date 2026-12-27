@@ -76,6 +76,21 @@
     ],
   };
 
+  const DEFAULT_BATCH_PREFS = {
+    executionMode: 'semi-auto', // 'semi-auto' | 'step'
+    autoFillDoc: true,
+    confirmBeforeBatchPrint: true,
+    onError: 'pause', // 'pause' | 'stop'
+    defaultPrintTarget: '函稿', // '簽' | '函稿' | '函' | '申請單'
+    // 以下為鎖定安全護欄（不可透過設定解開）
+    defaultSelectAll: false,
+    verifyDocNumber: true,
+    autoUploadSubmit: false,
+    autoSubmitProjectControl: false,
+    autoSubmitArchive: false,
+    stopOnPin: true,
+  };
+
   const EDITION = {
     id: 'tnpd-speed30-docnet',
     label: 'SPEED30／DocNet 公文輔助版',
@@ -91,6 +106,7 @@
       templates: DEFAULT_TEMPLATES,
       printPrefs: DEFAULT_PRINT_PREFS,
       extensionPrefs: DEFAULT_EXTENSION_PREFS,
+      batchPrefs: DEFAULT_BATCH_PREFS,
     },
   };
 

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "公文自動填入小幫手（SPEED30／DocNet）",
   "short_name": "公文自動填入",
-  "version": "2.1.2",
-  "description": "SPEED30／DocNet 公文系統純本機輔助工具：支援多組常用範本一鍵填入（簽、函、檔號、文號、受文者、附件）、智慧頁數單雙面一鍵列印（函、函稿、簽）與專案管制申請輔助。零外部 AI、不碰自然人憑證 PIN 碼。",
+  "version": "2.2.0",
+  "description": "SPEED30／DocNet 公文系統純本機輔助工具：支援多組常用範本一鍵填入（簽、函、檔號、文號、受文者、附件）、智慧頁數單雙面一鍵列印（函、函稿、簽）、專案管制申請輔助與批次作業中心排隊架構。零外部 AI、不碰自然人憑證 PIN 碼。",
   "permissions": [
     "storage"
   ],
@@ -37,6 +37,7 @@
       "js": [
         "edition.js",
         "sign-templates.js",
+        "batch-engine.js",
         "odis.js"
       ],
       "run_at": "document_idle"
@@ -61,6 +62,7 @@
       "js": [
         "edition.js",
         "sign-templates.js",
+        "batch-engine.js",
         "edms.js"
       ],
       "run_at": "document_idle"

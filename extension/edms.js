@@ -240,6 +240,19 @@
       .panel .status { overflow-wrap: anywhere; max-height: 18vh; overflow: auto; }
       .panel :focus-visible { outline: 2px solid #176339; outline-offset: 2px; }
       .panel .foot-guard { color: #475569; font-size: .9em; }
+      .batch-bar {
+        display: none; margin-bottom: 8px; padding: 7px 9px; border-radius: 9px;
+        background: #fef9c3; border: 1.5px solid #ca8a04; color: #713f12;
+        font-size: .9em; gap: 6px;
+      }
+      .batch-bar.show { display: grid; }
+      .batch-bar-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 800; }
+      .batch-bar-act { display: flex; gap: 5px; flex-wrap: wrap; }
+      .batch-bar-act button {
+        border: 1px solid #713f12; background: #fffdf7; color: #713f12;
+        border-radius: 6px; padding: 3px 7px; font-size: .88em; font-weight: 700;
+      }
+      .batch-bar-act button.pri { background: #1f6640; color: #fff; border-color: #1e293b; }
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
@@ -253,6 +266,18 @@
             <button type="button" class="icon-btn" id="btn-options">⚙ 設定</button>
             <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">歸位</button>
             <button type="button" class="icon-btn" id="btn-close" title="收合" aria-label="收合面板">－</button>
+          </div>
+        </div>
+
+        <div class="batch-bar" id="batch-bar" role="region" aria-label="批次作業進度">
+          <div class="batch-bar-head">
+            <span id="batch-bar-title">📦 批次進行中</span>
+            <span id="batch-bar-pct">0%</span>
+          </div>
+          <div class="batch-bar-act">
+            <button type="button" class="pri" id="btn-edms-batch-done">✓ 本筆完成</button>
+            <button type="button" id="btn-edms-batch-skip">⏭ 略過</button>
+            <button type="button" id="btn-edms-batch-pause">⏸ 暫停</button>
           </div>
         </div>
 
@@ -1139,6 +1164,90 @@
     }
   });
 
+  // ---------- 跨分頁批次進度條（有進行中佇列時才顯示，不干擾日常單筆作業） ----------
+  const batchApi = globalThis.GW_BATCH;
+  const batchBar = $('#batch-bar');
+  const batchBarTitle = $('#batch-bar-title');
+  const batchBarPct = $('#batch-bar-pct');
+  const btnEdmsBatchDone = $('#btn-edms-batch-done');
+  const btnEdmsBatchSkip = $('#btn-edms-batch-skip');
+  const btnEdmsBatchPause = $('#btn-edms-batch-pause');
+
+  let refreshBatchBar = async () => {};
+  if (batchApi && batchBar) {
+    const queueStore = batchApi.createQueueStore();
+    let curSession = null;
+
+    const makeRunner = (mode) => batchApi.createRunner({
+      store: queueStore,
+      adapter: mode === 'simulation'
+        ? batchApi.createSimulationAdapter()
+        : batchApi.createPendingLiveAdapter(),
+      onChange(sess) {
+        curSession = sess;
+        renderBatchBar(sess);
+      },
+    });
+
+    function renderBatchBar(sess) {
+      if (!sess || !batchApi.isSessionActive(sess)) {
+        batchBar.classList.remove('show');
+        return;
+      }
+      const stats = batchApi.getStats(sess);
+      const spec = batchApi.BATCH_TYPES[sess.type] || { shortLabel: '批次' };
+      const curItem = sess.currentIndex >= 0 ? sess.items[sess.currentIndex] : null;
+      const curNo = curItem ? `｜${curItem.docNumber}` : '';
+      const modeTag = sess.mode === 'simulation' ? '模擬・' : '';
+      batchBarTitle.textContent = `📦 ${modeTag}${spec.shortLabel}（${stats.processed + (curItem ? 1 : 0)}/${stats.total}${curNo}）`;
+      batchBarPct.textContent = `${stats.percent}%`;
+      const isPaused = sess.status === batchApi.SESSION_STATUS.PAUSED;
+      btnEdmsBatchPause.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
+      btnEdmsBatchDone.disabled = !curItem || isPaused;
+      batchBar.classList.add('show');
+    }
+
+    refreshBatchBar = async () => {
+      curSession = await queueStore.load();
+      renderBatchBar(curSession);
+    };
+
+    btnEdmsBatchDone.addEventListener('click', async () => {
+      if (!curSession) return;
+      try {
+        const res = await makeRunner(curSession.mode).confirmCurrentAndNext();
+        setStatus(res.lastMessage || '已標記本筆完成。', false);
+      } catch (err) {
+        setStatus(`✗ ${formatExtError(err)}`, true);
+      }
+    });
+
+    btnEdmsBatchSkip.addEventListener('click', async () => {
+      if (!curSession) return;
+      try {
+        const res = await makeRunner(curSession.mode).skipCurrent('使用者於編輯頁略過');
+        setStatus(res.lastMessage || '已略過本筆。', false);
+      } catch (err) {
+        setStatus(`✗ ${formatExtError(err)}`, true);
+      }
+    });
+
+    btnEdmsBatchPause.addEventListener('click', async () => {
+      if (!curSession) return;
+      try {
+        const r = makeRunner(curSession.mode);
+        const res = curSession.status === batchApi.SESSION_STATUS.PAUSED
+          ? await r.resume()
+          : await r.pause('使用者於編輯頁暫停');
+        setStatus(res.lastMessage || '已更新批次狀態。', false);
+      } catch (err) {
+        setStatus(`✗ ${formatExtError(err)}`, true);
+      }
+    });
+
+    globalThis.addEventListener('gw-batch-changed', refreshBatchBar);
+  }
+
   const OPEN_KEY = POS_KEY + 'Open';
   function mount() {
     if (!document.body) return;
@@ -1146,6 +1255,7 @@
     store.ready.then(() => {
       applyPanelPrefs();
       renderConfig(true);
+      refreshBatchBar();
       try {
         if (localStorage.getItem(OPEN_KEY) === 'true' && !panel.classList.contains('open')) fab.click();
       } catch (_) {}

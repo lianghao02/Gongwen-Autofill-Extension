@@ -24,7 +24,7 @@ async function run() {
       if (name === '/edms' || name === '/odis') {
         return route.fulfill({ contentType: 'text/html', body:
           '<!doctype html><meta charset="utf-8"><body>' +
-          ['edition', 'sign-templates', name.slice(1)].map(n => `<script src="/extension/${n}.js"></script>`).join('') });
+          ['edition', 'sign-templates', 'batch-engine', name.slice(1)].map(n => `<script src="/extension/${n}.js"></script>`).join('') });
       }
       if (!/^\/(extension|recorder-extension)\/[a-z-]+\.(html|js)$/.test(name)) return route.abort();
       return route.fulfill({ path: path.join(__dirname, '..', name) });
@@ -39,7 +39,15 @@ async function run() {
       chrome.storage = {
         local: {
           get: async () => JSON.parse(localStorage.mockConfig || '{}'),
-          set: async value => { localStorage.mockConfig = JSON.stringify(value); },
+          set: async value => {
+            const cur = JSON.parse(localStorage.mockConfig || '{}');
+            localStorage.mockConfig = JSON.stringify({ ...cur, ...value });
+          },
+          remove: async key => {
+            const cur = JSON.parse(localStorage.mockConfig || '{}');
+            for (const k of (Array.isArray(key) ? key : [key])) delete cur[k];
+            localStorage.mockConfig = JSON.stringify(cur);
+          },
         },
         onChanged: { addListener() {} },
       };
@@ -188,6 +196,18 @@ async function run() {
     await el('.param-fold summary').click();
     assert.match(await el('#plan-summary').innerText(), /15 天.*自訂工作事項/);
     await capture(el('#panel'), 'project');
+    await el('[data-mode=batch]').click();
+    await el('#btn-batch-load-sim').click();
+    assert.equal(await el('#btn-batch-start').isDisabled(), true);
+    await el('#batch-tbody input[type=checkbox]').nth(0).check();
+    await el('#batch-tbody input[type=checkbox]').nth(1).check();
+    assert.match(await el('#batch-counts').innerText(), /已選 2 筆/);
+    await el('#btn-batch-start').click();
+    await el('#btn-batch-next').waitFor();
+    await el('#btn-batch-next').click();
+    await el('#btn-batch-skip').click();
+    assert.equal(await el('#batch-pct').innerText(), '100%');
+    await el('#btn-batch-reset').click();
     await page.goto(origin + '/recorder-extension/popup.html');
     assert.equal(await el('#eventCount').innerText(), '1');
     assert.doesNotMatch(await el('#logPreview').innerText(), /舊紀錄/);

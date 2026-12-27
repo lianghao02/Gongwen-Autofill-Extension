@@ -1,5 +1,18 @@
 # HANDOFF
 
+## `v2.2.0` 交付版（分支 `main`，整合 `v2.1.2` `afde71c`＋批次作業共用架構）
+
+1. **已審查並整合 `v2.1.2`（`afde71c`）**：主擴充單筆 UI／UX 優化（案次號編輯、內文放大、設定頁搜尋／拖曳排序／變數預覽／字級寬度與單分類還原）＋側錄器 `v1.0.2`（預設僅匯出本次側錄、自動移除內部 `session` 鍵）。
+2. **新增 `v2.2.0` 共用批次排隊架構（`extension/batch-engine.js`）**：
+   - 統一納入全部 6 種批次類型：`批次簽`、`批次函`、`批次簽＋函`、`批次專案管制申請`、`批次歸檔`、`批次列印`（支援 `簽`、`函稿（供核批）`、`函（有受文者）`、`申請單（列印／PDF）`）；嚴守「編輯僅分簽／函、函與函稿共用資料、僅列印區分」原則。
+   - 佇列狀態以純 JSON 持久化於 `chrome.storage.local`（`gwBatchQueueState`），零新增權限（維持僅 `storage`），支援整頁跳轉續接與跨分頁即時同步。
+   - 6 項安全紅線（預設全部不勾選、每筆文號核對、不自動上傳陳核、專案管制與歸檔不自動送出、遇 PIN 強制停止）鎖死於資料層與設定頁，任何匯入或設定修改皆不可解除。
+   - 實機 SPEED30 清單與操作抽離為獨立 Adapter（待實機側錄 `local-trace-v22.json` 接線前採安全暫停 `createPendingLiveAdapter` 絕不誤點，並附去識別化模擬預演 `createSimulationAdapter` 供操作演練）。
+3. **新增批次設定中心與批次作業中心 UI**：
+   - `options.html` / `options.js` 新增第 6 分頁「📦 批次作業」（6 項唯讀鎖定護欄＋可調批次偏好，完整納入 `Ctrl+S`、單分類還原與 JSON 備份還原）。
+   - `odis.js` 整合雙分頁「📋 專案管制申請（預設開啟，不干擾日常操作）」與「📦 批次作業中心」；`edms.js` 新增跨分頁批次進度條（無進行中佇列時自動隱藏）。
+4. **自動化驗證**：`npm test`（`check` + `docnet-core` + `batch-engine` + `recorder-sanitizer` + `recorder-background`）全數通過。下一步請依 [`docs/V2.2-ROADMAP-AND-CAPTURE.md`](docs/V2.2-ROADMAP-AND-CAPTURE.md) 完成實機側錄 `local-trace-v22.json` 後，依序接上 `v2.2.1` → `v2.5.0` 實機 Adapter。
+
 ## AGY 介面複驗（基準 `2ba07b3`，分支 `codex/agy-review`）
 
 主擴充功能 `2.1.2`、側錄器 `1.0.2`。以 `git diff 2ba07b3...HEAD` 檢查本輪。僅更新審查分支，未合併或推送 main。未變更 MAIN world 的填文、申請及列印引擎，也未增加瀏覽器權限。

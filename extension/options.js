@@ -19,7 +19,7 @@
   const profilePreviewEl = $('profile-preview');
 
   const TAB_STORAGE_KEY = 'gwOptionsActiveTab';
-  const VALID_TABS = ['sign', 'letter', 'print', 'ext', 'profile'];
+  const VALID_TABS = ['sign', 'letter', 'print', 'ext', 'batch', 'profile'];
   const VAR_TOKENS = ['{民國年}', '{今日}', '{今日斜線}', '{單位}', '{職稱}'];
 
   let draftConfig = null;
@@ -456,6 +456,12 @@
     $('ext-days').value = String(ext.defaultDays != null ? ext.defaultDays : 0);
     $('ext-work-tpl').value = ext.workItemTemplate || '{主旨}';
     $('ext-reasons').value = (ext.reasons || []).join('\n');
+    const bp = draftConfig.batchPrefs || store.normalizeBatchPrefs(null);
+    $('batch-exec-mode').value = bp.executionMode || 'semi-auto';
+    $('batch-on-error').value = bp.onError || 'pause';
+    $('batch-print-target').value = bp.defaultPrintTarget || '函稿';
+    $('batch-auto-fill').checked = bp.autoFillDoc !== false;
+    $('batch-confirm-print').checked = bp.confirmBeforeBatchPrint !== false;
     updateSamples();
     updateProfilePreview();
     renderTemplates();
@@ -485,6 +491,14 @@
         defaultDays: Number($('ext-days').value),
         workItemTemplate: $('ext-work-tpl').value,
         reasons: $('ext-reasons').value.split(/\r?\n/),
+      },
+      batchPrefs: {
+        ...(base.batchPrefs || {}),
+        executionMode: $('batch-exec-mode').value,
+        onError: $('batch-on-error').value,
+        defaultPrintTarget: $('batch-print-target').value,
+        autoFillDoc: $('batch-auto-fill').checked,
+        confirmBeforeBatchPrint: $('batch-confirm-print').checked,
       },
     });
   }
@@ -527,7 +541,8 @@
       markDirty();
     });
   });
-  ['print-duplex-mode', 'print-auto', 'ext-reason-code', 'panel-size', 'panel-width'].forEach((id) => {
+  ['print-duplex-mode', 'print-auto', 'ext-reason-code', 'panel-size', 'panel-width',
+    'batch-exec-mode', 'batch-on-error', 'batch-print-target', 'batch-auto-fill', 'batch-confirm-print'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => { updateSamples(); markDirty(); });
   });
@@ -611,6 +626,7 @@
           profile: parsed.profile ? { ...(latest.profile || {}), ...parsed.profile } : latest.profile,
           printPrefs: parsed.printPrefs ? store.mergePrintPrefs(latest.printPrefs, parsed.printPrefs) : latest.printPrefs,
           extensionPrefs: parsed.extensionPrefs ? { ...(latest.extensionPrefs || {}), ...parsed.extensionPrefs } : latest.extensionPrefs,
+          batchPrefs: parsed.batchPrefs ? store.normalizeBatchPrefs({ ...(latest.batchPrefs || {}), ...parsed.batchPrefs }) : latest.batchPrefs,
         }));
       } else {
         const cnt = parsed.templates.length;
@@ -650,6 +666,8 @@
         printPrefs: { 'print-keyword': 'printerKeyword', 'print-duplex-mode': 'duplexMode', 'print-auto': 'autoPrint' },
         extensionPrefs: { 'ext-monitor': 'monitorItemKeyword', 'ext-days': 'defaultDays', 'ext-work-tpl': 'workItemTemplate',
           'ext-reasons': 'reasons', 'ext-reason-code': 'reasonCode' },
+        batchPrefs: { 'batch-exec-mode': 'executionMode', 'batch-on-error': 'onError', 'batch-print-target': 'defaultPrintTarget',
+          'batch-auto-fill': 'autoFillDoc', 'batch-confirm-print': 'confirmBeforeBatchPrint' },
       };
       draftConfig[key] = defaults[key];
       for (const [id, field] of Object.entries(fields[key])) {

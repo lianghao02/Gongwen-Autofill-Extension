@@ -623,6 +623,20 @@
   #display-sample { max-width: 100%; }
   .btn, .btn.sm, .btn.sm.danger, .tpl-pill, .nav-btn.is-active { box-shadow: none; border-width: 1px; }
   .tab-panel, .nav-card { box-shadow: 0 3px 12px #25362e14; border-width: 1px; }
+  .guard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .guard-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; border-radius: 8px;
+    background: #f5f0e2; border: 1px solid #d8c8aa; font-size: 13px;
+  }
+  .guard-item strong { color: #1e293b; font-weight: 700; }
+  .guard-state {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 800; white-space: nowrap;
+    background: #e6f3eb; color: #14432a; border: 1px solid #1f6640;
+  }
+  .guard-state.off { background: #fdeceb; color: #7f1d1d; border-color: #b3261e; }
+  @media (max-width: 720px) { .guard-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -661,6 +675,9 @@
       </button>
       <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-ext" data-tab="ext">
         <span class="nav-btn-label"><span>📋</span><span>專案管制申請</span></span>
+      </button>
+      <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-batch" data-tab="batch">
+        <span class="nav-btn-label"><span>📦</span><span>批次作業</span></span>
       </button>
       <button type="button" class="nav-btn" role="tab" aria-selected="false" aria-controls="panel-profile" data-tab="profile">
         <span class="nav-btn-label"><span>👤</span><span>個人與備份</span></span>
@@ -790,7 +807,72 @@
       </div>
     </section>
 
-    <!-- 分頁 5：個人基本資料、備份與護欄 -->
+    <!-- 分頁 5：批次作業設定中心 -->
+    <section id="panel-batch" class="tab-panel" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div class="panel-head-title">
+          <h2>批次作業設定中心</h2>
+          <p class="panel-sub">涵蓋批次簽、批次函、簽＋函、批次專案管制申請、批次歸檔與批次列印。編輯僅分簽與函，列印才區分函（有受文者）與函稿（供核批）。</p>
+        </div>
+      </div>
+
+      <div class="sub-section" style="display:grid;gap:10px;">
+        <h3>1. 不可關閉的安全護欄（強制鎖定）</h3>
+        <p class="panel-sub">為防止整批誤填、寫錯文號或未核對即送件，以下 6 項規則固定鎖定，不開放設定修改或匯入覆寫。</p>
+        <div class="guard-grid" id="batch-locked-guards">
+          <div class="guard-item"><strong>預設勾選公文</strong><span class="guard-state off">🔒 全部不勾選</span></div>
+          <div class="guard-item"><strong>每筆文號核對</strong><span class="guard-state">🔒 強制開啟</span></div>
+          <div class="guard-item"><strong>自動上傳陳核</strong><span class="guard-state off">🔒 強制關閉</span></div>
+          <div class="guard-item"><strong>專案管制自動送出</strong><span class="guard-state off">🔒 強制關閉</span></div>
+          <div class="guard-item"><strong>歸檔自動送出</strong><span class="guard-state off">🔒 強制關閉</span></div>
+          <div class="guard-item"><strong>遇 PIN／憑證視窗</strong><span class="guard-state off">🔒 強制停止</span></div>
+        </div>
+      </div>
+
+      <div class="sub-section" style="display:grid;gap:12px;">
+        <h3>2. 批次執行偏好</h3>
+        <div class="grid-2">
+          <label class="f">批次執行模式
+            <select id="batch-exec-mode">
+              <option value="semi-auto">半自動（填完等待人工確認再自動接下一筆・推薦）</option>
+              <option value="step">逐步手動（每筆完成後暫停，由您手動按下一筆）</option>
+            </select>
+            <small>跨分頁開啟公文時一律採人工點擊觸發，避免遭瀏覽器封鎖彈窗。</small>
+          </label>
+          <label class="f">遇到異常時動作
+            <select id="batch-on-error">
+              <option value="pause">暫停佇列（推薦，核對後可續跑或略過）</option>
+              <option value="stop">立即停止整批作業</option>
+            </select>
+            <small>若偵測到文號不符或欄位異常將立即觸發；遇 PIN 碼無論此項為何皆強制停止。</small>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="f">批次列印預設目標
+            <select id="batch-print-target">
+              <option value="簽">簽</option>
+              <option value="函稿">函稿（供核批）</option>
+              <option value="函">函（有受文者）</option>
+              <option value="申請單">專案管制申請單（列印／PDF）</option>
+            </select>
+            <small>同一筆函資料於列印階段依用途切換「函稿」或「函」。</small>
+          </label>
+          <div style="display:grid;gap:8px;align-content:end;">
+            <label class="toggle-card">
+              <input type="checkbox" id="batch-auto-fill">
+              <span>簽、函開啟後自動填入所選範本（不自動上傳）</span>
+            </label>
+            <label class="toggle-card">
+              <input type="checkbox" id="batch-confirm-print">
+              <span>批次列印每筆送印前先紅框停手核對（推薦）</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分頁 6：個人基本資料、備份與護欄 -->
     <section id="panel-profile" class="tab-panel" role="tabpanel" hidden>
       <div class="panel-head">
         <div class="panel-head-title">
@@ -842,7 +924,8 @@
         <div class="row-act">
           <select id="reset-section" aria-label="要還原的分類">
             <option value="panelPrefs">浮動面板顯示</option><option value="profile">個人基本資料</option>
-            <option value="extensionPrefs">專案管制申請</option><option value="printPrefs">一鍵列印</option>
+            <option value="extensionPrefs">專案管制申請</option><option value="batchPrefs">批次作業偏好</option>
+            <option value="printPrefs">一鍵列印</option>
             <option value="簽">簽範本</option><option value="函">函範本</option>
           </select>
           <button class="btn sm" type="button" id="reset-one">還原此分類</button>
