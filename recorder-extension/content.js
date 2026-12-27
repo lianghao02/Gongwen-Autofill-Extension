@@ -593,9 +593,13 @@
             <div style="padding-top:4px;border-top:1px dashed #3c4252;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
                 <span style="font-size:10.5px;color:#93c5fd;font-weight:700;">🔎 偵測到什麼</span>
-                <button type="button" data-act="jump-next" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:4px;padding:1px 7px;cursor:pointer;font-size:10.5px;font-weight:700;">前往下一步 ▶</button>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" data-act="copy-diag" title="複製去識別化缺漏診斷，貼給 AGY 立即對齊修正" style="display:none;background:#b45309;color:#fff;border:none;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:10.5px;font-weight:700;">🩺 回報缺漏</button>
+                  <button type="button" data-act="jump-next" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:4px;padding:1px 7px;cursor:pointer;font-size:10.5px;font-weight:700;">前往下一步 ▶</button>
+                </div>
               </div>
               <div data-el="guide-state" style="font-size:11px;color:#bfdbfe;"></div>
+              <div data-el="guide-fix" style="display:none;font-size:10.5px;color:#fcd34d;margin-top:2px;"></div>
               <div data-el="guide-tech" style="font-size:10.5px;color:#9ca3af;margin-top:1px;"></div>
             </div>
             <div style="padding-top:4px;border-top:1px dashed #3c4252;">
@@ -649,6 +653,20 @@
         const guide = S.getGuideStatus ? S.getGuideStatus(state.sessionHints) : null;
         if (guide && guide.nextIndex >= 0) selectStep(guide.nextIndex);
       });
+      barEl.querySelector('button[data-act="copy-diag"]').addEventListener('click', () => {
+        chrome.runtime.sendMessage({ type: 'GW_REC_GET_DIAG_REPORT' }, async (res) => {
+          if (chrome.runtime.lastError || !res?.ok || !res.diag?.reportText) {
+            showNotice('無法產生缺漏診斷，請點工具列查看。');
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(res.diag.reportText);
+            showNotice('✓ 已複製去識別化缺漏診斷！直接貼給 AGY 即可立即對齊修正。');
+          } catch {
+            showNotice('剪貼簿權限受限，請改在工具列按「🩺 複製缺漏回報」。');
+          }
+        });
+      });
       barEl.querySelector('button[data-act="toggle-guide"]').addEventListener('click', () => {
         guideCollapsed = !guideCollapsed;
         renderFloatingBar();
@@ -687,10 +705,12 @@
       const todoEl = barEl.querySelector('[data-el="guide-todo"]');
       const cautionEl = barEl.querySelector('[data-el="guide-caution"]');
       const stateEl = barEl.querySelector('[data-el="guide-state"]');
+      const fixEl = barEl.querySelector('[data-el="guide-fix"]');
       const techEl = barEl.querySelector('[data-el="guide-tech"]');
       const countsEl = barEl.querySelector('[data-el="rec-counts"]');
       const recentEl = barEl.querySelector('[data-el="rec-recent"]');
       const jumpBtn = barEl.querySelector('button[data-act="jump-next"]');
+      const diagBtn = barEl.querySelector('button[data-act="copy-diag"]');
       const toggleBtn = barEl.querySelector('button[data-act="toggle-guide"]');
 
       if (progEl) {
@@ -716,6 +736,19 @@
           stateEl.textContent = `${hitTxt}還缺：${step.missingHints.join('、')}`;
           stateEl.style.color = '#bfdbfe';
         }
+      }
+      if (fixEl && step) {
+        const firstMissing = !step.done ? step.missingHints[0] : '';
+        const tip = firstMissing && S.HINT_FIX_TIPS ? S.HINT_FIX_TIPS[firstMissing] : '';
+        const selIds = Array.isArray(summary.observedSelectIds) ? summary.observedSelectIds : [];
+        const extraSel = (firstMissing === '決行選項' && selIds.length)
+          ? `（已掃到下拉 ID：${selIds.join(', ')}）`
+          : '';
+        fixEl.style.display = tip ? 'block' : 'none';
+        fixEl.textContent = tip ? `💡 ${tip}${extraSel}` : '';
+      }
+      if (diagBtn) {
+        diagBtn.style.display = (!guide.allDone && Number(summary.count || 0) > 0) ? 'inline-block' : 'none';
       }
       if (techEl) {
         const techList = Array.isArray(summary.detectedTech) ? summary.detectedTech : [];

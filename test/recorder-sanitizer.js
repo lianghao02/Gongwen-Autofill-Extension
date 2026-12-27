@@ -177,4 +177,27 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
   assert.ok(sum.recent[1].includes('#2 快照（12 欄／8 鈕／1 表／2 框架｜Grid×1、含文號鍵）'));
 }
 
+// 8. Missing-hint diagnosis report (actionable fix tip + observed select IDs, zero PII)
+{
+  const diag = S.diagnoseMissingHints([
+    {
+      seq: 1,
+      kind: 'snapshot',
+      tag: '歸檔：單一與批次歸檔',
+      frame: { url: { pathname: '/SPEED30/Archive/Dialog' } },
+      kendoSchemas: {
+        dropDowns: [{ id: 'ArchiveMethodCode', items: [] }],
+        grids: [{ columns: [{ field: 'DocNumber' }] }],
+      },
+      fields: [{ id: 'ArchiveMethodCode', tag: 'select', inputState: { kind: 'select' } }],
+    },
+  ], 2);
+  assert.ok(diag.stepMissing.includes('決行選項'));
+  assert.ok(diag.observedSelectIds.includes('ArchiveMethodCode'));
+  assert.match(diag.fixTip, /DecisionType/);
+  assert.match(diag.reportText, /ArchiveMethodCode/);
+  assert.match(diag.reportText, /\/SPEED30\/Archive\/Dialog/);
+  assert.match(diag.reportText, /缺漏診斷/);
+}
+
 console.log('ALL recorder-sanitizer tests passed!');

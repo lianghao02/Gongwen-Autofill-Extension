@@ -352,6 +352,63 @@
     return `${prefix}${act}`;
   }
 
+  const HINT_FIX_TIPS = {
+    導航點擊: '先確認上方標籤為「導航：切換簽／函與創簽稿」，再點切換簽／函／來文的按鈕；若已點仍缺，按「🩺 回報缺漏」即可對齊警局按鈕。',
+    文號鍵名: '進 /EIC 公文編輯頁等載入完成後按「📸 掃描畫面」；若仍缺可能是鍵名不同，按「🩺 回報缺漏」確認。',
+    創簽稿視窗: '請在「創簽稿」開新文件彈窗開啟時，再按一次「📸 掃描畫面」。',
+    歸檔清單: '切到「歸檔：單一與批次歸檔」並在待歸檔清單頁按「📸 掃描畫面」。',
+    決行選項: '請在歸檔彈窗開啟中按「📸 掃描畫面」；若已掃仍缺，代表警局下拉 ID 非 DecisionType，按「🩺 回報缺漏」即可秒加白名單。',
+    管制表單: '請在「專案管制申請」表單開啟中按「📸 掃描畫面」。',
+    主辦清單: '切到「批次簽文：清單勾選與開文」並在主辦公文清單按「📸 掃描畫面」。',
+  };
+
+  function collectObservedStructure(list) {
+    const paths = new Set();
+    const selectIds = new Set();
+    const gridFields = new Set();
+    const tempKeys = new Set();
+    const editorKeys = new Set();
+    const recentClicks = [];
+
+    for (const e of list) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.frame?.url?.pathname) paths.add(String(e.frame.url.pathname).slice(0, 80));
+      if (Array.isArray(e.fields)) {
+        for (const f of e.fields) {
+          if (f && (f.tag === 'select' || f.inputState?.kind === 'select') && f.id) {
+            selectIds.add(sanitizeIdentifier(f.id, 48));
+          }
+        }
+      }
+      if (Array.isArray(e.kendoSchemas?.dropDowns)) {
+        for (const d of e.kendoSchemas.dropDowns) {
+          if (d && d.id) selectIds.add(sanitizeIdentifier(d.id, 48));
+        }
+      }
+      if (Array.isArray(e.kendoSchemas?.grids)) {
+        for (const g of e.kendoSchemas.grids) {
+          for (const c of (g.columns || [])) {
+            if (c && c.field) gridFields.add(sanitizeIdentifier(c.field, 40));
+          }
+        }
+      }
+      for (const k of (e.kendoSchemas?.tempStorageKeys || [])) tempKeys.add(sanitizeIdentifier(k, 40));
+      for (const k of (e.kendoSchemas?.editorKeyInfoKeys || [])) editorKeys.add(sanitizeIdentifier(k, 40));
+      if (e.kind === 'click' && e.element) {
+        recentClicks.push(formatEventSummary(e));
+      }
+    }
+
+    return {
+      paths: [...paths].slice(0, 10),
+      selectIds: [...selectIds].slice(0, 15),
+      gridFields: [...gridFields].slice(0, 15),
+      tempKeys: [...tempKeys].slice(0, 10),
+      editorKeys: [...editorKeys].slice(0, 10),
+      recentClicks: recentClicks.slice(-5),
+    };
+  }
+
   function summarizeSession(events) {
     const list = Array.isArray(events) ? events : [];
     const hints = hintsToMap(list);
@@ -397,6 +454,8 @@
       .map(formatEventSummary)
       .filter(Boolean);
 
+    const obs = collectObservedStructure(list);
+
     return {
       count: list.length,
       clicks,
@@ -404,8 +463,48 @@
       skippedPin,
       frameCount: frameKeys.size,
       detectedTech: [...tech].slice(0, 8),
+      observedSelectIds: obs.selectIds.slice(0, 6),
       recent,
       hints,
+    };
+  }
+
+  function diagnoseMissingHints(events, stepIndex = 0) {
+    const list = Array.isArray(events) ? events : [];
+    const guide = getGuideStatus(list);
+    const sum = summarizeSession(list);
+    const obs = collectObservedStructure(list);
+    const idx = Math.min(Math.max(0, Number(stepIndex) || 0), guide.steps.length - 1);
+    const curStep = guide.steps[idx];
+    const allMissing = [];
+    for (const s of guide.steps) {
+      for (const h of s.missingHints) {
+        if (!allMissing.includes(h)) allMissing.push(h);
+      }
+    }
+    const primaryMissing = (curStep && curStep.missingHints[0]) || allMissing[0] || '';
+    const fixTip = primaryMissing ? (HINT_FIX_TIPS[primaryMissing] || '') : '';
+
+    const lines = [
+      `[公文側錄器缺漏診斷・純結構去識別化]`,
+      `目前步驟：${curStep ? curStep.title : '未指定'}（整體進度 ${guide.doneCount}/${guide.totalCount}）`,
+      `本次統計：共 ${sum.count} 筆（點擊 ${sum.clicks}｜快照 ${sum.snapshots}｜框架 ${sum.frameCount}${sum.skippedPin ? `｜PIN略過 ${sum.skippedPin}` : ''}）`,
+      `目前缺少線索：${allMissing.length ? allMissing.join('、') : '無（已全數命中）'}`,
+      `已偵測特徵：${sum.detectedTech.length ? sum.detectedTech.join('、') : '無'}`,
+      `已掃到路徑：${obs.paths.length ? obs.paths.join(' | ') : '無'}`,
+      `已掃到下拉 ID：${obs.selectIds.length ? obs.selectIds.join(', ') : '無'}`,
+      `已掃到 Grid 欄位：${obs.gridFields.length ? obs.gridFields.join(', ') : '無'}`,
+      `#tempStorage 鍵：${obs.tempKeys.length ? obs.tempKeys.join(', ') : '無'}${obs.editorKeys.length ? ` / EditorKeyInfo: ${obs.editorKeys.join(', ')}` : ''}`,
+      `最近點擊：${obs.recentClicks.length ? obs.recentClicks.join(' ; ') : '無'}`,
+    ];
+
+    return {
+      missingCount: allMissing.length,
+      allMissing,
+      stepMissing: curStep ? curStep.missingHints : [],
+      fixTip,
+      observedSelectIds: obs.selectIds,
+      reportText: lines.join('\n'),
     };
   }
 
@@ -421,10 +520,12 @@
 
   const api = {
     CAPTURE_STEPS,
+    HINT_FIX_TIPS,
     hintsToMap,
     getGuideStatus,
     formatEventSummary,
     summarizeSession,
+    diagnoseMissingHints,
     selectEvents,
     exportEvents,
     isSystemCodeSelect,

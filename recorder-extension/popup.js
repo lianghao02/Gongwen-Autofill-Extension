@@ -129,6 +129,15 @@
           $('guideDetected').textContent = `${hitTxt}還缺：${curStep.missingHints.join('、')}`;
           $('guideDetected').style.color = '#1e293b';
         }
+        if (typeof S.diagnoseMissingHints === 'function' && $('guideFix')) {
+          const diag = S.diagnoseMissingHints(sessionEvents, stepIdx);
+          const selNote = (diag.stepMissing[0] === '決行選項' && diag.observedSelectIds.length)
+            ? `（已掃到下拉 ID：${diag.observedSelectIds.slice(0, 6).join(', ')}）`
+            : '';
+          $('guideFix').textContent = (!curStep?.done && diag.fixTip) ? `💡 ${diag.fixTip}${selNote}` : '';
+          const diagBtn = $('btnCopyDiag');
+          if (diagBtn) diagBtn.style.display = (!guide.allDone && sum.count > 0) ? 'inline-block' : 'none';
+        }
         $('guideTech').textContent = sum.detectedTech.length
           ? `已偵測畫面特徵：${sum.detectedTech.join(' · ')}`
           : '尚未掃描到畫面特徵';
@@ -365,6 +374,19 @@
       setStatus('已清空側錄紀錄。');
     });
   });
+
+  if ($('btnCopyDiag')) {
+    $('btnCopyDiag').addEventListener('click', async () => {
+      const sessionEvents = S.selectEvents(currentEvents, currentState.startedAt, 'current');
+      const diag = S.diagnoseMissingHints(sessionEvents, currentState.guideStep || 0);
+      try {
+        await navigator.clipboard.writeText(diag.reportText);
+        setStatus('🩺 已複製去識別化缺漏診斷，直接貼給 AGY 即可立即對齊修正！');
+      } catch (e) {
+        setStatus('剪貼簿權限受限，請改用「💾 下載 JSON」匯出檢視。', true);
+      }
+    });
+  }
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && (changes.recState || changes.recEvents)) {

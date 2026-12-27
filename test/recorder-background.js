@@ -193,6 +193,10 @@ async function test() {
   }, { url: 'https://fixture.test', tab: { id: 1 }, frameId: 0 })).ok, true);
   assert.equal(data.recState.sessionHints['創簽稿視窗'], true);
   assert.ok(data.recState.sessionSummary.detectedTech.includes('創簽稿視窗'));
+  const diagRes = await send({ type: 'GW_REC_GET_DIAG_REPORT' });
+  assert.equal(diagRes.ok, true);
+  assert.match(diagRes.diag.reportText, /缺漏診斷/);
+  assert.ok(diagRes.diag.allMissing.includes('決行選項'));
   assert.equal((await send({ type: 'GW_REC_CLEAR_EVENTS' })).ok, true);
   assert.deepEqual(data.recState.sessionHints, {});
   assert.equal(data.recState.sessionSummary.count, 0);

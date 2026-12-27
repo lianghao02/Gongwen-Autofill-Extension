@@ -30,6 +30,7 @@ const DEFAULT_SUMMARY = {
   skippedPin: 0,
   frameCount: 0,
   detectedTech: [],
+  observedSelectIds: [],
   recent: [],
 };
 
@@ -67,6 +68,7 @@ function normalizeSummary(raw) {
     skippedPin: Number(s.skippedPin || 0),
     frameCount: Number(s.frameCount || 0),
     detectedTech: Array.isArray(s.detectedTech) ? s.detectedTech.slice(0, 8).map(String) : [],
+    observedSelectIds: Array.isArray(s.observedSelectIds) ? s.observedSelectIds.slice(0, 6).map(String) : [],
     recent: Array.isArray(s.recent) ? s.recent.slice(-3).map(String) : [],
   };
 }
@@ -208,6 +210,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'GW_REC_GET_STATE') {
     getState().then(state => sendResponse({ state }));
+    return true;
+  }
+
+  if (msg.type === 'GW_REC_GET_DIAG_REPORT') {
+    (async () => {
+      try {
+        const data = await chrome.storage.local.get(['recState', 'recEvents']);
+        const state = normalizeState(data.recState);
+        const all = Array.isArray(data.recEvents) ? data.recEvents : [];
+        const sessionEvents = GW_REC_SANITIZER.selectEvents(all, state.startedAt, 'current');
+        const diag = GW_REC_SANITIZER.diagnoseMissingHints(sessionEvents, state.guideStep);
+        sendResponse({ ok: true, diag });
+      } catch (e) {
+        sendResponse({ ok: false, error: 'diag_failed' });
+      }
+    })();
     return true;
   }
 
