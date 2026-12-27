@@ -9,7 +9,7 @@ const MAX_EVENTS = 2000;
 const DEFAULT_STATE = {
   recording: false,
   allowlist: [],
-  activeTag: '填寫：簽',
+  activeTag: '導航：切換簽／函與創簽稿',
   startedAt: null,
 };
 

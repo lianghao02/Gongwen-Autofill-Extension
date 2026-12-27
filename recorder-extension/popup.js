@@ -7,7 +7,7 @@
   const S = window.GW_REC_SANITIZER;
   const $ = (id) => document.getElementById(id);
 
-  let currentState = { recording: false, allowlist: [], activeTag: '填寫：簽' };
+  let currentState = { recording: false, allowlist: [], activeTag: '導航：切換簽／函與創簽稿' };
   let currentEvents = [];
   let currentTabHost = '';
   let currentTabId = null;
@@ -45,7 +45,7 @@
       btnToggle.className = 'primary';
     }
 
-    $('tagSelect').value = currentState.activeTag || '填寫：簽';
+    $('tagSelect').value = currentState.activeTag || '導航：切換簽／函與創簽稿';
     $('eventCount').textContent = String(currentEvents.length);
 
     const chips = $('hostChips');
