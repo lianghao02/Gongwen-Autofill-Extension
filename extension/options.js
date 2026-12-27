@@ -216,6 +216,7 @@
           <label class="f">決行層級<input type="text" data-k="level" placeholder="例如：第一層決行"></label>
           <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
           <label class="f">分類號<input type="text" data-k="fileClass" placeholder="例如：210299"></label>
+          <label class="f">案次號<input type="text" data-k="caseNo" placeholder="選填"></label>
           <label class="f">保存年限<input type="text" data-k="keepYears" placeholder="例如：3"></label>
         </div>
         <label class="f">
@@ -238,6 +239,7 @@
         <div class="grid-letter-2">
           <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
           <label class="f">分類號<input type="text" data-k="fileClass" placeholder="例如：210299"></label>
+          <label class="f">案次號<input type="text" data-k="caseNo" placeholder="選填"></label>
           <label class="f">保存年限<input type="text" data-k="keepYears" placeholder="例如：5"></label>
           <label class="f">附件說明（選填）<input type="text" data-k="attachmentDesc" placeholder="例如：如說明"></label>
         </div>
@@ -398,10 +400,22 @@
     });
   }
 
+  let hasExternalUpdate = false;
+
   async function saveAll() {
     if (!draftConfig) return;
+    const rawDays = Number($('ext-days').value);
+    if (!Number.isFinite(rawDays) || rawDays < 0 || rawDays > 180) {
+      setMsg('✗ 自訂限辦天數請輸入 0～180 之間的整數。', 'err');
+      return;
+    }
+    if (hasExternalUpdate) {
+      const ok = window.confirm('其他分頁（例如公文編輯頁）剛更新過設定或新增了範本，直接儲存會以本頁草稿覆蓋。\n確定要以本頁內容儲存嗎？（按取消可先匯出備份或重新整理）');
+      if (!ok) return;
+    }
     try {
       draftConfig = await store.saveConfig(collectDraft());
+      hasExternalUpdate = false;
       renderAll();
       clearDirty(`✓ 已儲存（共 ${draftConfig.templates.length} 組範本，已即時同步至公文系統）`);
     } catch (err) {
@@ -429,7 +443,7 @@
     if (el) el.addEventListener('change', () => markDirty());
   });
 
-  // 展期工作事項插入變數按鈕
+  // 專案管制申請工作事項插入變數按鈕
   document.querySelectorAll('[data-insert-target]').forEach((btn) => {
     btn.addEventListener('click', () => {
       insertAtCursor($(btn.dataset.insertTarget), btn.dataset.token || '');
@@ -448,6 +462,12 @@
     }
   });
 
+  function formatLocalDate() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
   $('btn-export').addEventListener('click', () => {
     if (!draftConfig) return;
     const data = collectDraft();
@@ -455,7 +475,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gongwen-templates-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `gongwen-templates-backup-${formatLocalDate()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     if (isDirty) {
@@ -470,6 +490,10 @@
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setMsg('✗ 匯入失敗：設定檔大小超過 1 MB 上限。', 'err');
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -478,9 +502,20 @@
         setMsg(`✗ 匯入失敗：${check.error}`, 'err');
         return;
       }
-      const cnt = Array.isArray(parsed.templates) ? parsed.templates.length : '預設';
-      if (!window.confirm(`確定要匯入這份備份檔（含 ${cnt} 組範本）並覆蓋現有設定嗎？`)) return;
-      draftConfig = await store.saveConfig(parsed);
+      if (check.isPartial) {
+        if (!window.confirm('這份檔案不含範本清單，將僅更新對應的偏好設定並保留您目前的全部範本，確定匯入嗎？')) return;
+        draftConfig = await store.patchConfig((latest) => ({
+          ...latest,
+          profile: parsed.profile ? { ...(latest.profile || {}), ...parsed.profile } : latest.profile,
+          printPrefs: parsed.printPrefs ? { ...(latest.printPrefs || {}), ...parsed.printPrefs } : latest.printPrefs,
+          extensionPrefs: parsed.extensionPrefs ? { ...(latest.extensionPrefs || {}), ...parsed.extensionPrefs } : latest.extensionPrefs,
+        }));
+      } else {
+        const cnt = parsed.templates.length;
+        if (!window.confirm(`確定要匯入這份備份檔（含 ${cnt} 組範本）並覆蓋現有設定嗎？`)) return;
+        draftConfig = await store.saveConfig(parsed);
+      }
+      hasExternalUpdate = false;
       selectedIdByKind['簽'] = '';
       selectedIdByKind['函'] = '';
       renderAll();
@@ -495,6 +530,7 @@
     if (!window.confirm('確定要重設為預設範例設定？您目前的自訂範本將被覆蓋（建議先匯出備份）。')) return;
     try {
       draftConfig = await store.saveConfig(store.normalizeConfig(null));
+      hasExternalUpdate = false;
       selectedIdByKind['簽'] = '';
       selectedIdByKind['函'] = '';
       renderAll();
@@ -511,9 +547,13 @@
     ev.returnValue = '';
   });
 
-  // 跨分頁同步：若本頁未處於未儲存編輯狀態，自動同步他頁設定變更
+  // 跨分頁同步：本頁無未存變更時自動更新；若有未存變更則標記衝突提醒，避免存檔靜默蓋掉他頁新範本
   globalThis.addEventListener('gw-config-changed', () => {
-    if (isDirty) return;
+    if (isDirty) {
+      hasExternalUpdate = true;
+      setMsg('⚠ 其他分頁剛更新過設定（例如公文頁新存範本），請確認後再儲存或先匯出備份。', 'dirty');
+      return;
+    }
     draftConfig = JSON.parse(JSON.stringify(store.getConfig()));
     renderAll();
   });

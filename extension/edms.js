@@ -418,8 +418,10 @@
       const reqId = `gw-${Date.now()}-${++reqSeq}`;
       const timer = setTimeout(() => {
         pending.delete(reqId);
-        // 逾時時主動中止背景引擎，避免背景續跑誤點公文或送印
-        try { window.postMessage({ type: 'GW_DOCNET_REQ_ABORT', reqId }, targetOrigin); } catch (e) { /* ignore */ }
+        // 唯讀檢查（INSPECT）逾時不應中止正在執行的寫入／列印任務
+        if (type !== 'GW_DOCNET_REQ_INSPECT') {
+          try { window.postMessage({ type: 'GW_DOCNET_REQ_ABORT', reqId }, targetOrigin); } catch (e) { /* ignore */ }
+        }
         reject(new Error('頁面引擎回應逾時，已中止背景操作，請確認畫面狀態後重試。'));
       }, timeoutMs);
       pending.set(reqId, { resolve, reject, timer });
@@ -456,6 +458,14 @@
       top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - Math.min(h, 80) - 8)),
     };
   }
+  function syncPanelMaxHeight(topPx) {
+    if (typeof topPx === 'number' && Number.isFinite(topPx)) {
+      const avail = Math.max(220, Math.floor(window.innerHeight - topPx - 14));
+      panel.style.maxHeight = `${avail}px`;
+    } else {
+      panel.style.maxHeight = '';
+    }
+  }
   function applySavedPos() {
     try {
       const raw = localStorage.getItem(POS_KEY);
@@ -467,6 +477,7 @@
           panel.style.top = `${c.top}px`;
           panel.style.right = 'auto';
           panel.style.bottom = 'auto';
+          syncPanelMaxHeight(c.top);
         }
       }
       const fraw = localStorage.getItem(FAB_POS_KEY);
@@ -485,6 +496,13 @@
   function makeDraggable(handleEl, targetEl, storageKey, opts = {}) {
     let dragging = null;
     handleEl.style.touchAction = 'none';
+    const forceRelease = () => {
+      if (!dragging) return;
+      const pid = dragging.pointerId;
+      dragging = null;
+      dragShield.classList.remove('on');
+      try { handleEl.releasePointerCapture(pid); } catch (err) { /* ignore */ }
+    };
     handleEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       if (opts.ignoreButtons && e.target.closest('button')) return;
@@ -511,23 +529,28 @@
       targetEl.style.top = `${c.top}px`;
       targetEl.style.right = 'auto';
       targetEl.style.bottom = 'auto';
+      if (targetEl === panel) syncPanelMaxHeight(c.top);
     });
     const endDrag = (e) => {
-      if (!dragging || e.pointerId !== dragging.pointerId) return;
+      if (!dragging || (e && typeof e.pointerId === 'number' && e.pointerId !== dragging.pointerId)) return;
       const wasMoved = dragging.moved;
+      const pid = dragging.pointerId;
       dragging = null;
       dragShield.classList.remove('on');
-      try { handleEl.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      try { handleEl.releasePointerCapture(pid); } catch (err) { /* ignore */ }
       if (wasMoved) {
         try {
           const rect = targetEl.getBoundingClientRect();
           localStorage.setItem(storageKey, JSON.stringify({ left: rect.left, top: rect.top }));
+          if (targetEl === panel) syncPanelMaxHeight(rect.top);
         } catch (err) { /* ignore */ }
         if (opts.onDragged) opts.onDragged();
       }
     };
     handleEl.addEventListener('pointerup', endDrag);
     handleEl.addEventListener('pointercancel', endDrag);
+    handleEl.addEventListener('lostpointercapture', forceRelease);
+    window.addEventListener('blur', forceRelease);
   }
   let fabJustDragged = false;
   makeDraggable(dragHead, panel, POS_KEY, { ignoreButtons: true });
@@ -541,6 +564,7 @@
     panel.style.top = '';
     panel.style.right = '16px';
     panel.style.bottom = '64px';
+    syncPanelMaxHeight(null);
     wrap.style.left = '';
     wrap.style.top = '';
     wrap.style.right = '16px';
@@ -552,6 +576,7 @@
   });
 
   // ---------- 簽／函範本分離載入 ----------
+  const selectedCaseNo = { sign: '', letter: '' };
   function getSignTemplates() {
     return (store.getConfig().templates || []).filter((t) => t.docKind === '簽');
   }
@@ -564,6 +589,7 @@
     const cfg = store.getConfig();
     signFields.year.value = tpl.fileYear || '';
     signFields.cls.value = tpl.fileClass || '';
+    selectedCaseNo.sign = tpl.caseNo || '';
     signFields.keep.value = tpl.keepYears || '';
     signFields.level.value = tpl.level || '';
     signFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
@@ -576,6 +602,7 @@
     const cfg = store.getConfig();
     letterFields.year.value = tpl.fileYear || '';
     letterFields.cls.value = tpl.fileClass || '';
+    selectedCaseNo.letter = tpl.caseNo || '';
     letterFields.keep.value = tpl.keepYears || '';
     letterFields.delegation.value = tpl.delegation || '';
     letterFields.level.value = tpl.level || '';
@@ -616,7 +643,7 @@
         signTplSel.appendChild(opt);
       });
       if (prevS && sList.some((t) => t.id === prevS)) signTplSel.value = prevS;
-      if (fillForms) {
+      if (fillForms || !dirtyForm.sign) {
         const picked = sList.find((t) => t.id === signTplSel.value) || sList[0];
         loadSignForm(picked);
       }
@@ -634,7 +661,7 @@
         letterTplSel.appendChild(opt);
       });
       if (prevL && lList.some((t) => t.id === prevL)) letterTplSel.value = prevL;
-      if (fillForms) {
+      if (fillForms || !dirtyForm.letter) {
         const picked = lList.find((t) => t.id === letterTplSel.value) || lList[0];
         loadLetterForm(picked);
       }
@@ -659,8 +686,8 @@
     fab.setAttribute('aria-expanded', String(open));
     if (open) {
       applySavedPos();
-      // 首次展開或不在「一鍵列印」分頁時，才自動依目前文稿切分頁，避免干擾列印作業
-      if (!hasAutoDetected || activeTab !== 'print') {
+      // 僅於首次展開時自動偵測目前文稿並切分頁，後續保留使用者自行切換的分頁
+      if (!hasAutoDetected) {
         hasAutoDetected = true;
         try {
           const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3000);
@@ -722,6 +749,7 @@
           docKind: '簽',
           fileYear: signFields.year.value.trim(),
           fileClass: signFields.cls.value.trim(),
+          caseNo: selectedCaseNo.sign || '',
           keepYears: signFields.keep.value.trim(),
           level: signFields.level.value.trim(),
           body: signFields.body.value,
@@ -750,6 +778,7 @@
           docKind: '函',
           fileYear: letterFields.year.value.trim(),
           fileClass: letterFields.cls.value.trim(),
+          caseNo: selectedCaseNo.letter || '',
           keepYears: letterFields.keep.value.trim(),
           delegation: letterFields.delegation.value.trim(),
           level: letterFields.level.value.trim(),
@@ -797,6 +826,7 @@
       }
       resetBtn();
       Object.values(fieldsMap).forEach((el) => { el.value = ''; });
+      selectedCaseNo[kindKey] = '';
       dirtyForm[kindKey] = true;
       setStatus('已清空所有欄位。', false);
     });
@@ -849,11 +879,12 @@
       docKind: '簽',
       fileYear: signFields.year.value.trim(),
       fileClass: signFields.cls.value.trim(),
+      caseNo: selectedCaseNo.sign || '',
       keepYears: signFields.keep.value.trim(),
       level: signFields.level.value.trim(),
       body: store.renderTemplateText(signFields.body.value, cfg.profile),
     };
-    const hasAny = job.fileYear || job.fileClass || job.keepYears || job.level || job.body.trim();
+    const hasAny = job.fileYear || job.fileClass || job.caseNo || job.keepYears || job.level || job.body.trim();
     if (!hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
     executeFill(job);
   });
@@ -864,6 +895,7 @@
       docKind: '函',
       fileYear: letterFields.year.value.trim(),
       fileClass: letterFields.cls.value.trim(),
+      caseNo: selectedCaseNo.letter || '',
       keepYears: letterFields.keep.value.trim(),
       delegation: letterFields.delegation.value.trim(),
       level: letterFields.level.value.trim(),
@@ -880,7 +912,7 @@
       body: store.renderTemplateText(letterFields.body.value, cfg.profile),
     };
     const hasDocNo = Object.values(job.docNo).some(Boolean);
-    const hasAny = job.fileYear || job.fileClass || job.keepYears || job.delegation || job.level
+    const hasAny = job.fileYear || job.fileClass || job.caseNo || job.keepYears || job.delegation || job.level
       || job.recipientsTo || job.recipientsCc || job.attachmentDesc || hasDocNo || job.body.trim();
     if (!hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
     executeFill(job);
@@ -947,6 +979,7 @@
   });
 
   $('#btn-inspect').addEventListener('click', async () => {
+    setStatus('🔍 正在讀取去識別化畫面結構…', false);
     try {
       const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 8000);
       const lines = [
@@ -960,11 +993,13 @@
       if (info.paraApis && info.paraApis.length) lines.push(`paraeditx API：${info.paraApis.join(', ')}`);
       if (info.jdocApis && info.jdocApis.length) lines.push(`jdoc API：${info.jdocApis.join(', ')}`);
       const text = lines.join('\n');
-      await copyClipboardSafe(text);
-      const summary = info.openDialogs && info.openDialogs.length
-        ? `（已複製含 ${info.openDialogs.length} 個開啟中彈窗之純結構診斷，不含公文內容）`
-        : '（已複製純結構與函式診斷結果，不含公文內容）';
-      setStatus(`${lines[0]}\n${summary}`, false);
+      const copied = await copyClipboardSafe(text);
+      const summary = copied
+        ? (info.openDialogs && info.openDialogs.length
+          ? `（已複製含 ${info.openDialogs.length} 個開啟中彈窗之純結構診斷，不含公文內容）`
+          : '（已複製純結構與函式診斷結果，不含公文內容）')
+        : '（已完成診斷，但瀏覽器拒絕自動寫入剪貼簿）';
+      setStatus(`${lines[0]}\n${summary}`, !copied);
     } catch (err) {
       setStatus(`✗ ${err.message}`, true);
     }

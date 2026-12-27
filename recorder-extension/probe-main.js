@@ -1,16 +1,32 @@
 /*
  * 頁面世界（MAIN world）唯讀偵測腳本：
- * 僅在收到隔離世界（content.js）的 postMessage 請求時，回報前端框架與目標元素的 UI 元件型別
- * （例如 Kendo UI、Telerik RadControls、CKEditor、TinyMCE、ASP.NET WebForms）。
- * 絕不讀取或回傳任何公文文字或欄位輸入值。
+ * 僅在同源 postMessage 請求時回報前端框架、Kendo DropDownList 選項清單、
+ * Kendo Grid 欄位結構、#tempStorage 鍵名結構與目標元素的 UI 元件型別。
+ * 絕不讀取或回傳任何公文文字、密碼／PIN 或欄位輸入值。
  */
 (function () {
   'use strict';
   if (window.__gwRecProbeMain) return;
   window.__gwRecProbeMain = true;
 
+  const ORIGIN = (location && location.origin && location.origin !== 'null') ? location.origin : null;
+  if (!ORIGIN) return;
+
   let printHookActive = false;
   let origPrint = null;
+
+  function safeShortText(raw, maxLen = 20) {
+    if (raw == null) return '';
+    let s = String(raw).replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    s = s.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL]');
+    s = s.replace(/\b[A-Z][1289]\d{8}\b/gi, '[TWID]');
+    s = s.replace(/\b(?:19|20)?\d{2,3}[\/.\-]\d{1,2}[\/.\-]\d{1,2}\b/g, '[DATE]');
+    s = s.replace(/\d{2,4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日/g, '[DATE]');
+    s = s.replace(/\d{4,}/g, '[NUM]');
+    if (s.length > maxLen) return `[TEXT:LEN:${s.length}]`;
+    return s;
+  }
 
   function ensurePrintHook(enable) {
     printHookActive = Boolean(enable);
@@ -20,7 +36,7 @@
         window.print = function () {
           if (printHookActive) {
             try {
-              window.postMessage({ type: 'GW_REC_PRINT_CALLED' }, '*');
+              window.postMessage({ type: 'GW_REC_PRINT_CALLED' }, ORIGIN);
             } catch (e) { /* ignore */ }
           }
           return origPrint.apply(this, arguments);
@@ -32,14 +48,10 @@
   function detectFrameworks() {
     const fw = {};
     try {
-      if (window.jQuery) {
-        fw.jquery = (window.jQuery.fn && window.jQuery.fn.jquery) || true;
-      }
+      if (window.jQuery) fw.jquery = (window.jQuery.fn && window.jQuery.fn.jquery) || true;
     } catch (e) { /* ignore */ }
     try {
-      if (window.kendo) {
-        fw.kendo = window.kendo.version || true;
-      }
+      if (window.kendo) fw.kendo = window.kendo.version || true;
     } catch (e) { /* ignore */ }
     try {
       if (typeof window.$find === 'function' || window.Telerik || (window.Sys && window.Sys.Application)) {
@@ -55,9 +67,7 @@
       }
     } catch (e) { /* ignore */ }
     try {
-      if (document.querySelector('.ck-editor, .ck-content')) {
-        fw.ckeditor5 = true;
-      }
+      if (document.querySelector('.ck-editor, .ck-content')) fw.ckeditor5 = true;
     } catch (e) { /* ignore */ }
     try {
       if (window.tinymce) {
@@ -85,16 +95,117 @@
     return fw;
   }
 
-  function inspectMarkedElement() {
-    const out = { kendoWidgets: [], telerikControl: null, ckeditorInstance: null };
-    const el = document.querySelector('[data-gw-rec-probe="1"]');
-    if (!el) return out;
+  function collectKendoSchemas() {
+    const out = { dropDowns: [], grids: [], tempStorageKeys: [] };
+    const $ = window.jQuery || window.$;
 
+    // 1. Kendo DropDownList / ComboBox 選項代碼（只取鍵值結構與去識別化短標籤）
     try {
-      el.removeAttribute('data-gw-rec-probe');
+      if ($ && window.kendo) {
+        const nodes = document.querySelectorAll('select, input[data-role="dropdownlist"], input[data-role="combobox"]');
+        for (const el of nodes) {
+          if (out.dropDowns.length >= 25) break;
+          const ddl = $(el).data('kendoDropDownList') || $(el).data('kendoComboBox');
+          if (!ddl) continue;
+          const valField = (ddl.options && ddl.options.dataValueField) || 'value';
+          const textField = (ddl.options && ddl.options.dataTextField) || 'text';
+          const rawItems = (ddl.dataSource && typeof ddl.dataSource.data === 'function')
+            ? Array.from(ddl.dataSource.data() || [])
+            : [];
+          const items = rawItems.slice(0, 40).map((it) => {
+            if (it && typeof it === 'object') {
+              return {
+                value: safeShortText(it[valField], 24),
+                text: safeShortText(it[textField], 20),
+              };
+            }
+            return { value: safeShortText(it, 24), text: safeShortText(it, 20) };
+          });
+          out.dropDowns.push({
+            id: el.id || '',
+            name: el.getAttribute('name') || '',
+            dataSpeedId: el.getAttribute('data-speed-id') || '',
+            optionLabel: safeShortText(ddl.options && ddl.options.optionLabel, 20),
+            itemCount: rawItems.length,
+            items,
+          });
+        }
+      }
     } catch (e) { /* ignore */ }
 
-    // 1. 檢查 Kendo UI widget（從自身往上找最多 4 層）
+    // 2. Kendo Grid 欄位結構（絕不讀取資料列實際公文內容）
+    try {
+      if ($ && window.kendo) {
+        const gridEls = document.querySelectorAll('[data-role="grid"], .k-grid');
+        const seen = new Set();
+        for (const el of gridEls) {
+          if (out.grids.length >= 10) break;
+          const grid = $(el).data('kendoGrid');
+          if (!grid || seen.has(grid)) continue;
+          seen.add(grid);
+          const cols = (grid.columns || []).slice(0, 40).map((c) => ({
+            field: c && c.field ? String(c.field).slice(0, 48) : '',
+            title: safeShortText(c && c.title, 20),
+            hidden: Boolean(c && c.hidden),
+            locked: Boolean(c && c.locked),
+          }));
+          const sampleKeys = [];
+          try {
+            const ds = grid.dataSource && typeof grid.dataSource.data === 'function' ? grid.dataSource.data() : null;
+            if (ds && ds.length > 0 && ds[0]) {
+              const first = typeof ds[0].toJSON === 'function' ? ds[0].toJSON() : ds[0];
+              if (first && typeof first === 'object') {
+                for (const k of Object.keys(first).slice(0, 40)) sampleKeys.push(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+          out.grids.push({
+            id: el.id || '',
+            rowCount: (grid.dataSource && typeof grid.dataSource.total === 'function')
+              ? Number(grid.dataSource.total() || 0)
+              : 0,
+            columns: cols,
+            dataItemKeys: sampleKeys,
+          });
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    // 3. #tempStorage JSON 鍵名結構（僅列鍵名，絕不輸出文號或承辦人值）
+    try {
+      const ts = document.getElementById('tempStorage');
+      if (ts) {
+        const raw = (ts.textContent || ts.value || '').trim();
+        if (raw) {
+          const outer = JSON.parse(raw);
+          const keys = Object.keys(outer || {}).slice(0, 20);
+          let nestedKeys = [];
+          if (outer && typeof outer.data === 'string') {
+            const inner = JSON.parse(outer.data);
+            nestedKeys = Object.keys(inner || {}).slice(0, 20);
+            if (inner && inner.EditorKeyInfo && typeof inner.EditorKeyInfo === 'object') {
+              out.editorKeyInfoKeys = Object.keys(inner.EditorKeyInfo).slice(0, 20);
+            }
+          }
+          out.tempStorageKeys = keys;
+          if (nestedKeys.length) out.tempStorageDataKeys = nestedKeys;
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    return out;
+  }
+
+  function inspectMarkedElement(probeToken) {
+    const out = { kendoWidgets: [], telerikControl: null, ckeditorInstance: null };
+    if (!probeToken) return out;
+    const selector = `[data-gw-rec-probe="${String(probeToken).replace(/[^a-zA-Z0-9_-]/g, '')}"]`;
+    const el = document.querySelector(selector);
+    if (!el) return out;
+
+    try { el.removeAttribute('data-gw-rec-probe'); } catch (e) { /* ignore */ }
+    if (String(el.type || '').toLowerCase() === 'password') return out;
+
     try {
       const $ = window.jQuery;
       if ($ && typeof $.fn === 'object') {
@@ -113,7 +224,6 @@
       }
     } catch (e) { /* ignore */ }
 
-    // 2. 檢查 Telerik / ASP.NET AJAX $find()
     try {
       if (typeof window.$find === 'function') {
         let cur = el;
@@ -132,7 +242,6 @@
       }
     } catch (e) { /* ignore */ }
 
-    // 3. 檢查是否在 CKEditor 4 容器內
     try {
       if (window.CKEDITOR && window.CKEDITOR.instances) {
         const ckeWrap = el.closest && el.closest('[id^="cke_"]');
@@ -149,7 +258,7 @@
   }
 
   window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.source !== window || ev.origin !== ORIGIN || !ev.data || typeof ev.data !== 'object') return;
     if (ev.data.type === 'GW_REC_SET_PRINT_HOOK') {
       ensurePrintHook(Boolean(ev.data.active));
       return;
@@ -158,10 +267,11 @@
       const reqId = ev.data.reqId;
       const result = {
         frameworks: ev.data.includeFrameworks ? detectFrameworks() : undefined,
-        elementInfo: ev.data.inspectMarked ? inspectMarkedElement() : undefined,
+        kendoSchemas: ev.data.includeKendoSchemas ? collectKendoSchemas() : undefined,
+        elementInfo: ev.data.probeToken ? inspectMarkedElement(ev.data.probeToken) : undefined,
       };
       try {
-        window.postMessage({ type: 'GW_REC_PROBE_RES', reqId, result }, '*');
+        window.postMessage({ type: 'GW_REC_PROBE_RES', reqId, result }, ORIGIN);
       } catch (e) { /* ignore */ }
     }
   });

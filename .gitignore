@@ -3,8 +3,6 @@ samples/
 .env
 *.log
 dist/
-extension/native/*.json
-extension-office/native/*.json
 
 # 商店上架打包產物（由 release/release.ps1 產生）
 /release/dist/
@@ -13,4 +11,3 @@ test/out/
 private/
 local-trace*.json
 gongwen-dom-trace-*.json
-

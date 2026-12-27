@@ -1,11 +1,11 @@
 /*
- * SPEED30 清單頁（/SPEED30/）與展期單報表頁（/SPEED30/ReportViewer/PreviewReport/*）
+ * SPEED30 清單頁（/SPEED30/）與專案管制申請單報表頁（/SPEED30/ReportViewer/PreviewReport/*）
  * 浮動輔助面板（ISOLATED world）— 統一暖紙手帳＋公文森林綠觸感風格
  *
  * 功能：
- *  1. 在 SPEED30 專案管制／展期表單中一鍵填入：紙本簽核、列管項目、事由核取、申請原因與預定工作事項
+ *  1. 在 SPEED30 專案管制申請表單（一般公文轉專案）中一鍵填入：紙本簽核、列管項目、事由核取、申請原因與預定工作事項
  *     （嚴格停在紅框「申請」前，絕不自動送出）。
- *  2. 在專案展期單報表預覽頁自動切換為「展期單列印／Chrome 匯出 PDF 輔助」，解決 Chrome 無法直接列印問題。
+ *  2. 在專案管制申請單報表預覽頁自動切換為「申請單列印／Chrome 匯出 PDF 輔助」，解決 Chrome 無法直接列印問題。
  */
 (function () {
   'use strict';
@@ -15,13 +15,15 @@
   const store = globalThis.GW_STORE;
   if (!store) return;
 
-  // 若目前頁面為登入頁（含可見密碼輸入框且非報表／展期畫面），不掛載浮動按鈕避免干擾
+  // 若目前頁面為登入頁（含可見密碼輸入框且非報表／申請畫面），不掛載浮動按鈕避免干擾
   function isLoginLikePage() {
     try {
-      const pw = document.querySelector('input[type="password"]');
-      if (!pw) return false;
-      const rect = pw.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && !document.getElementById('ApplyMonitorItem');
+      const pws = [...document.querySelectorAll('input[type="password"]')];
+      const hasVisiblePw = pws.some((pw) => {
+        const rect = pw.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      return hasVisiblePw && !document.getElementById('ApplyMonitorItem');
     } catch (e) {
       return false;
     }
@@ -31,10 +33,11 @@
   const IS_EDGE = /\bEdg\//.test(navigator.userAgent);
   const EXT_VER = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
     ? `v${chrome.runtime.getManifest().version}`
-    : 'v2.1.0';
+    : 'v2.1.1';
   const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
     ? window.location.origin
-    : '*';
+    : null;
+  if (!targetOrigin) return;
 
   const host = document.createElement('div');
   host.id = 'gw-speed30-host';
@@ -186,16 +189,16 @@
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
-    <div class="panel" id="panel" role="dialog" aria-label="專案展期與展期單輔助">
+    <div class="panel" id="panel" role="dialog" aria-label="專案管制申請與申請單輔助">
       <div class="head" id="drag-head" title="按住可拖曳面板位置">
         <div class="head-title">
-          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 展期單列印' : '⠿ 專案展期小幫手'}</h2>
+          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 專案管制申請小幫手'}</h2>
           <span class="ver-tag">${EXT_VER}</span>
         </div>
         <div class="head-act">
           <button type="button" class="icon-btn" id="btn-opts">⚙ 設定</button>
-          <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">↘</button>
-          <button type="button" class="icon-btn" id="btn-close" title="收合">－</button>
+          <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置" aria-label="重設面板位置">↘</button>
+          <button type="button" class="icon-btn" id="btn-close" title="收合" aria-label="收合面板">－</button>
         </div>
       </div>
 
@@ -204,7 +207,7 @@
           <div class="tip-box">
             ${IS_EDGE
               ? '目前為 <b>Edge</b>：可直接點報表列印按鈕，或先匯出 PDF 留存後列印。'
-              : '目前為 <b>Chrome</b>：直接列印展期單常受瀏覽器限制無畫面，建議直接點下方「匯出 PDF」下載後列印。'}
+              : '目前為 <b>Chrome</b>：直接列印專案管制申請單常受瀏覽器限制無畫面，建議直接點下方「匯出 PDF」下載後列印。'}
           </div>
           <button type="button" class="btn-pri" id="btn-rv-pdf">📄 展開「儲存至檔案 → PDF」（Chrome 推薦）</button>
           <button type="button" class="btn-sec" id="btn-rv-print">🖨 標示報表直接列印按鈕（Edge 適用）</button>
@@ -216,7 +219,7 @@
             <select id="ext-reason-sel"></select>
           </label>
           <label class="f">申請原因內容（可微調）
-            <textarea id="ext-reason-text" placeholder="請輸入本次申請展期原因"></textarea>
+            <textarea id="ext-reason-text" placeholder="請輸入本次專案管制申請原因"></textarea>
           </label>
           <details class="param-fold">
             <summary>▸ 展開調整列管項目、天數與工作事項</summary>
@@ -240,7 +243,7 @@
             </div>
           </details>
         </div>
-        <button type="button" class="btn-pri" id="btn-fill-ext">⚡ 一鍵填入專案展期表單（停在「申請」前）</button>
+        <button type="button" class="btn-pri" id="btn-fill-ext">⚡ 一鍵填入專案管制申請表單（停在「申請」前）</button>
         <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製申請原因（備用）</button>
       `}
 
@@ -253,7 +256,7 @@
 
     <div class="wrap" id="wrap">
       <button type="button" class="fab" id="fab" aria-expanded="false">
-        <span>${IS_REPORT_VIEWER ? '🖨 展期單列印' : '📅 專案展期'}</span>
+        <span>${IS_REPORT_VIEWER ? '🖨 申請單列印' : '📋 專案管制申請'}</span>
         <span class="fab-badge">${EXT_VER}</span>
       </button>
     </div>
@@ -278,6 +281,14 @@
       top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - Math.min(h, 80) - 8)),
     };
   }
+  function syncPanelMaxHeight(topPx) {
+    if (typeof topPx === 'number' && Number.isFinite(topPx)) {
+      const avail = Math.max(220, Math.floor(window.innerHeight - topPx - 14));
+      panel.style.maxHeight = `${avail}px`;
+    } else {
+      panel.style.maxHeight = '';
+    }
+  }
   function applySavedPos() {
     try {
       const raw = localStorage.getItem(POS_KEY);
@@ -289,6 +300,7 @@
           panel.style.top = `${c.top}px`;
           panel.style.right = 'auto';
           panel.style.bottom = 'auto';
+          syncPanelMaxHeight(c.top);
         }
       }
       const fraw = localStorage.getItem(FAB_POS_KEY);
@@ -307,6 +319,13 @@
   function makeDraggable(handleEl, targetEl, storageKey, opts = {}) {
     let dragging = null;
     handleEl.style.touchAction = 'none';
+    const forceRelease = () => {
+      if (!dragging) return;
+      const pid = dragging.pointerId;
+      dragging = null;
+      dragShield.classList.remove('on');
+      try { handleEl.releasePointerCapture(pid); } catch (err) { /* ignore */ }
+    };
     handleEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       if (opts.ignoreButtons && e.target.closest('button')) return;
@@ -333,23 +352,28 @@
       targetEl.style.top = `${c.top}px`;
       targetEl.style.right = 'auto';
       targetEl.style.bottom = 'auto';
+      if (targetEl === panel) syncPanelMaxHeight(c.top);
     });
     const endDrag = (e) => {
-      if (!dragging || e.pointerId !== dragging.pointerId) return;
+      if (!dragging || (e && typeof e.pointerId === 'number' && e.pointerId !== dragging.pointerId)) return;
       const wasMoved = dragging.moved;
+      const pid = dragging.pointerId;
       dragging = null;
       dragShield.classList.remove('on');
-      try { handleEl.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      try { handleEl.releasePointerCapture(pid); } catch (err) { /* ignore */ }
       if (wasMoved) {
         try {
           const rect = targetEl.getBoundingClientRect();
           localStorage.setItem(storageKey, JSON.stringify({ left: rect.left, top: rect.top }));
+          if (targetEl === panel) syncPanelMaxHeight(rect.top);
         } catch (err) { /* ignore */ }
         if (opts.onDragged) opts.onDragged();
       }
     };
     handleEl.addEventListener('pointerup', endDrag);
     handleEl.addEventListener('pointercancel', endDrag);
+    handleEl.addEventListener('lostpointercapture', forceRelease);
+    window.addEventListener('blur', forceRelease);
   }
   let fabJustDragged = false;
   makeDraggable(dragHead, panel, POS_KEY, { ignoreButtons: true });
@@ -364,6 +388,7 @@
     panel.style.top = '';
     panel.style.right = '16px';
     panel.style.bottom = '64px';
+    syncPanelMaxHeight(null);
     wrap.style.left = '';
     wrap.style.top = '';
     wrap.style.right = '16px';
@@ -393,8 +418,7 @@
   }
 
   window.addEventListener('message', (ev) => {
-    if (ev.source !== window || !ev.data || ev.data.type !== 'GW_SPEED30_EXT_RESULT') return;
-    if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
+    if (ev.source !== window || ev.origin !== targetOrigin || !ev.data || ev.data.type !== 'GW_SPEED30_EXT_RESULT') return;
     const rec = pending.get(ev.data.reqId);
     if (!rec) return;
     pending.delete(ev.data.reqId);
@@ -407,7 +431,8 @@
       const reqId = `ext-${Date.now()}-${++seq}`;
       const timer = setTimeout(() => {
         pending.delete(reqId);
-        resolve({ ok: false, error: '頁面引擎回應逾時，請確認畫面已載入完成。' });
+        try { window.postMessage({ type: 'GW_SPEED30_EXT_ABORT', reqId }, targetOrigin); } catch (e) { /* ignore */ }
+        resolve({ ok: false, error: '頁面引擎回應逾時，已中止背景操作，請確認畫面已載入完成。' });
       }, 12000);
       pending.set(reqId, { resolve, timer });
       window.postMessage({ type, reqId, payload }, targetOrigin);
@@ -444,6 +469,7 @@
       actionBusy = true;
       btnPdf.disabled = true;
       btnPrint.disabled = true;
+      setStatus('⏳ 正在定位報表列印／PDF 選項…', false);
       try {
         const res = await callMain('GW_SPEED30_REPORT_ASSIST', { mode });
         setStatus(res.ok ? `✓ ${res.summary}` : `✗ ${res.error}`, !res.ok);
@@ -474,14 +500,19 @@
     const workTplInp = $('#ext-work-tpl');
     const fillBtn = $('#btn-fill-ext');
     let userEditedReason = false;
+    let userEditedParams = false;
     let lastReasonIdx = '0';
 
     reasonTxt.addEventListener('input', () => { userEditedReason = true; });
+    [monitorInp, daysInp, reasonCodeSel, workTplInp].forEach((el) => {
+      el.addEventListener('input', () => { userEditedParams = true; });
+      el.addEventListener('change', () => { userEditedParams = true; });
+    });
 
     const renderConfig = (force = false) => {
       const ext = (store.getConfig().extensionPrefs) || {};
-      if (force || !monitorInp.value) monitorInp.value = ext.monitorItemKeyword || '';
-      if (force) {
+      if (force || !userEditedParams) {
+        monitorInp.value = ext.monitorItemKeyword || '';
         daysInp.value = String(ext.defaultDays != null ? ext.defaultDays : 0);
         reasonCodeSel.value = ext.reasonCode || 'ReasonsZ';
         workTplInp.value = ext.workItemTemplate || '{主旨}';
@@ -494,10 +525,13 @@
         opt.textContent = r.length > 28 ? `${r.slice(0, 28)}…` : r;
         reasonSel.appendChild(opt);
       });
-      if (reasons[0] && (!userEditedReason || !reasonTxt.value)) {
-        reasonTxt.value = reasons[0];
+      const keepIdx = Number(lastReasonIdx);
+      const validIdx = (Number.isInteger(keepIdx) && keepIdx >= 0 && keepIdx < reasons.length) ? keepIdx : 0;
+      if (reasons.length) reasonSel.value = String(validIdx);
+      if (reasons[validIdx] && (force || !userEditedReason || !reasonTxt.value)) {
+        reasonTxt.value = reasons[validIdx];
         userEditedReason = false;
-        lastReasonIdx = '0';
+        lastReasonIdx = String(validIdx);
       }
     };
 
@@ -527,18 +561,23 @@
 
     fillBtn.addEventListener('click', async () => {
       if (actionBusy) return;
+      const rawDays = Number(daysInp.value);
+      if (!Number.isFinite(rawDays) || rawDays < 0 || rawDays > 180) {
+        setStatus('⚠ 自訂天數請輸入 0～180 之間的整數（0 代表沿用系統帶出天數）。', true);
+        return;
+      }
       actionBusy = true;
       fillBtn.disabled = true;
       const cfgExt = (store.getConfig().extensionPrefs) || {};
       const payload = {
         applyType: cfgExt.applyType || 'Paper',
         monitorItemKeyword: monitorInp.value.trim(),
-        days: Number(daysInp.value) || 0,
+        days: Math.round(rawDays),
         reasonCode: reasonCodeSel.value,
         reason: reasonTxt.value.trim(),
         workItemTemplate: workTplInp.value.trim() || '{主旨}',
       };
-      setStatus('⏳ 正在填入專案展期表單與預定工作事項…', false);
+      setStatus('⏳ 正在填入專案管制申請表單與預定工作事項…', false);
       try {
         const res = await callMain('GW_SPEED30_EXT_FILL', payload);
         if (res.ok) {

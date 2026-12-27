@@ -50,10 +50,12 @@
       gap: 6px;
       align-items: center;
       margin-bottom: 6px;
+      flex-wrap: wrap;
     }
     .row:last-child { margin-bottom: 0; }
     input[type="text"], select {
       flex: 1;
+      min-width: 140px;
       padding: 5px 8px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
@@ -68,6 +70,9 @@
       color: #1f2328;
       font-size: 12px;
       cursor: pointer;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
     button:hover { background: #f1f5f9; }
@@ -155,7 +160,7 @@
   </h1>
 
   <div class="privacy-note">
-    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，絕不記錄真實輸入文字、密碼／PIN、文號數字或 URL 參數值。
+    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，絕不記錄真實輸入文字、密碼／PIN、文號數字、主旨長文字或 URL 參數值。
   </div>
 
   <div class="card">
@@ -165,7 +170,7 @@
       <button id="btnAddWildcard" type="button">＋ 加入同系子網域</button>
     </div>
     <div class="row">
-      <input id="hostInput" type="text" placeholder="手動輸入網域，例：odm.xxx.gov.tw 或 *.xxx.gov.tw" />
+      <input id="hostInput" type="text" placeholder="手動輸入網域，例：edoc.tnpd.gov.tw" />
       <button id="btnAddManual" type="button">新增</button>
     </div>
     <div id="hostChips" class="chips"></div>
@@ -191,7 +196,7 @@
       <button id="btnToggleRec" type="button" class="primary" style="flex:1;">🔴 開始側錄</button>
       <button id="btnSnapshot" type="button" class="blue">📸 掃描畫面表單</button>
     </div>
-    <div class="hint">提示：進入「簽／函編輯頁、列印彈窗、專案展期視窗」時，按一下「📸 掃描畫面表單」可一次抓齊整頁欄位與框架。</div>
+    <div class="hint">提示：進入「簽／函編輯頁、歸檔彈窗、專案管制申請視窗」時，按一下「📸 掃描畫面表單」可一次抓齊全框架欄位與下拉代碼。</div>
   </div>
 
   <div class="card">

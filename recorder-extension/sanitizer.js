@@ -36,6 +36,15 @@
     }
   }
 
+  function sanitizeIdentifier(rawId, maxLen = 64) {
+    if (rawId == null) return '';
+    let s = String(rawId).replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    s = s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '[UUID]');
+    s = s.replace(/\d{5,}/g, '[ID]');
+    return s.slice(0, maxLen);
+  }
+
   function sanitizeLabel(rawText, maxLen = 20) {
     if (rawText == null) return '';
     let s = String(rawText).replace(/\s+/g, ' ').trim();
@@ -53,9 +62,9 @@
     // 遮罩 4 位以上連續數字（文號、案號、統編、員工編號等）
     s = s.replace(/\d{4,}/g, '[NUM]');
 
+    // 超過長度上限一律完全遮蔽（不保留前綴明文，防止主旨或人名外洩）
     if (s.length > maxLen) {
-      const keep = Math.max(8, Math.min(14, maxLen - 6));
-      return `${s.slice(0, keep)}…[LEN:${s.length}]`;
+      return `[TEXT:LEN:${s.length}]`;
     }
     return s;
   }
@@ -64,9 +73,10 @@
     if (!rawHandler || typeof rawHandler !== 'string') return '';
     let s = rawHandler.replace(/\s+/g, ' ').trim();
     if (!s) return '';
-    // 遮罩單引號／雙引號字串參數
-    s = s.replace(/'[^']*'/g, "'[STR]'");
-    s = s.replace(/"[^"]*"/g, '"[STR]"');
+    // 遮罩單引號／雙引號／反引號字串（含跳脫引號）
+    s = s.replace(/'(?:\\.|[^'\\])*'/g, "'[STR]'");
+    s = s.replace(/"(?:\\.|[^"\\])*"/g, '"[STR]"');
+    s = s.replace(/`(?:\\.|[^`\\])*`/g, '`[STR]`');
     // 遮罩連續數字參數
     s = s.replace(/\b\d{2,}\b/g, '[NUM]');
     if (s.length > 120) {
@@ -96,12 +106,19 @@
       return { kind: 'file', fileCount: Number(info.fileCount || 0) };
     }
     if (tag === 'select') {
-      return {
+      const out = {
         kind: 'select',
         selectedIndex: typeof info.selectedIndex === 'number' ? info.selectedIndex : -1,
         optionCount: Number(info.optionCount || 0),
         selectedLabel: sanitizeLabel(info.selectedLabel || '', 18),
       };
+      if (Array.isArray(info.options) && info.options.length) {
+        out.options = info.options.slice(0, 40).map((o) => ({
+          value: sanitizeLabel(o && o.value != null ? String(o.value) : '', 24),
+          label: sanitizeLabel(o && o.label != null ? String(o.label) : '', 20),
+        }));
+      }
+      return out;
     }
     const len = Number(info.valueLength || 0);
     return {
@@ -110,6 +127,11 @@
       lengthBucket: lengthBucket(len),
     };
   }
+
+  const BLOCKED_WILDCARDS = new Set([
+    '*', '*.*', '*.tw', '*.gov.tw', '*.edu.tw', '*.com.tw', '*.org.tw', '*.idv.tw',
+    '*.com', '*.org', '*.net', '*.io', '*.dev',
+  ]);
 
   function normalizeHostPattern(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -125,7 +147,7 @@
     // 去除路徑與埠號
     s = s.replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
     // 禁止過寬規則
-    if (s === '*' || s === '*.*' || s === '*.tw' || s === '*.gov.tw' || s === '*.edu.tw' || s === '*.com') {
+    if (BLOCKED_WILDCARDS.has(s)) {
       return '';
     }
     if (s.startsWith('*.')) {
@@ -166,7 +188,11 @@
 
   function filterClasses(classList, maxCount = 6) {
     if (!classList) return [];
-    const arr = Array.isArray(classList) ? classList : String(classList).trim().split(/\s+/);
+    let raw = classList;
+    if (typeof raw === 'object' && !Array.isArray(raw) && typeof raw.baseVal === 'string') {
+      raw = raw.baseVal;
+    }
+    const arr = Array.isArray(raw) ? raw : String(raw).trim().split(/\s+/);
     const out = [];
     for (const c of arr) {
       if (!c || c.length > 48) continue;
@@ -181,6 +207,7 @@
 
   const api = {
     sanitizeUrl,
+    sanitizeIdentifier,
     sanitizeLabel,
     sanitizeHandler,
     lengthBucket,

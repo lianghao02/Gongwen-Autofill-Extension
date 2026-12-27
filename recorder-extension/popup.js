@@ -7,10 +7,23 @@
   const S = window.GW_REC_SANITIZER;
   const $ = (id) => document.getElementById(id);
 
-  let currentState = { recording: false, allowlist: [], activeTag: '導航：切換簽／函與創簽稿' };
+  const DEFAULT_TAG = '導航：切換簽／函與創簽稿';
+  const LEGACY_TAG_MAP = {
+    '專案展期': '專案管制申請',
+    '申請專案（一般公文轉專案）': '專案管制申請',
+  };
+
+  let currentState = { recording: false, allowlist: [], activeTag: DEFAULT_TAG };
   let currentEvents = [];
   let currentTabHost = '';
   let currentTabId = null;
+
+  function normalizeTag(raw) {
+    const mapped = LEGACY_TAG_MAP[raw] || raw;
+    const sel = $('tagSelect');
+    if (sel && [...sel.options].some((o) => o.value === mapped)) return mapped;
+    return DEFAULT_TAG;
+  }
 
   function setStatus(msg, isErr) {
     const el = $('statusMsg');
@@ -18,12 +31,18 @@
     el.style.color = isErr ? '#b91c1c' : '#0f766e';
   }
 
+  function formatLocalTimestamp() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  }
+
   function buildExportPayload() {
     return {
-      schemaVersion: '1.0',
+      schemaVersion: '1.1',
       tool: 'Gongwen-Autofill-Extension Safe DOM Recorder',
       exportedAt: new Date().toISOString(),
-      privacyNote: 'All input values, query parameter values, long text, and numeric IDs are redacted.',
+      privacyNote: 'All input values, password fields, query parameter values, long text, and numeric IDs are redacted.',
       allowlist: currentState.allowlist || [],
       eventCount: currentEvents.length,
       events: currentEvents,
@@ -45,7 +64,7 @@
       btnToggle.className = 'primary';
     }
 
-    $('tagSelect').value = currentState.activeTag || '導航：切換簽／函與創簽稿';
+    $('tagSelect').value = normalizeTag(currentState.activeTag);
     $('eventCount').textContent = String(currentEvents.length);
 
     const chips = $('hostChips');
@@ -87,7 +106,9 @@
       const recent = currentEvents.slice(-8).map((e) => {
         const target = e.element
           ? `${e.element.tag}${e.element.id ? '#' + e.element.id : ''} [${e.element.labelHint || e.element.selector}]`
-          : (e.kind === 'snapshot' ? `表單快照 (${e.counts.fields} 欄位 / ${e.counts.buttons} 按鈕)` : e.kind);
+          : (e.kind === 'snapshot'
+            ? `表單快照 (${e.counts.fields} 欄位 / ${e.counts.buttons} 按鈕 / ${e.counts.iframes} 框架)`
+            : e.kind);
         return `#${e.seq} [${e.tag}] ${e.kind} → ${target}`;
       });
       preview.textContent = recent.join('\n');
@@ -97,6 +118,10 @@
 
   function updateState(patch, cb) {
     chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch }, (res) => {
+      if (chrome.runtime.lastError) {
+        setStatus('擴充功能背景連線失敗，請重新開啟視窗。', true);
+        return;
+      }
       if (res && res.state) {
         currentState = res.state;
         render();
@@ -108,7 +133,7 @@
   function addHost(raw) {
     const clean = S.normalizeHostPattern(raw);
     if (!clean) {
-      setStatus('網域格式無效或過於寬泛（請輸入完整網域如 odm.xxx.gov.tw）', true);
+      setStatus('網域格式無效或過於寬泛（請輸入完整網域如 edoc.tnpd.gov.tw）', true);
       return;
     }
     const list = [...(currentState.allowlist || [])];
@@ -127,7 +152,7 @@
 
   function refreshAll() {
     chrome.runtime.sendMessage({ type: 'GW_REC_GET_ALL' }, (res) => {
-      if (!res) return;
+      if (chrome.runtime.lastError || !res) return;
       currentState = res.state || currentState;
       currentEvents = res.events || [];
       render();
@@ -162,46 +187,50 @@
   });
 
   $('tagSelect').addEventListener('change', () => {
-    updateState({ activeTag: $('tagSelect').value });
+    updateState({ activeTag: normalizeTag($('tagSelect').value) });
   });
 
   $('btnToggleRec').addEventListener('click', () => {
     if (!currentState.recording) {
-      if (!currentState.allowlist || currentState.allowlist.length === 0) {
-        if (currentTabHost) {
-          addHost(currentTabHost);
-        } else {
-          setStatus('請先新增至少一個公文系統網域再開始側錄！', true);
+      let nextAllowlist = [...(currentState.allowlist || [])];
+      if (nextAllowlist.length === 0) {
+        const cleanCurrent = S.normalizeHostPattern(currentTabHost);
+        if (!cleanCurrent) {
+          setStatus('請先新增至少一個有效公文系統網域再開始側錄！', true);
           return;
         }
+        nextAllowlist = [cleanCurrent];
       }
       updateState({
         recording: true,
-        allowlist: (currentState.allowlist && currentState.allowlist.length)
-          ? currentState.allowlist
-          : (currentTabHost ? [currentTabHost] : []),
+        allowlist: nextAllowlist,
+        activeTag: normalizeTag($('tagSelect').value),
         startedAt: new Date().toISOString(),
-      }, () => setStatus('開始側錄！若公文頁面剛剛已開啟，可直接開始點擊操作。'));
+      }, () => setStatus('開始側錄！若公文頁面剛剛已開啟，請先按一次 F5 重新整理再操作。'));
     } else {
       updateState({ recording: false }, () => setStatus('已停止側錄，可複製或下載去識別化 JSON。'));
     }
   });
 
   $('btnSnapshot').addEventListener('click', () => {
-    if (!currentState.allowlist || currentState.allowlist.length === 0) {
-      setStatus('請先將目前網域加入白名單再掃描畫面表單。', true);
+    if (!currentTabHost || !S.matchesAllowlist(currentTabHost, currentState.allowlist)) {
+      setStatus('目前分頁網域不在白名單中，請先按「＋ 加入目前網域」再掃描。', true);
       return;
     }
     chrome.runtime.sendMessage({
       type: 'GW_REC_TRIGGER_SNAPSHOT',
       tabId: currentTabId,
-      tag: $('tagSelect').value,
+      tag: normalizeTag($('tagSelect').value),
     }, (res) => {
+      if (chrome.runtime.lastError) {
+        setStatus('掃描失敗：請先重新整理公文分頁（F5）再試。', true);
+        return;
+      }
       if (res && res.ok) {
-        setStatus('已送出表單掃描指令，稍候 1 秒自動更新…');
-        setTimeout(refreshAll, 600);
+        setStatus('已送出全框架表單掃描指令，稍候自動更新…');
+        setTimeout(refreshAll, 700);
       } else {
-        setStatus(`掃描失敗（請確認公文分頁已重新整理）：${(res && res.error) || ''}`, true);
+        setStatus(`掃描失敗：${(res && res.error) || '請先按 F5 重新整理公文分頁'}`, true);
       }
     });
   });
@@ -230,14 +259,18 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gongwen-dom-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    a.download = `gongwen-dom-trace-${formatLocalTimestamp()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus(`已下載 ${currentEvents.length} 筆去識別化 JSON 檔案！`);
   });
 
   $('btnClear').addEventListener('click', () => {
+    if (currentEvents.length > 0 && !window.confirm(`確定要清空全部 ${currentEvents.length} 筆側錄紀錄嗎？`)) {
+      return;
+    }
     chrome.runtime.sendMessage({ type: 'GW_REC_CLEAR_EVENTS' }, () => {
+      if (chrome.runtime.lastError) return;
       currentEvents = [];
       render();
       setStatus('已清空側錄紀錄。');

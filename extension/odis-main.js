@@ -1,16 +1,16 @@
 /*
- * SPEED30 清單頁（/SPEED30/）與展期單報表預覽頁（/SPEED30/ReportViewer/PreviewReport/*）
+ * SPEED30 清單頁（/SPEED30/）與專案管制申請單報表預覽頁（/SPEED30/ReportViewer/PreviewReport/*）
  * 頁面世界（MAIN world）自動化引擎
  *
  * 實證 DOM 對應（edoc.tnpd.gov.tw）：
- *  - 專案展期表單：
+ *  - 專案管制申請表單（一般公文轉專案）：
  *    #Paper（紙本簽核）、#ApplyMonitorItem（Kendo DropDownList，如「非刑事類一般專案管制(30日曆天)」）、
  *    #ApplicationDays（變更後限辦天數）、#ApplicationDeadline（變更後限辦日期 YYY/MM/DD）、
  *    #Reasons1 ~ #Reasons6 / #ReasonsZ（申請事由核取方塊）、#ApplyDescription（申請原因）、
  *    #PlanWorkItemGrid（預定工作事項：#todo-PasswordPeriod 新增/儲存、#PlanWorkItemDesc、
  *      input[name="PlanWorkDateTimeStart"]、input[name="PlanWorkDateTimeEnd"]）、
  *    #ApplyProjectControl（最終「申請」按鈕——最保守護欄絕不自動點擊！）
- *  - 專案展期單報表預覽（DevExpress ReportViewer）：
+ *  - 專案管制申請單報表預覽（DevExpress ReportViewer）：
  *    #Ribbon_T0G0I0（列印）、#Ribbon_T0G1I0（儲存至檔案）、#Ribbon_PM_DXI0_T（PDF）
  */
 (function (root) {
@@ -67,12 +67,20 @@
       const win = el.ownerDocument && el.ownerDocument.defaultView;
       if (win && typeof win.getComputedStyle === 'function') {
         const cs = win.getComputedStyle(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden';
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
       }
       return true;
     } catch (e) {
       return true;
     }
+  }
+
+  let currentRunToken = 0;
+  function isAborted(opts) {
+    return !!(opts && typeof opts.runToken === 'number' && opts.runToken !== currentRunToken);
+  }
+  function assertNotAborted(opts) {
+    if (isAborted(opts)) throw new Error('作業已因逾時或中止而取消');
   }
 
   function hasPinGuard(doc) {
@@ -84,6 +92,10 @@
         const title = String(d.title || '');
         if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄中止自動填入，請人工親自操作。';
+        }
+        const modalTitles = [...(d.querySelectorAll ? d.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title') : [])];
+        if (modalTitles.some((t) => isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(String(t.textContent || '')))) {
+          return '偵測到憑證簽章對話窗，已依安全護欄中止自動填入，請人工親自操作。';
         }
         const pw = [...(d.querySelectorAll ? d.querySelectorAll('input[type="password"]') : [])].find((el) => isVisible(el));
         if (pw) return '偵測到密碼或自然人憑證 PIN 碼輸入框，已依安全護欄中止自動填入。';
@@ -104,6 +116,7 @@
 
   function setFieldValue(el, val) {
     if (!el) return false;
+    if (String(el.type || '').toLowerCase() === 'password') return false;
     const str = String(val == null ? '' : val);
     const win = el.ownerDocument && el.ownerDocument.defaultView;
     try {
@@ -145,7 +158,7 @@
     } catch (e) { /* ignore */ }
   }
 
-  async function selectMonitorItem(doc, keyword) {
+  async function selectMonitorItem(doc, keyword, opts = null) {
     const kw = String(keyword || '').trim();
     const sel = doc.getElementById('ApplyMonitorItem');
     if (!sel || !kw) return '';
@@ -155,26 +168,36 @@
     if ($ && typeof $(sel).data === 'function') {
       const ddl = $(sel).data('kendoDropDownList');
       if (ddl && ddl.dataSource) {
-        // 若非同步清單尚未載入完成，短暫等待最多 1.5 秒
         const waitEnd = Date.now() + 1500;
         let items = typeof ddl.dataSource.data === 'function' ? ddl.dataSource.data() : [];
         while ((!items || !items.length) && Date.now() < waitEnd) {
+          assertNotAborted(opts);
           await sleep(120);
           items = typeof ddl.dataSource.data === 'function' ? ddl.dataSource.data() : [];
         }
         let matchedIdx = -1;
         let matchedText = '';
+        let matchedVal = undefined;
+        const valField = (ddl.options && ddl.options.dataValueField) || 'Value';
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
           const txt = String((it && (it.Text || it.text || it.Name || it.name || it)) || '').trim();
           if (txt && txt.includes(kw)) {
             matchedIdx = i;
             matchedText = txt;
+            if (it && typeof it === 'object') {
+              matchedVal = it[valField] !== undefined ? it[valField] : (it.value !== undefined ? it.value : it.Value);
+            }
             break;
           }
         }
         if (matchedIdx >= 0) {
-          ddl.select(matchedIdx);
+          if (matchedVal !== undefined && typeof ddl.value === 'function') {
+            ddl.value(matchedVal);
+          } else {
+            const hasOptionLabel = Boolean(ddl.options && ddl.options.optionLabel);
+            ddl.select(hasOptionLabel ? matchedIdx + 1 : matchedIdx);
+          }
           ddl.trigger && ddl.trigger('change');
           $(sel).trigger && $(sel).trigger('change');
           return matchedText;
@@ -200,14 +223,11 @@
 
   function setDatePickerValue(inp, rocStr, adDate, $) {
     if (!inp) return false;
-    // 1. 先直接填入中華民國曆字串（如 115/12/23），等同人工鍵盤輸入並觸發 input/change/blur
     setFieldValue(inp, rocStr);
     if ($ && typeof $(inp).trigger === 'function') {
       try { $(inp).trigger('change'); } catch (e) { /* ignore */ }
     }
 
-    // 2. 若欄位掛有 Kendo DatePicker，僅在元件無法解析剛填的民國字串（value 為空或被當西元 < 1911 年）時，
-    //    才以西元 Date 物件同步；若寫入 Date 後畫面反而變成西元 4 碼年（2026/...），立即還原為中華民國曆字串
     if ($ && typeof $(inp).data === 'function' && adDate) {
       const dp = $(inp).data('kendoDatePicker') || $(inp).data('kendoDateTimePicker');
       if (dp && typeof dp.value === 'function') {
@@ -221,7 +241,6 @@
             if (typeof dp.trigger === 'function') dp.trigger('change');
             if (typeof $(inp).trigger === 'function') $(inp).trigger('change');
           } catch (e) { /* ignore */ }
-          // 若該 DatePicker 不是民國格式化器導致輸入框變西元 4 碼年，還原為中華民國曆字串
           if (/^\d{4}[\/\-]/.test(String(inp.value || '').trim())) {
             setFieldValue(inp, rocStr);
             if (typeof $(inp).trigger === 'function') {
@@ -234,7 +253,7 @@
     return true;
   }
 
-  async function waitForPlanInputs(doc, timeoutMs = 1500) {
+  async function waitForPlanInputs(doc, timeoutMs = 1500, opts = null) {
     const start = Date.now();
     const findAll = () => {
       const descInp = doc.getElementById('PlanWorkItemDesc')
@@ -244,21 +263,25 @@
       return { descInp, startInp, endInp };
     };
     while (Date.now() - start <= timeoutMs) {
+      assertNotAborted(opts);
       const found = findAll();
-      if (found.descInp || found.startInp || found.endInp) return found;
+      if (found.descInp && found.startInp && found.endInp) return found;
       await sleep(100);
     }
     return findAll();
   }
 
-  async function fillPlanWorkItem(doc, descText, startRoc, endRoc) {
+  async function fillPlanWorkItem(doc, descText, startRoc, endRoc, opts = null) {
+    assertNotAborted(opts);
+    const pinErr1 = hasPinGuard(doc);
+    if (pinErr1) throw new Error(pinErr1);
+
     const gridEl = doc.getElementById('PlanWorkItemGrid');
     const win = doc.defaultView || (IS_BROWSER ? window : null);
     const $ = win && (win.jQuery || win.$);
     const startDate = parseRocSlashToDate(startRoc);
     const endDate = parseRocSlashToDate(endRoc);
 
-    // 1. 優先走原生按鈕流程：「新增預定工作事項」→ 填入中華民國曆（YYY/MM/DD）→「儲存預定工作事項」
     const addBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-default')
       || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /新增預定工作事項/.test(a.textContent || ''));
     if (addBtn) {
@@ -266,7 +289,11 @@
       await sleep(180);
     }
 
-    const { descInp, startInp, endInp } = await waitForPlanInputs(doc, addBtn ? 1500 : 120);
+    const { descInp, startInp, endInp } = await waitForPlanInputs(doc, addBtn ? 1500 : 120, opts);
+    assertNotAborted(opts);
+    const pinErr2 = hasPinGuard(doc);
+    if (pinErr2) throw new Error(pinErr2);
+
     let touched = false;
     if (descInp && descText) { setFieldValue(descInp, descText); touched = true; }
     if (startInp && startRoc) { setDatePickerValue(startInp, startRoc, startDate, $); touched = true; }
@@ -274,13 +301,15 @@
 
     if (touched) {
       await sleep(160);
+      assertNotAborted(opts);
+      const pinErr3 = hasPinGuard(doc);
+      if (pinErr3) throw new Error(pinErr3);
       const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
         || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
       if (saveBtn) saveBtn.click();
       return true;
     }
 
-    // 2. 備援：若未展開 inline 編輯列，依 Kendo Schema 欄位型別決定傳 Date 或民國字串
     if (gridEl && $ && typeof $(gridEl).data === 'function') {
       const grid = $(gridEl).data('kendoGrid');
       if (grid && grid.dataSource && typeof grid.dataSource.add === 'function') {
@@ -293,6 +322,7 @@
           PlanWorkDateTimeEnd: endIsDate ? (endDate || endRoc) : endRoc,
         });
         await sleep(160);
+        assertNotAborted(opts);
         const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
           || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
         if (saveBtn) saveBtn.click();
@@ -303,12 +333,15 @@
     return false;
   }
 
-  async function fillExtensionModal(payload = {}, doc = (IS_BROWSER ? document : null)) {
+  const VALID_REASON_RE = /^Reasons([1-6]|Z)$/;
+
+  async function fillExtensionModal(payload = {}, doc = (IS_BROWSER ? document : null), opts = null) {
     if (!doc) return { ok: false, error: '找不到文件環境' };
+    assertNotAborted(opts);
     const pinErr = hasPinGuard(doc);
     if (pinErr) return { ok: false, error: pinErr };
 
-    // 確認專案展期表單已開啟（使用側錄實證之精確 ID）
+    // 確認專案管制申請表單已開啟（使用側錄實證之精確 ID）
     const monitorSel = doc.getElementById('ApplyMonitorItem');
     const descEl = doc.getElementById('ApplyDescription');
     const applyBtn = doc.getElementById('ApplyProjectControl');
@@ -318,7 +351,7 @@
         ok: false,
         notOpen: true,
         target,
-        error: '目前畫面尚未開啟「專案管制／專案展期」申請表單。請先在待辦清單點進案件的「專案展期」申請畫面後，再按一次填入。',
+        error: '目前畫面尚未開啟「專案管制申請」表單。請先在待辦清單點進案件的「專案管制申請」畫面後，再按一次填入。',
       };
     }
 
@@ -339,12 +372,12 @@
     const deadlineEl = doc.getElementById('ApplicationDeadline');
     const prevDeadline = String((deadlineEl && deadlineEl.value) || '').trim();
     if (payload.monitorItemKeyword) {
-      const picked = await selectMonitorItem(doc, payload.monitorItemKeyword);
+      const picked = await selectMonitorItem(doc, payload.monitorItemKeyword, opts);
       if (picked) {
         filled.push(`列管項目「${picked}」`);
-        // 輪詢等待系統重新帶算變更後限辦日期（最多 1.5 秒），避免內網稍慢讀到舊日期
         const waitEnd = Date.now() + 1500;
         while (deadlineEl && Date.now() < waitEnd) {
+          assertNotAborted(opts);
           const curVal = String(deadlineEl.value || '').trim();
           if (curVal && curVal !== prevDeadline) break;
           await sleep(120);
@@ -353,22 +386,32 @@
       }
     }
 
+    assertNotAborted(opts);
+    const pinErrMid = hasPinGuard(doc);
+    if (pinErrMid) return { ok: false, error: pinErrMid };
+
     // 3. 變更後限辦天數／日期（若使用者有指定 > 0 天數才覆寫；否則沿用系統帶出值）
     const customDays = Number(payload.days || 0);
     const daysEl = doc.getElementById('ApplicationDays');
     const win = doc.defaultView || (IS_BROWSER ? window : null);
     const $ = win && (win.jQuery || win.$);
-    if (Number.isFinite(customDays) && customDays > 0) {
+    if (Number.isFinite(customDays) && customDays > 0 && customDays <= 365) {
       const target = computeTargetDate(customDays, now);
       if (daysEl) setFieldValue(daysEl, String(target.days));
       if (deadlineEl) setDatePickerValue(deadlineEl, target.rocSlash, parseRocSlashToDate(target.rocSlash), $);
       filled.push(`變更後限辦 ${target.days} 天（${target.rocSlash}）`);
     }
 
-    // 4. 申請事由核取方塊（#Reasons1 ~ #Reasons6 / #ReasonsZ）
-    const reasonCode = String(payload.reasonCode || 'ReasonsZ').trim();
+    // 4. 申請事由核取方塊（嚴格白名單 #Reasons1 ~ #Reasons6 / #ReasonsZ 且限定 INPUT checkbox，絕不誤點申請鈕）
+    const rawReasonCode = String(payload.reasonCode || 'ReasonsZ').trim();
+    const reasonCode = VALID_REASON_RE.test(rawReasonCode) ? rawReasonCode : 'ReasonsZ';
     const reasonChk = doc.getElementById(reasonCode);
-    if (reasonChk) {
+    if (
+      reasonChk &&
+      reasonChk !== applyBtn &&
+      String(reasonChk.tagName || '').toUpperCase() === 'INPUT' &&
+      String(reasonChk.type || '').toLowerCase() === 'checkbox'
+    ) {
       if (!reasonChk.checked) reasonChk.click();
       filled.push(`事由勾選（${reasonCode}）`);
     }
@@ -388,7 +431,7 @@
     const endRoc = String((deadlineEl && deadlineEl.value) || '').trim() || computeTargetDate(customDays || 30, now).rocSlash;
 
     if (workDesc) {
-      const workOk = await fillPlanWorkItem(doc, workDesc, todayRoc, endRoc);
+      const workOk = await fillPlanWorkItem(doc, workDesc, todayRoc, endRoc, opts);
       if (workOk) filled.push(`預定工作事項（${todayRoc}～${endRoc}）`);
     }
 
@@ -397,7 +440,7 @@
       highlightGuard(
         doc,
         applyBtn,
-        '🔒 專案展期欄位與預定工作事項已填入完成，請目視核對日期與原因無誤後，親自按紅框「申請」。'
+        '🔒 專案管制申請欄位與預定工作事項已填入完成，請目視核對日期與原因無誤後，親自按紅框「申請」。'
       );
     }
 
@@ -407,11 +450,11 @@
       autoSubmitted: false,
       endRoc,
       filled,
-      error: filled.length ? '' : '未找到可寫入的展期欄位',
+      error: filled.length ? '' : '未找到可寫入的專案管制申請欄位',
     };
   }
 
-  // ---------- 專案展期單報表預覽頁（DevExpress ReportViewer）列印／匯出 PDF 輔助 ----------
+  // ---------- 專案管制申請單報表預覽頁（DevExpress ReportViewer）列印／匯出 PDF 輔助 ----------
   async function assistReportViewer(mode = 'pdf', doc = (IS_BROWSER ? document : null)) {
     if (!doc) return { ok: false, error: '找不到報表頁面' };
     const pinErr = hasPinGuard(doc);
@@ -419,61 +462,69 @@
 
     if (mode === 'print') {
       const printBtn = doc.getElementById('Ribbon_T0G0I0');
-      if (!printBtn) return { ok: false, error: '找不到報表列印按鈕，請確認展期單預覽畫面已完全載入。' };
+      if (!printBtn) return { ok: false, error: '找不到報表列印按鈕，請確認專案管制申請單預覽畫面已完全載入。' };
       highlightGuard(doc, printBtn, '🔒 請親自點擊紅框「列印」圖示（若 Chrome 沒跳出列印視窗，請改用右側「匯出 PDF」按鈕）。');
       return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已紅框標示報表列印按鈕' };
     }
 
-    // Chrome 專用解法：展開「儲存至檔案」選單並紅框高亮「PDF」（讓使用者點一下即下載並列印）
     const saveMenu = doc.getElementById('Ribbon_T0G1I0');
-    if (!saveMenu) return { ok: false, error: '找不到報表「儲存至檔案」按鈕，請確認展期單預覽畫面已完全載入。' };
+    if (!saveMenu) return { ok: false, error: '找不到報表「儲存至檔案」按鈕，請確認專案管制申請單預覽畫面已完全載入。' };
     saveMenu.click();
     await sleep(220);
 
     const pdfItem = doc.getElementById('Ribbon_PM_DXI0_T')
       || [...doc.querySelectorAll('span, a, li')].find((el) => isVisible(el) && /^PDF$/i.test(String(el.textContent || '').trim()));
     if (pdfItem) {
-      highlightGuard(doc, pdfItem, '🔒 已展開「儲存至檔案」，請點紅框「PDF」下載展期單後直接列印。');
+      highlightGuard(doc, pdfItem, '🔒 已展開「儲存至檔案」，請點紅框「PDF」下載專案管制申請單後直接列印。');
       return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已展開「儲存至檔案」並標示 PDF 選項' };
     }
 
-    highlightGuard(doc, saveMenu, '🔒 請點擊紅框「儲存至檔案」→「PDF」下載展期單後列印。');
+    highlightGuard(doc, saveMenu, '🔒 請點擊紅框「儲存至檔案」→「PDF」下載專案管制申請單後列印。');
     return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已標示「儲存至檔案」按鈕' };
   }
 
   if (IS_BROWSER) {
     let busy = false;
+    let activeReqId = '';
     const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
       ? window.location.origin
-      : '*';
+      : null;
 
-    window.addEventListener('message', async (ev) => {
-      if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
-      if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
-      const { type, reqId, payload } = ev.data;
-      if (type !== 'GW_SPEED30_EXT_FILL' && type !== 'GW_SPEED30_REPORT_ASSIST') return;
+    if (targetOrigin) {
+      window.addEventListener('message', async (ev) => {
+        if (ev.source !== window || ev.origin !== targetOrigin || !ev.data || typeof ev.data !== 'object') return;
+        const { type, reqId, payload } = ev.data;
+        if (type === 'GW_SPEED30_EXT_ABORT') {
+          if (!reqId || reqId === activeReqId) currentRunToken += 1;
+          return;
+        }
+        if (type !== 'GW_SPEED30_EXT_FILL' && type !== 'GW_SPEED30_REPORT_ASSIST') return;
 
-      const reply = (res) => {
-        window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
-      };
+        const reply = (res) => {
+          window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
+        };
 
-      if (busy) {
-        reply({ ok: false, error: '目前已有展期或報表作業執行中，請稍候再試。' });
-        return;
-      }
+        if (busy) {
+          reply({ ok: false, error: '目前已有專案管制申請或報表作業執行中，請稍候再試。' });
+          return;
+        }
 
-      busy = true;
-      try {
-        const res = type === 'GW_SPEED30_EXT_FILL'
-          ? await fillExtensionModal(payload || {}, document)
-          : await assistReportViewer((payload && payload.mode) || ev.data.mode || 'pdf', document);
-        reply(res);
-      } catch (err) {
-        reply({ ok: false, error: String(err && err.message || err) });
-      } finally {
-        busy = false;
-      }
-    });
+        busy = true;
+        activeReqId = String(reqId || '');
+        const runToken = ++currentRunToken;
+        try {
+          const res = type === 'GW_SPEED30_EXT_FILL'
+            ? await fillExtensionModal(payload || {}, document, { runToken })
+            : await assistReportViewer((payload && payload.mode) || ev.data.mode || 'pdf', document);
+          reply(res);
+        } catch (err) {
+          reply({ ok: false, error: String(err && err.message || err) });
+        } finally {
+          busy = false;
+          activeReqId = '';
+        }
+      });
+    }
   }
 
   const exported = {

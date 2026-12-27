@@ -752,7 +752,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(kDesc.value, '案情複雜尚待彙整佐證資料。', '無 #Subject 時應退回申請原因而非空泛文字');
   }
 
-  // 8. 實測 DevExpress 展期單報表預覽頁 Chrome PDF 輔助
+  // 8. 實測 DevExpress 專案管制申請單報表預覽頁 Chrome PDF 輔助
   const rvSave = makeEl('span', { id: 'Ribbon_T0G1I0', text: '儲存至檔案' });
   const rvPdf = makeEl('span', { id: 'Ribbon_PM_DXI0_T', text: 'PDF' });
   const rvDoc = makeDoc([rvSave, rvPdf]);
@@ -762,8 +762,71 @@ function makeFrame(pathname, doc, childFrames = []) {
   assert.strictEqual(rvPdf.clicks, 0, '最保守護欄：只高亮 PDF 項目，不自動連點');
   assert.ok(String(rvPdf.style.outline || '').includes('#dc2626'));
 
+  // 9A. 金魚審查回歸：reasonCode 白名單必擋 ApplyProjectControl，絕不誤點申請鈕
+  {
+    const descEl = makeEl('textarea', { id: 'ApplyDescription', value: '' });
+    const applyBtn = makeEl('a', { id: 'ApplyProjectControl', text: '申請' });
+    const rz = makeEl('input', { id: 'ReasonsZ', type: 'checkbox', checked: false });
+    const gDoc = makeDoc([descEl, applyBtn, rz]);
+    const res = await speed30.fillExtensionModal({
+      reasonCode: 'ApplyProjectControl',
+      reason: '白名單安全測試',
+      workItemTemplate: '',
+    }, gDoc);
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(applyBtn.clicks, 0, '異常 reasonCode 絕不可觸發 #ApplyProjectControl 點擊');
+    assert.strictEqual(rz.checked, true, '非法 reasonCode 應安全回退至 ReasonsZ 核取方塊');
+  }
+
+  // 9B. 金魚審查回歸：舊版 stopBeforeConfirm/duplex 遷移、匯入型別驗證與範本 ID 去重
+  {
+    const legacyStop = store.normalizePrintPrefs({ stopBeforeConfirm: true, duplex: false });
+    assert.strictEqual(legacyStop.autoPrint, false, '舊版 stopBeforeConfirm:true 不得靜默翻轉為自動送印');
+    assert.strictEqual(legacyStop.stopBeforeConfirm, true);
+    assert.strictEqual(legacyStop.duplexMode, 'simplex', '舊版 duplex:false 應遷移為固定單面');
+
+    assert.strictEqual(store.validateImportConfig({ profile: 'bad' }).ok, false, '非物件 profile 必須被拒絕');
+    assert.strictEqual(store.validateImportConfig({ printPrefs: [] }).ok, false, '陣列 printPrefs 必須被拒絕');
+    const partial = store.validateImportConfig({ printPrefs: { printerKeyword: 'SHARP' } });
+    assert.strictEqual(partial.ok, true);
+    assert.strictEqual(partial.isPartial, true, '不含 templates 的匯入應標記為部分匯入以保留既有範本');
+
+    const dedupCfg = store.normalizeConfig({
+      templates: [
+        { id: 'dup-id', label: '第一筆', docKind: '簽' },
+        { id: 'dup-id', label: '第二筆', docKind: '簽' },
+      ],
+    });
+    assert.strictEqual(dedupCfg.templates.length, 2);
+    assert.notStrictEqual(dedupCfg.templates[0].id, dedupCfg.templates[1].id, '重複範本 ID 必須自動去重');
+  }
+
+  // 9C. 金魚審查回歸：自動送印煞車（缺 #elmPrinter 與預覽缺選單皆強制紅框停手）
+  {
+    const pOk = makeEl('input', { id: 'elmOK', type: 'button', value: '確定' });
+    const pDocNoSel = makeDoc([pOk], '選擇印表機');
+    const pFrame = makeFrame('/file_system/docnet/dialog/printer.htm', pDocNoSel);
+    const mKids = [];
+    const pvDocNoSel = makeDoc([makeEl('span', { text: '共 1 頁' })], '預覽');
+    const pvFrame = makeFrame('/file_system/docnet/dialog/preview.htm', pvDocNoSel);
+    pvFrame.OnPrint = () => { mKids.push(pFrame); };
+    mKids.push(pvFrame);
+    const rWin = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [
+      makeFrame('/file_system/docnet/module/Main2.aspx', makeDoc([]), mKids),
+    ]);
+    const res = await docnet.preparePrint('簽', {
+      printerKeyword: 'SHARP',
+      duplexMode: 'auto',
+      autoPrint: true,
+    }, { rootWin: rWin });
+    assert.strictEqual(res.pausedAtConfirm, true, '預覽缺文稿與格式選單或印表機清單缺失時必須強制停手');
+    assert.strictEqual(res.autoClickedOk, false);
+    assert.strictEqual(pOk.clicks, 0);
+  }
+
   console.log('ALL docnet-core tests passed!');
 })().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+

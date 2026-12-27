@@ -1,5 +1,5 @@
 /*
- * 多組公文範本、列印偏好與專案展期設定資料層（純本機 chrome.storage.local）
+ * 多組公文範本、列印偏好與專案管制申請設定資料層（純本機 chrome.storage.local）
  * 支援瀏覽器（ISOLATED content script / options page）與 Node 單元測試。
  */
 (function (root) {
@@ -94,18 +94,32 @@
 
   const VALID_DUPLEX_MODES = ['auto', 'duplex', 'simplex'];
 
+  function isPlainObject(v) {
+    return !!v && typeof v === 'object' && !Array.isArray(v);
+  }
+
   function normalizePrintPrefs(p) {
-    const src = (p && typeof p === 'object') ? p : {};
+    const src = isPlainObject(p) ? p : {};
     const defPrint = (EDITION.defaults && EDITION.defaults.printPrefs) || {};
     const targets = Array.isArray(src.defaultTargets)
       ? src.defaultTargets.filter((x) => VALID_KINDS.includes(x))
       : ['簽', '函稿', '函'];
-    const duplexMode = VALID_DUPLEX_MODES.includes(src.duplexMode)
-      ? src.duplexMode
-      : (defPrint.duplexMode || 'auto');
-    const autoPrint = typeof src.autoPrint === 'boolean'
-      ? src.autoPrint
-      : (defPrint.autoPrint !== false);
+    let duplexMode;
+    if (VALID_DUPLEX_MODES.includes(src.duplexMode)) {
+      duplexMode = src.duplexMode;
+    } else if (src.duplex === false) {
+      duplexMode = 'simplex';
+    } else {
+      duplexMode = defPrint.duplexMode || 'auto';
+    }
+    let autoPrint;
+    if (typeof src.autoPrint === 'boolean') {
+      autoPrint = src.autoPrint;
+    } else if (typeof src.stopBeforeConfirm === 'boolean') {
+      autoPrint = !src.stopBeforeConfirm;
+    } else {
+      autoPrint = defPrint.autoPrint !== false;
+    }
     const autoClosePreview = typeof src.autoClosePreview === 'boolean'
       ? src.autoClosePreview
       : (defPrint.autoClosePreview !== false);
@@ -123,7 +137,7 @@
   const VALID_REASON_CODES = ['Reasons1', 'Reasons2', 'Reasons3', 'Reasons4', 'Reasons5', 'Reasons6', 'ReasonsZ'];
 
   function normalizeExtensionPrefs(e) {
-    const src = (e && typeof e === 'object') ? e : {};
+    const src = isPlainObject(e) ? e : {};
     const defExt = (EDITION.defaults && EDITION.defaults.extensionPrefs) || {};
     const days = Number(src.defaultDays);
     const validDays = Number.isFinite(days) && days >= 0 && days <= 180 ? Math.round(days) : (defExt.defaultDays || 0);
@@ -144,17 +158,36 @@
     };
   }
 
+  const MAX_TEMPLATES = 200;
+
+  function deduplicateTemplates(list) {
+    const seen = new Set();
+    return list.slice(0, MAX_TEMPLATES).map((tpl) => {
+      let id = tpl.id || 'tpl';
+      if (seen.has(id)) {
+        let n = 2;
+        while (seen.has(`${id}-${n}`)) n += 1;
+        id = `${id}-${n}`;
+      }
+      seen.add(id);
+      return id === tpl.id ? tpl : { ...tpl, id };
+    });
+  }
+
   function normalizeConfig(raw) {
-    const def = (EDITION.defaults && typeof EDITION.defaults === 'object') ? EDITION.defaults : {};
-    const src = (raw && typeof raw === 'object') ? raw : {};
+    const def = isPlainObject(EDITION.defaults) ? EDITION.defaults : {};
+    const src = isPlainObject(raw) ? raw : {};
     const hasExplicitTemplates = Array.isArray(src.templates);
     const rawTpls = hasExplicitTemplates
       ? src.templates
       : (Array.isArray(def.templates) ? def.templates : []);
-    const templates = rawTpls
-      .map((t, i) => normalizeTemplate(t, i))
-      .filter((t) => t.label);
-    const profileSrc = (src.profile && typeof src.profile === 'object') ? src.profile : {};
+    const templates = deduplicateTemplates(
+      rawTpls
+        .slice(0, MAX_TEMPLATES)
+        .map((t, i) => normalizeTemplate(t, i))
+        .filter((t) => t.label)
+    );
+    const profileSrc = isPlainObject(src.profile) ? src.profile : {};
     return {
       version: 2,
       conservativeGuard: true,
@@ -164,7 +197,7 @@
       },
       templates: hasExplicitTemplates
         ? templates
-        : (templates.length ? templates : (def.templates || []).map((t, i) => normalizeTemplate(t, i))),
+        : (templates.length ? templates : deduplicateTemplates((def.templates || []).map((t, i) => normalizeTemplate(t, i)))),
       printPrefs: normalizePrintPrefs(src.printPrefs || def.printPrefs),
       extensionPrefs: normalizeExtensionPrefs(src.extensionPrefs || def.extensionPrefs),
       updatedAt: cleanStr(src.updatedAt, 40) || '',
@@ -172,18 +205,29 @@
   }
 
   function validateImportConfig(parsed) {
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isPlainObject(parsed)) {
       return { ok: false, error: '設定檔根層必須為 JSON 物件' };
     }
     const hasTemplates = Array.isArray(parsed.templates);
-    const hasKnownSection = !!(parsed.printPrefs || parsed.extensionPrefs || parsed.profile);
+    const sectionKeys = ['printPrefs', 'extensionPrefs', 'profile'];
+    for (const key of sectionKeys) {
+      if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
+        return { ok: false, error: `${key} 欄位格式必須為 JSON 物件` };
+      }
+    }
+    const hasKnownSection = sectionKeys.some((key) => isPlainObject(parsed[key]));
     if (!hasTemplates && !hasKnownSection) {
       return { ok: false, error: '檔案不含本擴充功能的範本或設定欄位，已拒絕匯入以免覆蓋現有設定' };
     }
-    if (hasTemplates && parsed.templates.some((t) => !t || typeof t !== 'object' || Array.isArray(t))) {
-      return { ok: false, error: 'templates 欄位格式異常，請確認檔案未受損' };
+    if (hasTemplates) {
+      if (parsed.templates.length > MAX_TEMPLATES) {
+        return { ok: false, error: `範本數量超過上限（最多 ${MAX_TEMPLATES} 組）` };
+      }
+      if (parsed.templates.some((t) => !isPlainObject(t))) {
+        return { ok: false, error: 'templates 欄位格式異常，請確認檔案未受損' };
+      }
     }
-    return { ok: true };
+    return { ok: true, isPartial: !hasTemplates };
   }
 
   function formatRocDate(now = new Date()) {

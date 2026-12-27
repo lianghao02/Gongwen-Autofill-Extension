@@ -11,6 +11,8 @@
   const S = window.GW_REC_SANITIZER;
   if (!S) return;
 
+  const ORIGIN = (location && location.origin && location.origin !== 'null') ? location.origin : null;
+
   const FLOW_TAGS = [
     '導航：切換簽／函與創簽稿',
     '歸檔：單一與批次歸檔',
@@ -22,6 +24,14 @@
     '專案管制申請',
     '其他',
   ];
+  const LEGACY_TAG_MAP = {
+    '專案展期': '專案管制申請',
+    '申請專案（一般公文轉專案）': '專案管制申請',
+  };
+  function normalizeTag(raw) {
+    const mapped = LEGACY_TAG_MAP[raw] || raw;
+    return FLOW_TAGS.includes(mapped) ? mapped : FLOW_TAGS[0];
+  }
 
   let state = { recording: false, allowlist: [], activeTag: FLOW_TAGS[0] };
   let active = false;
@@ -33,14 +43,40 @@
     try { return window === window.top; } catch (e) { return false; }
   })();
 
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      if (!el.getClientRects || el.getClientRects().length === 0) return false;
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 安全護欄：若目前畫面有可見密碼欄或自然人憑證 PIN 視窗，暫停記錄敏感互動
+  function hasVisiblePinOrPassword() {
+    try {
+      const pws = document.querySelectorAll('input[type="password"]');
+      for (const el of pws) {
+        if (isVisible(el)) return true;
+      }
+      const titles = document.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title');
+      for (const t of titles) {
+        if (isVisible(t) && /PIN|自然人憑證|憑證簽章|HiPKI/i.test(t.textContent || '')) return true;
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
   function getFrameMeta() {
     let frameName = '';
     let frameId = '';
     let depth = 0;
-    try { frameName = String(window.name || '').slice(0, 40); } catch (e) { /* ignore */ }
+    try { frameName = S.sanitizeIdentifier(window.name || '', 40); } catch (e) { /* ignore */ }
     try {
       if (window.frameElement) {
-        frameId = String(window.frameElement.id || window.frameElement.name || '').slice(0, 40);
+        frameId = S.sanitizeIdentifier(window.frameElement.id || window.frameElement.name || '', 40);
       }
     } catch (e) { /* cross-origin parent */ }
     try {
@@ -61,6 +97,7 @@
   }
 
   function probeMainWorld(opts) {
+    if (!ORIGIN) return Promise.resolve({});
     return new Promise((resolve) => {
       const reqId = `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const timer = setTimeout(() => {
@@ -68,14 +105,14 @@
         resolve({});
       }, 250);
       function onMsg(ev) {
-        if (ev.source !== window || !ev.data || ev.data.type !== 'GW_REC_PROBE_RES' || ev.data.reqId !== reqId) return;
+        if (ev.source !== window || ev.origin !== ORIGIN || !ev.data || ev.data.type !== 'GW_REC_PROBE_RES' || ev.data.reqId !== reqId) return;
         clearTimeout(timer);
         window.removeEventListener('message', onMsg);
         resolve(ev.data.result || {});
       }
       window.addEventListener('message', onMsg);
       try {
-        window.postMessage(Object.assign({ type: 'GW_REC_PROBE_REQ', reqId }, opts), '*');
+        window.postMessage(Object.assign({ type: 'GW_REC_PROBE_REQ', reqId }, opts), ORIGIN);
       } catch (e) {
         clearTimeout(timer);
         window.removeEventListener('message', onMsg);
@@ -89,22 +126,29 @@
     return String(str).replace(/([!"#$%&'()*+,.\/:;<=>?@\[\\\]^`{|}~])/g, '\\$1');
   }
 
+  function getClassString(el) {
+    if (!el) return '';
+    return el.getAttribute ? (el.getAttribute('class') || '') : '';
+  }
+
   function buildSelector(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.id) return `#${cssEscape(el.id)}`;
+    const speedId = el.getAttribute && el.getAttribute('data-speed-id');
+    if (el.id) return `#${cssEscape(S.sanitizeIdentifier(el.id, 64))}`;
+    if (speedId) return `${el.tagName.toLowerCase()}[data-speed-id="${cssEscape(S.sanitizeIdentifier(speedId, 48))}"]`;
     const tag = el.tagName.toLowerCase();
     const nameAttr = el.getAttribute('name');
-    if (nameAttr) return `${tag}[name="${cssEscape(nameAttr)}"]`;
+    if (nameAttr) return `${tag}[name="${cssEscape(S.sanitizeIdentifier(nameAttr, 48))}"]`;
 
     const parts = [];
     let cur = el;
     for (let i = 0; i < 4 && cur && cur.nodeType === 1; i++) {
       const t = cur.tagName.toLowerCase();
       if (cur.id) {
-        parts.unshift(`#${cssEscape(cur.id)}`);
+        parts.unshift(`#${cssEscape(S.sanitizeIdentifier(cur.id, 64))}`);
         break;
       }
-      const cls = S.filterClasses(cur.className, 2);
+      const cls = S.filterClasses(getClassString(cur), 2);
       let seg = t + (cls.length ? '.' + cls.map(cssEscape).join('.') : '');
       const parent = cur.parentElement;
       if (parent) {
@@ -141,22 +185,24 @@
     const wrapLabel = el.closest && el.closest('label');
     if (wrapLabel && wrapLabel.textContent) candidates.push(wrapLabel.textContent);
 
-    // 常見政府系統表格排版：<th>欄位名稱</th><td><input></td> 或 <td>欄位名稱</td><td><input></td>
+    // 表格排版僅從 <th> 取得欄位標籤，不從資料 <td> 取值避免帶入公文文字
     const td = el.closest && el.closest('td');
-    if (td && td.previousElementSibling) {
+    if (td && td.previousElementSibling && td.previousElementSibling.tagName === 'TH') {
       const prevText = td.previousElementSibling.textContent || '';
       if (prevText.trim()) candidates.push(prevText);
     }
 
     const tag = el.tagName.toLowerCase();
-    if (tag === 'button' || tag === 'a' || tag === 'th' || tag === 'li' || tag === 'span' || tag === 'label') {
+    // 避開 Kendo 資料列內的動態主旨連結，只取按鈕／頁籤／標籤文字
+    const inGridBody = Boolean(el.closest && el.closest('.k-grid-content, tbody tr.k-master-row'));
+    if (!inGridBody && (tag === 'button' || tag === 'a' || tag === 'th' || tag === 'label')) {
       candidates.push(el.textContent || '');
     } else if (tag === 'input' && /^(button|submit|reset)$/i.test(el.type || '')) {
       candidates.push(el.value || '');
     }
 
     for (const c of candidates) {
-      const cleaned = S.sanitizeLabel(c, 22);
+      const cleaned = S.sanitizeLabel(c, 20);
       if (cleaned) return cleaned;
     }
     return '';
@@ -171,18 +217,24 @@
 
     const colIndex = Array.prototype.indexOf.call(tr.children, cell);
     let headerText = '';
+    let dataField = '';
     try {
-      const theadRow = table.querySelector('thead tr');
-      const headerRow = theadRow || table.querySelector('tr');
+      // Kendo Grid 表頭在同 .k-grid 下的 .k-grid-header thead th，絕不退回取資料列 <td>
+      const kGrid = table.closest('.k-grid');
+      const headerRow = (kGrid && kGrid.querySelector('.k-grid-header thead tr'))
+        || table.querySelector('thead tr');
       if (headerRow && headerRow.children[colIndex]) {
-        headerText = S.sanitizeLabel(headerRow.children[colIndex].textContent || '', 18);
+        const th = headerRow.children[colIndex];
+        headerText = S.sanitizeLabel(th.textContent || '', 18);
+        dataField = S.sanitizeIdentifier(th.getAttribute('data-field') || '', 40);
       }
     } catch (e) { /* ignore */ }
 
     return {
-      tableId: table.id || '',
-      tableClasses: S.filterClasses(table.className, 3),
+      tableId: S.sanitizeIdentifier(table.id || '', 48),
+      tableClasses: S.filterClasses(getClassString(table), 3),
       colIndex,
+      dataField: dataField || undefined,
       headerHint: headerText,
     };
   }
@@ -194,7 +246,15 @@
     if (el.isContentEditable) return true;
     const role = (el.getAttribute('role') || '').toLowerCase();
     if (['button', 'tab', 'menuitem', 'option', 'checkbox', 'radio', 'combobox', 'listbox', 'link', 'treeitem'].includes(role)) return true;
-    if (el.hasAttribute('onclick') || el.hasAttribute('data-role') || el.hasAttribute('data-bind')) return true;
+    if (
+      el.hasAttribute('onclick') ||
+      el.hasAttribute('data-role') ||
+      el.hasAttribute('data-bind') ||
+      el.hasAttribute('data-speed-id') ||
+      el.hasAttribute('data-speed-control')
+    ) return true;
+    const cls = getClassString(el);
+    if (/\b(k-button|ModeBtn|MgrBtn|btn)\b/.test(cls)) return true;
     return false;
   }
 
@@ -210,24 +270,43 @@
     return rawTarget;
   }
 
-  async function describeElement(el, withProbe) {
+  // 同步建立完整去識別化描述（絕不讀取 password 欄位 value）
+  function describeElementSync(el) {
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute('type') || '').toLowerCase();
+    const isPassword = tag === 'input' && type === 'password';
+
     const desc = {
       tag,
-      id: el.id || '',
-      name: el.getAttribute('name') || '',
+      id: S.sanitizeIdentifier(el.id || '', 64),
+      name: S.sanitizeIdentifier(el.getAttribute('name') || '', 48),
       type: type || undefined,
       role: el.getAttribute('role') || undefined,
-      classes: S.filterClasses(el.className, 6),
+      classes: S.filterClasses(getClassString(el), 6),
       selector: buildSelector(el),
-      labelHint: findLabelHint(el),
+      labelHint: isPassword ? '[PASSWORD_FIELD]' : findLabelHint(el),
       dataAttrs: {},
     };
 
-    for (const attr of ['data-role', 'data-bind', 'data-field', 'data-action', 'data-toggle', 'data-target']) {
+    for (const attr of [
+      'data-speed-id',
+      'data-speed-control',
+      'data-speed-funcid',
+      'data-role',
+      'data-bind',
+      'data-field',
+      'data-action',
+      'data-toggle',
+      'data-target',
+    ]) {
       const v = el.getAttribute(attr);
-      if (v) desc.dataAttrs[attr] = S.sanitizeLabel(v, 40);
+      if (v) desc.dataAttrs[attr] = S.sanitizeLabel(v, 48);
+    }
+    const speedUrl = el.getAttribute('data-speed-url');
+    if (speedUrl) {
+      try {
+        desc.dataAttrs['data-speed-url'] = S.sanitizeUrl(new URL(speedUrl, location.href).href).pathname;
+      } catch (e) { /* ignore */ }
     }
     if (Object.keys(desc.dataAttrs).length === 0) delete desc.dataAttrs;
 
@@ -247,7 +326,12 @@
     const tbl = getTableContext(el);
     if (tbl) desc.table = tbl;
 
-    if (['input', 'select', 'textarea'].includes(tag) || el.isContentEditable) {
+    if (isPassword) {
+      desc.inputState = { kind: 'password', redacted: true };
+    } else if (['input', 'select', 'textarea'].includes(tag) || el.isContentEditable) {
+      const selectOpts = tag === 'select' && el.options
+        ? [...el.options].slice(0, 40).map((o) => ({ value: o.value, label: o.textContent || '' }))
+        : undefined;
       desc.inputState = S.classifyInputState({
         tag,
         type,
@@ -258,26 +342,12 @@
         selectedLabel: (el.options && el.selectedIndex >= 0 && el.options[el.selectedIndex])
           ? el.options[el.selectedIndex].textContent
           : '',
+        options: selectOpts,
         isContentEditable: Boolean(el.isContentEditable),
         valueLength: el.isContentEditable
           ? (el.textContent || '').trim().length
           : String(el.value || '').length,
       });
-    }
-
-    if (withProbe) {
-      try {
-        el.setAttribute('data-gw-rec-probe', '1');
-        const probed = await probeMainWorld({ inspectMarked: true });
-        if (probed && probed.elementInfo) {
-          const info = probed.elementInfo;
-          if ((info.kendoWidgets && info.kendoWidgets.length) || info.telerikControl || info.ckeditorInstance) {
-            desc.widgets = info;
-          }
-        }
-      } catch (e) {
-        try { el.removeAttribute('data-gw-rec-probe'); } catch (e2) { /* ignore */ }
-      }
     }
 
     return desc;
@@ -287,55 +357,82 @@
     try {
       chrome.runtime.sendMessage({
         type: 'GW_REC_ADD_EVENT',
-        event: Object.assign({ frame: getFrameMeta(), tag: state.activeTag }, payload),
-      });
+        event: Object.assign({ frame: getFrameMeta(), tag: normalizeTag(state.activeTag) }, payload),
+      }, () => { void chrome.runtime.lastError; });
     } catch (e) { /* extension reloaded */ }
   }
 
-  async function onClick(ev) {
-    if (!active) return;
-    const el = resolveTargetElement(ev.target);
-    if (!el) return;
+  function maybeProbeWidgetAsync(el, kind) {
+    if (!ORIGIN || !el || (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password')) return;
+    const probeToken = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      el.setAttribute('data-gw-rec-probe', probeToken);
+      probeMainWorld({ probeToken }).then((probed) => {
+        try { el.removeAttribute('data-gw-rec-probe'); } catch (e) { /* ignore */ }
+        const info = probed && probed.elementInfo;
+        if (!active || !info) return;
+        if ((info.kendoWidgets && info.kendoWidgets.length) || info.telerikControl || info.ckeditorInstance) {
+          sendEvent({
+            kind: `${kind}_widget_hint`,
+            selector: buildSelector(el),
+            widgets: info,
+          });
+        }
+      });
+    } catch (e) {
+      try { el.removeAttribute('data-gw-rec-probe'); } catch (e2) { /* ignore */ }
+    }
+  }
 
-    const key = `${el.tagName}|${el.id}|${el.getAttribute('name') || ''}|${(el.className || '').toString().slice(0, 30)}`;
+  // 立即同步送出事件，不等待 postMessage 往返，避免關閉彈窗或 PostBack 漏錄
+  function onClick(ev) {
+    if (!active || hasVisiblePinOrPassword()) return;
+    const el = resolveTargetElement(ev.target);
+    if (!el || (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password')) return;
+
+    const key = `${el.tagName}|${el.id}|${el.getAttribute('name') || ''}|${el.getAttribute('data-speed-id') || ''}|${getClassString(el).slice(0, 30)}`;
     const now = Date.now();
     if (key === lastClickKey && now - lastClickAt < 250) return;
     lastClickKey = key;
     lastClickAt = now;
 
-    const element = await describeElement(el, true);
+    const element = describeElementSync(el);
     sendEvent({ kind: 'click', element });
+    maybeProbeWidgetAsync(el, 'click');
   }
 
-  async function onChange(ev) {
-    if (!active) return;
+  function onChange(ev) {
+    if (!active || hasVisiblePinOrPassword()) return;
     const el = resolveTargetElement(ev.target);
-    if (!el) return;
-    const element = await describeElement(el, true);
+    if (!el || (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password')) return;
+    const element = describeElementSync(el);
     sendEvent({ kind: 'change', element });
+    maybeProbeWidgetAsync(el, 'change');
   }
 
-  async function onFocusOut(ev) {
-    if (!active) return;
+  function onFocusOut(ev) {
+    if (!active || hasVisiblePinOrPassword()) return;
     const el = resolveTargetElement(ev.target);
     if (!el) return;
     const tag = el.tagName.toLowerCase();
-    if (!el.isContentEditable && tag !== 'textarea' && !(tag === 'input' && /^(text|search|date|datetime-local|number|email|url|tel|)$/i.test(el.type || ''))) {
+    const type = String(el.type || '').toLowerCase();
+    if (tag === 'input' && type === 'password') return;
+    if (!el.isContentEditable && tag !== 'textarea' && !(tag === 'input' && /^(text|search|date|datetime-local|number|email|url|tel|)$/i.test(type))) {
       return;
     }
-    const element = await describeElement(el, true);
+    const element = describeElementSync(el);
     sendEvent({ kind: 'field_blur', element });
   }
 
   function onSubmit(ev) {
-    if (!active) return;
+    if (!active || hasVisiblePinOrPassword()) return;
     const form = ev.target;
     if (!form || form.nodeType !== 1) return;
     sendEvent({
       kind: 'form_submit',
       form: {
-        id: form.id || '',
-        name: form.getAttribute('name') || '',
+        id: S.sanitizeIdentifier(form.id || '', 64),
+        name: S.sanitizeIdentifier(form.getAttribute('name') || '', 48),
         method: (form.getAttribute('method') || 'GET').toUpperCase(),
         action: form.action ? S.sanitizeUrl(form.action) : null,
       },
@@ -344,56 +441,70 @@
 
   async function takePageSnapshot(overrideTag) {
     if (!S.matchesAllowlist(location.hostname, state.allowlist)) return;
+    if (hasVisiblePinOrPassword()) {
+      sendEvent({
+        kind: 'snapshot_skipped_pin_guard',
+        tag: normalizeTag(overrideTag || state.activeTag),
+      });
+      return;
+    }
 
-    const probed = await probeMainWorld({ includeFrameworks: true });
+    const probed = await probeMainWorld({ includeFrameworks: true, includeKendoSchemas: true });
+
     const fields = [];
     const formNodes = document.querySelectorAll(
-      'input:not([type="hidden"]), select, textarea, [contenteditable="true"], [role="combobox"], [role="listbox"]'
+      'input:not([type="hidden"]):not([type="password"]), select, textarea, [contenteditable="true"], [role="combobox"], [role="listbox"]'
     );
     for (const el of formNodes) {
       if (el.closest && el.closest('#gw-rec-floating-bar')) continue;
       if (fields.length >= 120) break;
-      fields.push(await describeElement(el, false));
+      fields.push(describeElementSync(el));
     }
 
     const buttons = [];
     const btnNodes = document.querySelectorAll(
-      'button, input[type="button"], input[type="submit"], a[onclick], [role="button"], [role="tab"]'
+      'button, input[type="button"], input[type="submit"], a[onclick], a[data-speed-id], a[data-speed-control], a.k-button, a.btn, [data-speed-id], [role="button"], [role="tab"]'
     );
+    const seenBtn = new Set();
     for (const el of btnNodes) {
+      if (seenBtn.has(el)) continue;
+      seenBtn.add(el);
       if (el.closest && el.closest('#gw-rec-floating-bar')) continue;
-      if (buttons.length >= 120) break;
-      const d = await describeElement(el, false);
-      if (d.labelHint || d.id || d.name || d.onclickHint) buttons.push(d);
+      if (buttons.length >= 140) break;
+      const d = describeElementSync(el);
+      if (d.labelHint || d.id || d.name || d.onclickHint || d.dataAttrs) buttons.push(d);
     }
 
     const tables = [];
     const tblNodes = document.querySelectorAll('table');
     for (const tbl of tblNodes) {
       if (tables.length >= 25) break;
-      const ths = [...tbl.querySelectorAll('thead th, tr:first-child th')].slice(0, 20)
-        .map((th) => S.sanitizeLabel(th.textContent || '', 18))
-        .filter(Boolean);
-      if (ths.length >= 2 || tbl.id) {
+      const thNodes = [...tbl.querySelectorAll('thead th, tr:first-child th')].slice(0, 25);
+      const headers = thNodes.map((th) => ({
+        title: S.sanitizeLabel(th.textContent || '', 18),
+        dataField: S.sanitizeIdentifier(th.getAttribute('data-field') || '', 40) || undefined,
+      })).filter((h) => h.title || h.dataField);
+      if (headers.length >= 2 || tbl.id) {
         tables.push({
-          id: tbl.id || '',
-          classes: S.filterClasses(tbl.className, 4),
-          headers: ths,
+          id: S.sanitizeIdentifier(tbl.id || '', 48),
+          classes: S.filterClasses(getClassString(tbl), 4),
+          headers,
         });
       }
     }
 
     const iframes = [...document.querySelectorAll('iframe, frame')].slice(0, 30).map((f) => ({
-      id: f.id || '',
-      name: f.name || '',
+      id: S.sanitizeIdentifier(f.id || '', 48),
+      name: S.sanitizeIdentifier(f.name || '', 48),
       src: f.src ? S.sanitizeUrl(f.src) : null,
     }));
 
     sendEvent({
       kind: 'snapshot',
-      tag: overrideTag || state.activeTag,
-      titleHint: S.sanitizeLabel(document.title || '', 24),
+      tag: normalizeTag(overrideTag || state.activeTag),
+      titleHint: S.sanitizeLabel(document.title || '', 20),
       frameworks: probed.frameworks || {},
+      kendoSchemas: probed.kendoSchemas || undefined,
       counts: {
         fields: fields.length,
         buttons: buttons.length,
@@ -409,8 +520,8 @@
     if (isTop && barEl) {
       const msg = barEl.querySelector('.gw-rec-toast');
       if (msg) {
-        msg.textContent = `已掃描表單快照（${fields.length} 欄位 / ${buttons.length} 按鈕）`;
-        setTimeout(() => { if (msg) msg.textContent = ''; }, 3000);
+        msg.textContent = `已觸發全框架表單掃描（含 ${iframes.length} 個內層框架），可點工具列預覽`;
+        setTimeout(() => { if (msg) msg.textContent = ''; }, 3500);
       }
     }
   }
@@ -428,8 +539,9 @@
     if (!barEl) {
       barEl = document.createElement('div');
       barEl.id = 'gw-rec-floating-bar';
+      // 固定於左下角，避免與主擴充功能（右下角 FAB）重疊
       barEl.style.cssText = [
-        'position:fixed', 'right:12px', 'bottom:12px', 'z-index:2147483647',
+        'position:fixed', 'left:12px', 'bottom:12px', 'z-index:2147483647',
         'background:#1e1e24', 'color:#fff', 'border:2px solid #d93025',
         'border-radius:10px', 'padding:8px 10px', 'box-shadow:0 6px 20px rgba(0,0,0,0.35)',
         'font:12px/1.4 "Microsoft JhengHei", system-ui, sans-serif', 'max-width:340px',
@@ -457,27 +569,29 @@
         sel.appendChild(opt);
       }
       sel.addEventListener('change', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { activeTag: sel.value } });
+        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { activeTag: sel.value } }, () => { void chrome.runtime.lastError; });
       });
       barEl.querySelector('button[data-act="snap"]').addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_TRIGGER_SNAPSHOT', tag: sel.value });
+        chrome.runtime.sendMessage({ type: 'GW_REC_TRIGGER_SNAPSHOT', tag: sel.value }, () => { void chrome.runtime.lastError; });
       });
       barEl.querySelector('button[data-act="stop"]').addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { recording: false } });
+        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { recording: false } }, () => { void chrome.runtime.lastError; });
       });
 
       (document.body || document.documentElement).appendChild(barEl);
     }
 
     const sel = barEl.querySelector('select[data-act="tag"]');
-    if (sel && sel.value !== state.activeTag) {
-      sel.value = state.activeTag || FLOW_TAGS[0];
+    const validTag = normalizeTag(state.activeTag);
+    if (sel && sel.value !== validTag) {
+      sel.value = validTag;
     }
   }
 
   function applyState(nextState) {
-    state = nextState || state;
-    const shouldBeActive = Boolean(state.recording && S.matchesAllowlist(location.hostname, state.allowlist));
+    state = Object.assign({}, state, nextState || {});
+    state.activeTag = normalizeTag(state.activeTag);
+    const shouldBeActive = Boolean(ORIGIN && state.recording && S.matchesAllowlist(location.hostname, state.allowlist));
 
     if (shouldBeActive && !active) {
       active = true;
@@ -485,13 +599,12 @@
       document.addEventListener('change', onChange, true);
       document.addEventListener('focusout', onFocusOut, true);
       document.addEventListener('submit', onSubmit, true);
-      window.postMessage({ type: 'GW_REC_SET_PRINT_HOOK', active: true }, '*');
-      // 剛進入頁面時記錄一次輕量頁面載入事件（含框架偵測）
+      window.postMessage({ type: 'GW_REC_SET_PRINT_HOOK', active: true }, ORIGIN);
       probeMainWorld({ includeFrameworks: true }).then((probed) => {
-        if (active) {
+        if (active && !hasVisiblePinOrPassword()) {
           sendEvent({
             kind: 'page_enter',
-            titleHint: S.sanitizeLabel(document.title || '', 24),
+            titleHint: S.sanitizeLabel(document.title || '', 20),
             frameworks: probed.frameworks || {},
           });
         }
@@ -502,20 +615,22 @@
       document.removeEventListener('change', onChange, true);
       document.removeEventListener('focusout', onFocusOut, true);
       document.removeEventListener('submit', onSubmit, true);
-      window.postMessage({ type: 'GW_REC_SET_PRINT_HOOK', active: false }, '*');
+      if (ORIGIN) window.postMessage({ type: 'GW_REC_SET_PRINT_HOOK', active: false }, ORIGIN);
     }
 
     renderFloatingBar();
   }
 
   window.addEventListener('message', (ev) => {
-    if (ev.source === window && ev.data && ev.data.type === 'GW_REC_PRINT_CALLED' && active) {
+    if (ev.source === window && ORIGIN && ev.origin === ORIGIN && ev.data && ev.data.type === 'GW_REC_PRINT_CALLED' && active) {
       sendEvent({ kind: 'window_print_called' });
     }
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === 'GW_REC_TAKE_SNAPSHOT') {
+      // 立即回應避免 MV3 tabs.sendMessage 關閉連線報錯，同時各框架非同步完成掃描
+      try { sendResponse({ ok: true, isTop }); } catch (e) { /* ignore */ }
       takePageSnapshot(msg.tag || null);
     }
   });
