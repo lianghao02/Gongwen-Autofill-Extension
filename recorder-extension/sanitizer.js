@@ -232,6 +232,89 @@
     ];
   }
 
+  const CAPTURE_STEPS = [
+    {
+      id: 'nav',
+      index: 1,
+      shortTitle: '切換導航',
+      title: '步驟 1／5：切換「簽／函／來文」導航',
+      tag: '導航：切換簽／函與創簽稿',
+      hintKeys: ['導航點擊', '文號鍵名'],
+      todo: '進一篇測試公文（/EIC）→ 點切換「簽／函／來文／編輯模式」→ 按「📸 掃描畫面」',
+      caution: '不按公文資料上傳或陳核',
+    },
+    {
+      id: 'newdoc',
+      index: 2,
+      shortTitle: '創簽稿',
+      title: '步驟 2／5：創簽稿樣板視窗',
+      tag: '導航：切換簽／函與創簽稿',
+      hintKeys: ['創簽稿視窗'],
+      todo: '點「創簽稿」→ 點一下常用「簽／函」樣板列 → 在樣板視窗按「📸 掃描畫面」',
+      caution: '不要按確定建立，掃完關閉視窗即可',
+    },
+    {
+      id: 'archive',
+      index: 3,
+      shortTitle: '歸檔',
+      title: '步驟 3／5：歸檔清單與歸檔視窗',
+      tag: '歸檔：單一與批次歸檔',
+      hintKeys: ['歸檔清單', '決行選項'],
+      todo: '回待歸檔清單按「📸 掃描畫面」→ 勾 1 筆點開歸檔視窗再按「📸 掃描畫面」',
+      caution: '不要按歸檔送出；順便留意是否會跳憑證 PIN',
+    },
+    {
+      id: 'project',
+      index: 4,
+      shortTitle: '專案管制',
+      title: '步驟 4／5：專案管制申請視窗',
+      tag: '專案管制申請',
+      hintKeys: ['管制表單'],
+      todo: '在待辦清單按「📸 掃描畫面」→ 勾 1 筆開「專案管制申請」再按「📸 掃描畫面」',
+      caution: '不要按申請送出；記一下平常送出後會回清單還是跳報表頁',
+    },
+    {
+      id: 'batch_sign',
+      index: 5,
+      shortTitle: '主辦開文',
+      title: '步驟 5／5：主辦清單與開文進編輯頁',
+      tag: '批次簽文：清單勾選與開文',
+      hintKeys: ['主辦清單'],
+      todo: '在主辦公文清單按「📸 掃描畫面」→ 點 1 筆進 /EIC 等載入完成再按「📸 掃描畫面」',
+      caution: '全部完成後按「⏹ 停止」→ 工具列下載「僅本次」JSON 並停用側錄器',
+    },
+  ];
+
+  function hintsToMap(events) {
+    const out = {};
+    for (const [label, seen] of captureHints(Array.isArray(events) ? events : [])) {
+      out[label] = Boolean(seen);
+    }
+    return out;
+  }
+
+  function getGuideStatus(eventsOrHintMap) {
+    const map = Array.isArray(eventsOrHintMap)
+      ? hintsToMap(eventsOrHintMap)
+      : (eventsOrHintMap && typeof eventsOrHintMap === 'object' ? eventsOrHintMap : {});
+    const steps = CAPTURE_STEPS.map((step) => {
+      const missingHints = step.hintKeys.filter((k) => !map[k]);
+      return Object.assign({}, step, {
+        done: missingHints.length === 0,
+        missingHints,
+      });
+    });
+    const doneCount = steps.filter((s) => s.done).length;
+    const nextIndex = steps.findIndex((s) => !s.done);
+    return {
+      steps,
+      doneCount,
+      totalCount: steps.length,
+      nextIndex,
+      allDone: doneCount === steps.length,
+    };
+  }
+
   function selectEvents(events, startedAt, scope) {
     if (scope === 'all') return events;
     if (typeof startedAt !== 'string' || !startedAt) return [];
@@ -243,6 +326,9 @@
   }
 
   const api = {
+    CAPTURE_STEPS,
+    hintsToMap,
+    getGuideStatus,
     selectEvents,
     exportEvents,
     isSystemCodeSelect,

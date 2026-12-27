@@ -28,6 +28,8 @@ const DEFAULT_STATE = {
   allowlist: [],
   activeTag: VALID_TAGS[0],
   startedAt: null,
+  guideStep: 0,
+  sessionHints: {},
 };
 
 function normalizeTag(raw) {
@@ -35,11 +37,26 @@ function normalizeTag(raw) {
   return VALID_TAGS.includes(mapped) ? mapped : VALID_TAGS[0];
 }
 
+function normalizeHints(raw) {
+  const out = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v === true) out[k] = true;
+    }
+  }
+  return out;
+}
+
 function normalizeState(raw) {
   const merged = Object.assign({}, DEFAULT_STATE, raw || {});
   merged.activeTag = normalizeTag(merged.activeTag);
   merged.allowlist = Array.isArray(merged.allowlist) ? merged.allowlist : [];
   merged.recording = Boolean(merged.recording);
+  const maxStep = Math.max(0, (GW_REC_SANITIZER.CAPTURE_STEPS ? GW_REC_SANITIZER.CAPTURE_STEPS.length : 5) - 1);
+  merged.guideStep = Number.isInteger(merged.guideStep) && merged.guideStep >= 0 && merged.guideStep <= maxStep
+    ? merged.guideStep
+    : 0;
+  merged.sessionHints = normalizeHints(merged.sessionHints);
   return merged;
 }
 
@@ -61,7 +78,13 @@ async function getState() {
 async function setState(patch) {
   return enqueue(async () => {
     const cur = await getState();
-    const next = normalizeState(Object.assign({}, cur, patch || {}));
+    const cleanPatch = Object.assign({}, patch || {});
+    // 新一輪開始側錄時重設本次線索進度，避免殘留上一輪提示
+    if (cleanPatch.startedAt && cleanPatch.startedAt !== cur.startedAt) {
+      cleanPatch.sessionHints = {};
+      if (!Number.isInteger(cleanPatch.guideStep)) cleanPatch.guideStep = 0;
+    }
+    const next = normalizeState(Object.assign({}, cur, cleanPatch));
     await chrome.storage.local.set({ recState: next });
     await syncBadge(next);
     return next;
@@ -123,6 +146,16 @@ async function appendEvent(evt, sender) {
         events.splice(0, events.length - MAX_EVENTS);
       }
       const saved = await persistEventsWithQuotaGuard(events);
+      if (saved.ok && typeof GW_REC_SANITIZER.hintsToMap === 'function') {
+        const sessionEvents = GW_REC_SANITIZER.selectEvents(events, state.startedAt, 'current');
+        const nextHints = normalizeHints(GW_REC_SANITIZER.hintsToMap(sessionEvents));
+        const changed = Object.keys(nextHints).some((k) => !state.sessionHints[k]);
+        if (changed) {
+          try {
+            await chrome.storage.local.set({ recState: Object.assign({}, state, { sessionHints: nextHints }) });
+          } catch (e) { /* ignore hint sync error */ }
+        }
+      }
       return Object.assign(saved, { seq });
     } catch (e) {
       return { ok: false, error: 'append_failed' };
@@ -187,7 +220,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         await enqueue(async () => {
-          await chrome.storage.local.set({ recEvents: [] });
+          const cur = await getState();
+          await chrome.storage.local.set({
+            recEvents: [],
+            recState: Object.assign({}, cur, { sessionHints: {} }),
+          });
         });
         sendResponse({ ok: true });
       } catch (e) {

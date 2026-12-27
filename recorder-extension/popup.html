@@ -156,6 +156,49 @@
     #btnClear { color: #932b22; }
     #btnCopy { padding-inline: 4px; }
     #statusMsg:empty { display: none; }
+    .guide-box {
+      margin-top: 8px;
+      padding: 8px;
+      border-radius: 7px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+    }
+    .guide-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 6px;
+    }
+    .guide-prog {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #0369a1;
+    }
+    .guide-prog.done { background: #dcfce7; color: #166534; }
+    .guide-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .guide-pill {
+      padding: 3px 6px;
+      font-size: 11px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+    }
+    .guide-pill.active { background: #1d4ed8; color: #fff; border-color: #1e40af; font-weight: 700; }
+    .guide-pill.done:not(.active) { background: #ecfdf5; color: #166534; border-color: #86efac; }
+    .guide-todo { font-size: 11.5px; color: #1e293b; line-height: 1.45; }
+    .guide-caution { font-size: 11px; color: #b91c1c; margin-top: 3px; }
   </style>
 </head>
 <body>
@@ -200,6 +243,15 @@
     <div class="row">
       <button id="btnToggleRec" type="button" class="primary" style="flex:1;">🔴 開始側錄</button>
       <button id="btnSnapshot" type="button" class="blue">📸 掃描畫面表單</button>
+    </div>
+    <div class="guide-box" id="guideBox">
+      <div class="guide-head">
+        <span>🧭 現在要錄什麼（點步驟自動切標籤）</span>
+        <span class="guide-prog" id="guideProg">0 / 5</span>
+      </div>
+      <div class="guide-pills" id="guidePills"></div>
+      <div class="guide-todo" id="guideTodo"></div>
+      <div class="guide-caution" id="guideCaution"></div>
     </div>
     <div class="hint">提示：進入「簽／函編輯頁、歸檔彈窗、專案管制申請視窗」時，按一下「📸 掃描畫面表單」會掃描已載入且符合白名單的框架。</div>
   </div>

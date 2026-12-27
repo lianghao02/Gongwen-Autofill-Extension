@@ -172,6 +172,23 @@ async function test() {
   assert.equal(S.selectEvents(data.recEvents, 'two').length, 0);
   assert.equal((await save('two')).ok, true);
   assert.deepEqual(S.exportEvents(data.recEvents, 'two').map(e => e.seq), [2]);
+  // 儲存命中線索的事件應同步更新 recState.sessionHints（僅布林摘要，不把 events 傳進網頁）
+  assert.equal((await send({
+    type: 'GW_REC_ADD_EVENT',
+    event: { kind: 'snapshot', session: 'two', fields: [{ id: 'ApplyMonitorItem' }] },
+  }, { url: 'https://fixture.test', tab: { id: 1 }, frameId: 0 })).ok, true);
+  const stWithHints = await send({ type: 'GW_REC_GET_STATE' });
+  assert.equal(stWithHints.events, undefined);
+  assert.equal(stWithHints.state.sessionHints['管制表單'], true);
+  await update({ recording: true, startedAt: 'three' });
+  assert.deepEqual(data.recState.sessionHints, {});
+  assert.equal((await send({
+    type: 'GW_REC_ADD_EVENT',
+    event: { kind: 'snapshot', session: 'three', fields: [{ id: 'rDesc_Inp' }] },
+  }, { url: 'https://fixture.test', tab: { id: 1 }, frameId: 0 })).ok, true);
+  assert.equal(data.recState.sessionHints['創簽稿視窗'], true);
+  assert.equal((await send({ type: 'GW_REC_CLEAR_EVENTS' })).ok, true);
+  assert.deepEqual(data.recState.sessionHints, {});
   storageError = true;
   assert.equal((await update({ recording: false })).ok, false);
   assert.equal(data.recState.recording, true);

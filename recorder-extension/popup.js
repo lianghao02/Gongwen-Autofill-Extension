@@ -91,6 +91,34 @@
       ? `已辨識（仍須人工核對） ${labels(true)}
 尚未辨識 ${labels(false)}` : '';
 
+    if (typeof S.getGuideStatus === 'function' && $('guidePills')) {
+      const guide = S.getGuideStatus(sessionEvents);
+      const stepIdx = Math.min(Math.max(0, Number(currentState.guideStep) || 0), guide.steps.length - 1);
+      const curStep = guide.steps[stepIdx];
+      const prog = $('guideProg');
+      prog.textContent = guide.allDone ? `✓ ${guide.doneCount} / ${guide.totalCount} 完成` : `${guide.doneCount} / ${guide.totalCount}`;
+      prog.className = `guide-prog${guide.allDone ? ' done' : ''}`;
+      const pills = $('guidePills');
+      pills.innerHTML = '';
+      guide.steps.forEach((step, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `guide-pill${idx === stepIdx ? ' active' : ''}${step.done ? ' done' : ''}`;
+        btn.textContent = `${step.done ? '✓ ' : `${step.index}.`}${step.shortTitle}`;
+        btn.addEventListener('click', () => {
+          updateState({ guideStep: idx, activeTag: step.tag });
+        });
+        pills.appendChild(btn);
+      });
+      if (curStep) {
+        $('guideTodo').textContent = `${curStep.title}：${curStep.todo}`;
+        $('guideCaution').textContent = curStep.done
+          ? '✓ 本步主要線索已辨識，可直接切到下一步。'
+          : `⚠ ${curStep.caution}`;
+        $('guideCaution').style.color = curStep.done ? '#166534' : '#b91c1c';
+      }
+    }
+
     const chips = $('hostChips');
     chips.innerHTML = '';
     const list = currentState.allowlist || [];

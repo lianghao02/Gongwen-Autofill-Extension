@@ -542,6 +542,8 @@
     setTimeout(() => { if (msg.textContent === text) msg.textContent = ''; }, 4500);
   }
 
+  let guideCollapsed = false;
+
   function renderFloatingBar() {
     if (!isTop) return;
     if (!active) {
@@ -560,19 +562,36 @@
         'position:fixed', 'left:12px', 'bottom:12px', 'z-index:2147483647',
         'background:#1e1e24', 'color:#fff', 'border:2px solid #d93025',
         'border-radius:10px', 'padding:8px 10px', 'box-shadow:0 6px 20px rgba(0,0,0,0.35)',
-        'font:12px/1.4 "Microsoft JhengHei", system-ui, sans-serif', 'max-width:340px',
+        'font:12px/1.4 "Microsoft JhengHei", system-ui, sans-serif', 'width:332px', 'max-width:calc(100vw - 24px)',
       ].join(';');
 
       barEl.innerHTML = `
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
           <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4d4f;"></span>
           <strong style="font-size:12px;">公文側錄中</strong>
+          <span data-el="prog" style="font-size:11px;padding:1px 6px;border-radius:999px;background:#2d2f36;color:#93c5fd;font-weight:700;">0/5</span>
           <button type="button" data-act="snap" style="margin-left:auto;background:#1a73e8;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">📸 掃描畫面</button>
           <button type="button" data-act="stop" style="background:#5f6368;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">⏹ 停止</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <span style="opacity:.8;">步驟：</span>
+          <span style="opacity:.8;">標籤：</span>
           <select data-act="tag" style="flex:1;background:#2d2f36;color:#fff;border:1px solid #555;border-radius:5px;padding:3px 6px;font-size:12px;"></select>
+        </div>
+        <div data-el="guide-box" style="margin-top:6px;padding:6px 8px;border-radius:7px;background:#272a33;border:1px solid #3c4252;">
+          <div style="display:flex;align-items:center;gap:4px;">
+            <strong data-el="guide-title" style="font-size:11.5px;color:#fde68a;flex:1;min-width:0;">🧭 現在要錄什麼</strong>
+            <button type="button" data-act="prev" title="上一步" style="background:#383c4a;color:#fff;border:none;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:11px;">◀</button>
+            <button type="button" data-act="next" title="下一步" style="background:#383c4a;color:#fff;border:none;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:11px;">▶</button>
+            <button type="button" data-act="toggle-guide" style="background:transparent;color:#9ca3af;border:1px solid #4b5563;border-radius:4px;padding:1px 5px;cursor:pointer;font-size:10.5px;">收合</button>
+          </div>
+          <div data-el="guide-body" style="margin-top:4px;font-size:11.5px;line-height:1.45;">
+            <div data-el="guide-todo" style="color:#f3f4f6;"></div>
+            <div data-el="guide-caution" style="margin-top:2px;color:#fca5a5;font-size:11px;"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;">
+              <span data-el="guide-state" style="font-size:11px;color:#93c5fd;"></span>
+              <button type="button" data-act="jump-next" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:11px;font-weight:700;">前往下一步 ▶</button>
+            </div>
+          </div>
         </div>
         <div class="gw-rec-toast" style="margin-top:4px;font-size:11px;color:#8ab4f8;min-height:14px;"></div>
       `;
@@ -584,8 +603,41 @@
         opt.textContent = t === '填寫：函 / 函稿' ? '填寫：函' : t;
         sel.appendChild(opt);
       }
+
+      const selectStep = (nextIdx) => {
+        const steps = Array.isArray(S.CAPTURE_STEPS) ? S.CAPTURE_STEPS : [];
+        if (!steps.length) return;
+        const idx = ((nextIdx % steps.length) + steps.length) % steps.length;
+        const step = steps[idx];
+        chrome.runtime.sendMessage({
+          type: 'GW_REC_UPDATE_STATE',
+          patch: { guideStep: idx, activeTag: step.tag },
+        }, () => { void chrome.runtime.lastError; });
+      };
+
       sel.addEventListener('change', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { activeTag: sel.value } }, () => { void chrome.runtime.lastError; });
+        const steps = Array.isArray(S.CAPTURE_STEPS) ? S.CAPTURE_STEPS : [];
+        const curStep = steps[state.guideStep || 0];
+        const patch = { activeTag: sel.value };
+        if (curStep && curStep.tag !== sel.value) {
+          const matched = steps.findIndex((s) => s.tag === sel.value);
+          if (matched >= 0) patch.guideStep = matched;
+        }
+        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch }, () => { void chrome.runtime.lastError; });
+      });
+      barEl.querySelector('button[data-act="prev"]').addEventListener('click', () => {
+        selectStep((state.guideStep || 0) - 1);
+      });
+      barEl.querySelector('button[data-act="next"]').addEventListener('click', () => {
+        selectStep((state.guideStep || 0) + 1);
+      });
+      barEl.querySelector('button[data-act="jump-next"]').addEventListener('click', () => {
+        const guide = S.getGuideStatus ? S.getGuideStatus(state.sessionHints) : null;
+        if (guide && guide.nextIndex >= 0) selectStep(guide.nextIndex);
+      });
+      barEl.querySelector('button[data-act="toggle-guide"]').addEventListener('click', () => {
+        guideCollapsed = !guideCollapsed;
+        renderFloatingBar();
       });
       barEl.querySelector('button[data-act="snap"]').addEventListener('click', () => {
         const failure = '掃描失敗，請重新整理公文分頁後再試。';
@@ -608,6 +660,51 @@
     const validTag = normalizeTag(state.activeTag);
     if (sel && sel.value !== validTag) {
       sel.value = validTag;
+    }
+
+    if (typeof S.getGuideStatus === 'function') {
+      const guide = S.getGuideStatus(state.sessionHints);
+      const idx = Math.min(Math.max(0, Number(state.guideStep) || 0), guide.steps.length - 1);
+      const step = guide.steps[idx];
+      const progEl = barEl.querySelector('[data-el="prog"]');
+      const titleEl = barEl.querySelector('[data-el="guide-title"]');
+      const bodyEl = barEl.querySelector('[data-el="guide-body"]');
+      const todoEl = barEl.querySelector('[data-el="guide-todo"]');
+      const cautionEl = barEl.querySelector('[data-el="guide-caution"]');
+      const stateEl = barEl.querySelector('[data-el="guide-state"]');
+      const jumpBtn = barEl.querySelector('button[data-act="jump-next"]');
+      const toggleBtn = barEl.querySelector('button[data-act="toggle-guide"]');
+
+      if (progEl) {
+        progEl.textContent = guide.allDone ? `✓ ${guide.doneCount}/${guide.totalCount}` : `${guide.doneCount}/${guide.totalCount}`;
+        progEl.style.background = guide.allDone ? '#14532d' : '#2d2f36';
+        progEl.style.color = guide.allDone ? '#86efac' : '#93c5fd';
+      }
+      if (titleEl && step) titleEl.textContent = `🧭 ${step.title}`;
+      if (bodyEl) bodyEl.style.display = guideCollapsed ? 'none' : 'block';
+      if (toggleBtn) toggleBtn.textContent = guideCollapsed ? '展開' : '收合';
+      if (todoEl && step) todoEl.textContent = step.todo;
+      if (cautionEl && step) cautionEl.textContent = `⚠ ${step.caution}`;
+      if (stateEl && step) {
+        if (guide.allDone) {
+          stateEl.textContent = '✓ 5 步主要線索皆已辨識！可按「⏹ 停止」並下載 JSON';
+          stateEl.style.color = '#86efac';
+        } else if (step.done) {
+          stateEl.textContent = '✓ 本步線索已辨識，可切下一步';
+          stateEl.style.color = '#86efac';
+        } else {
+          stateEl.textContent = `待辨識：${step.missingHints.join('、')}`;
+          stateEl.style.color = '#93c5fd';
+        }
+      }
+      if (jumpBtn) {
+        const showJump = Boolean(step && step.done && !guide.allDone && guide.nextIndex >= 0);
+        jumpBtn.style.display = showJump ? 'inline-block' : 'none';
+        if (showJump) {
+          const nextStep = guide.steps[guide.nextIndex];
+          jumpBtn.textContent = `前往步驟 ${nextStep.index}（${nextStep.shortTitle}）▶`;
+        }
+      }
     }
   }
 

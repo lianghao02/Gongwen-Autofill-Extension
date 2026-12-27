@@ -115,4 +115,29 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
   assert.strictEqual(S.isSystemCodeSelect(id), false);
 }
 
+// 6. 5-step capture guide status calculation (both events array & boolean hint map)
+{
+  assert.strictEqual(S.CAPTURE_STEPS.length, 5);
+  const empty = S.getGuideStatus([]);
+  assert.strictEqual(empty.doneCount, 0);
+  assert.strictEqual(empty.totalCount, 5);
+  assert.strictEqual(empty.nextIndex, 0);
+  assert.strictEqual(empty.allDone, false);
+
+  const partial = S.getGuideStatus({ 導航點擊: true, 文號鍵名: true, 創簽稿視窗: true });
+  assert.strictEqual(partial.doneCount, 2);
+  assert.strictEqual(partial.steps[0].done, true);
+  assert.strictEqual(partial.steps[1].done, true);
+  assert.strictEqual(partial.steps[2].done, false);
+  assert.strictEqual(partial.nextIndex, 2);
+
+  const all = S.getGuideStatus({
+    導航點擊: true, 文號鍵名: true, 創簽稿視窗: true,
+    歸檔清單: true, 決行選項: true, 管制表單: true, 主辦清單: true,
+  });
+  assert.strictEqual(all.doneCount, 5);
+  assert.strictEqual(all.allDone, true);
+  assert.strictEqual(all.nextIndex, -1);
+}
+
 console.log('ALL recorder-sanitizer tests passed!');
