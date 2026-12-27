@@ -205,7 +205,26 @@
     return out;
   }
 
+  function captureHints(events) {
+    const snaps = events.filter(e => e.kind === 'snapshot');
+    const hasGrid = e => e.kendoSchemas?.grids?.some(g => g.columns?.length || g.dataItemKeys?.length)
+      || e.tables?.some(t => t.headers?.some(h => h.dataField));
+    const hasField = (e, id) => e.fields?.some(f => f.id === id);
+    return [
+      ['導航點擊', events.some(e => e.tag?.startsWith('導航：') && e.kind === 'click'
+        && /簽|函|來文|編輯/.test(e.element?.labelHint || ''))],
+      ['創簽稿視窗', snaps.some(e => hasField(e, 'rDesc_Inp') || /files_dlg_newprj\.htm$/i.test(e.frame?.url?.pathname))],
+      ['歸檔清單', snaps.some(e => e.tag?.startsWith('歸檔：') && hasGrid(e))],
+      ['決行選項', snaps.some(e => e.kendoSchemas?.dropDowns?.some(d => d.id === 'DecisionType' && d.items?.length)
+        || e.fields?.some(f => f.id === 'DecisionType' && f.inputState?.options?.length))],
+      ['管制表單', snaps.some(e => hasField(e, 'ApplyDescription') || hasField(e, 'ApplyMonitorItem'))],
+      ['主辦清單', snaps.some(e => e.tag?.startsWith('批次簽文：') && hasGrid(e))],
+      ['文號鍵名', snaps.some(e => e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber'))],
+    ];
+  }
+
   const api = {
+    captureHints,
     sanitizeUrl,
     sanitizeIdentifier,
     sanitizeLabel,

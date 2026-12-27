@@ -4,6 +4,7 @@
  * 讓多層 iframe 與 window.open 彈出視窗的操作都能依序串接。
  */
 'use strict';
+importScripts('sanitizer.js');
 
 const MAX_EVENTS = 1500;
 const VALID_TAGS = [
@@ -61,9 +62,7 @@ async function setState(patch) {
   return enqueue(async () => {
     const cur = await getState();
     const next = normalizeState(Object.assign({}, cur, patch || {}));
-    try {
-      await chrome.storage.local.set({ recState: next });
-    } catch (e) { /* storage write error handled safely */ }
+    await chrome.storage.local.set({ recState: next });
     await syncBadge(next);
     return next;
   });
@@ -101,7 +100,10 @@ async function appendEvent(evt, sender) {
     try {
       const data = await chrome.storage.local.get(['recEvents', 'recState']);
       const state = normalizeState(data.recState);
-      if (!state.recording && evt.kind !== 'snapshot') {
+      const url = new URL(sender.url);
+      if (!state.recording || !sender.tab || !['http:', 'https:'].includes(url.protocol)
+          || !GW_REC_SANITIZER.matchesAllowlist(url.hostname, state.allowlist)
+          || evt.session !== state.startedAt) {
         return { ok: false, ignored: true };
       }
       const events = Array.isArray(data.recEvents) ? data.recEvents : [];
@@ -114,6 +116,7 @@ async function appendEvent(evt, sender) {
         windowId: sender && sender.tab ? sender.tab.windowId : null,
         frameId: sender && typeof sender.frameId === 'number' ? sender.frameId : null,
       });
+      delete record.session;
       events.push(record);
       if (events.length > MAX_EVENTS) {
         events.splice(0, events.length - MAX_EVENTS);
@@ -138,6 +141,11 @@ chrome.runtime.onStartup.addListener(async () => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'GW_REC_GET_STATE') {
+    getState().then(state => sendResponse({ state }));
+    return true;
+  }
 
   if (msg.type === 'GW_REC_GET_ALL') {
     (async () => {
@@ -198,6 +206,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         if (!targetTabId) {
           sendResponse({ ok: false, error: '找不到目前作用中的分頁' });
+          return;
+        }
+        const state = await getState();
+        const tab = await chrome.tabs.get(targetTabId);
+        if (!state.recording || !GW_REC_SANITIZER.matchesAllowlist(new URL(tab.url).hostname, state.allowlist)) {
+          sendResponse({ ok: false, error: '請先在白名單分頁開始側錄' });
           return;
         }
         await chrome.tabs.sendMessage(targetTabId, {

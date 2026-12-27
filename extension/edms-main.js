@@ -112,6 +112,11 @@
             return '偵測到密碼或自然人憑證 PIN 碼視窗，已依安全護欄自動停止操作，請人工親自輸入。';
           }
         }
+        for (const t of f.doc.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title')) {
+          if (isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(t.textContent || '')) {
+            return '偵測到憑證或 PIN 碼對話框，已停止操作。';
+          }
+        }
         const title = String(f.doc.title || '');
         if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機/i.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄自動停止操作，請人工親自完成簽章。';
@@ -292,6 +297,12 @@
     return dlg;
   }
 
+  function assertFillSafe(opts) {
+    if (opts.checkDocument) return opts.checkDocument();
+    assertNotAborted(opts);
+    assertSafeNoPin(opts.rootWin);
+  }
+
   // ---------- 1A. 檔號與保存年限（selectx.htm：INPUT0=年度, INPUT1=分類號, INPUT2=案次號, INPUT5=保存年限） ----------
   async function fillFileNo(job, opts = {}) {
     const { year, cls, caseNo } = resolveFileNoFields(job);
@@ -307,6 +318,7 @@
     );
     if (!dlg) return { skipped: true, reason: '本份公文無檔號欄' };
 
+    assertFillSafe(opts);
     const d = dlg.doc;
     const yearEl = d.getElementById('SelectXObject_INPUT0');
     const clsEl = d.getElementById('SelectXObject_INPUT1');
@@ -330,8 +342,7 @@
       return { ok: true, pausedAtConfirm: true, summary };
     }
     if (okBtn) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
       clickSafe(okBtn);
       const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
       if (!closed) throw new Error('檔號與保存年限視窗未能自動關閉，請查看系統是否有檢核提示。');
@@ -354,12 +365,13 @@
     );
     if (!dlg) return { skipped: true, reason: '本份公文無決行層級欄' };
 
+    assertFillSafe(opts);
     const d = dlg.doc;
     const inp0 = d.getElementById('SelectXObject_INPUT0');
     const inp1 = d.getElementById('SelectXObject_INPUT1');
 
     if (inp1) {
-      // 函／函稿：INPUT0=分層負責，INPUT1=決行層級
+      // 函：INPUT0=分層負責，INPUT1=決行層級
       if (delegation && inp0) setFieldValue(inp0, delegation);
       if (level) setFieldValue(inp1, level);
     } else if (inp0 && level) {
@@ -385,8 +397,7 @@
       return { ok: true, pausedAtConfirm: true, summary: [delegation, level].filter(Boolean).join('／') };
     }
     if (okBtn) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
       clickSafe(okBtn);
       const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/selectx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
       if (!closed) throw new Error('決行層級視窗未能自動關閉，請查看系統是否有檢核提示。');
@@ -448,6 +459,7 @@
     if (!targetDoc) throw new Error('已開啟文號視窗，但找不到內層 corpinfo_relativex.htm 欄位框');
 
     await sleep(120);
+    assertFillSafe(opts);
     const mapping = [
       ['SelectXObject_INPUT0', /^發文機關[：:]?$/, docNo.agency],
       ['SelectXObject_INPUT1', /^(發文字|字)[：:]?$/, docNo.word],
@@ -480,8 +492,7 @@
       return { ok: true, pausedAtConfirm: true, summary: '文號已帶入（未取號）' };
     }
     if (okBtn) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
       clickSafe(okBtn);
       const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/corpinfo\.htm$/i, (f) => f.doc === outer.doc, opts.rootWin), 4000, 120, opts);
       if (!closed) throw new Error('發文機關／文號視窗未能自動關閉，請檢查欄位內容或系統提示。');
@@ -546,10 +557,12 @@
     );
     if (!dlg) return { skipped: true, reason: '本份公文無受文者欄' };
 
+    assertFillSafe(opts);
     const d = dlg.doc;
     // 等待受文者視窗內部元件與初始 XML 載入完成，避免過早點擊新增觸發 cloneNode 錯誤
     await waitFor(() => d.getElementById('elmInput') && (d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]')), 4000, 120);
     await sleep(250);
+    assertFillSafe(opts);
 
     const kindSel = findAccepterKindSelect(d);
     const inp = d.getElementById('elmInput');
@@ -566,8 +579,7 @@
 
     const addGroup = async (kindLabel, list) => {
       if (!list.length) return;
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
 
       let switched = false;
       if (kindSel) {
@@ -589,6 +601,7 @@
         throw new Error('找不到受文者「副本」切換頁籤，已中止以避免誤加入正本，請手動補填副本。');
       }
 
+      assertFillSafe(opts);
       // 切換模式／頁籤後重新抓取輸入框與新增鈕，避免操作到失效節點
       const curInp = d.getElementById('elmInput') || inp;
       const curAddBtn = d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]') || addBtn;
@@ -599,15 +612,17 @@
       if (list.length > 1 && !multiModeOn) {
         // 找不到多筆連續輸入模式時，改為逐筆新增避免頓號整串對應失敗
         for (const item of list) {
-          assertNotAborted(opts);
+          assertFillSafe(opts);
           setFieldValue(curInp, item);
           await sleep(100);
+          assertFillSafe(opts);
           clickSafe(curAddBtn);
           await sleep(280);
         }
       } else {
         setFieldValue(curInp, list.join('、'));
         await sleep(100);
+        assertFillSafe(opts);
         clickSafe(curAddBtn);
         await sleep(320);
       }
@@ -623,8 +638,7 @@
       return { ok: true, pausedAtConfirm: true, summary: `正本 ${toList.length} 筆、副本 ${ccList.length} 筆` };
     }
     if (okBtn) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
       clickSafe(okBtn);
       const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/acceptersx\.htm$/i, (f) => f.doc === d, opts.rootWin), 4500, 120, opts);
       if (!closed) throw new Error('受文者視窗未能自動關閉，請核對對應機關或系統提示。');
@@ -646,6 +660,7 @@
     );
     if (!dlg) return { skipped: true, reason: '本份公文無附件說明欄' };
 
+    assertFillSafe(opts);
     const d = dlg.doc;
     if (/attchx\.htm$/i.test(dlg.path)) {
       if (opts.optionalField) {
@@ -668,8 +683,7 @@
       return { ok: true, pausedAtConfirm: true, summary: '附件說明已填入' };
     }
     if (okBtn) {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      assertFillSafe(opts);
       clickSafe(okBtn);
       const closed = await waitFor(() => !findLatestFrame(/\/file_system\/docnet\/instance\/textarea\.htm$/i, (f) => f.doc === d, opts.rootWin), 4000, 120, opts);
       if (!closed) throw new Error('附件說明視窗未能自動關閉，請查看系統提示。');
@@ -763,16 +777,18 @@
     } catch (e) { /* ignore */ }
   }
 
-  async function clearJdocEditor(d, w, treeEditor, ime, targetPage) {
+  async function clearJdocEditor(d, w, treeEditor, ime, targetPage, opts) {
     try {
       focusJdocEditor(treeEditor, ime, targetPage);
       await sleep(70);
       const focusTarget = ime || targetPage || d.body;
+      assertFillSafe(opts);
       dispatchSingleKey(focusTarget, w, d, 'a', 'KeyA', 65, true);
       await sleep(90);
+      assertFillSafe(opts);
       dispatchSingleKey(focusTarget, w, d, 'Backspace', 'Backspace', 8, false);
       await sleep(160);
-    } catch (e) { /* ignore */ }
+    } catch (e) { assertFillSafe(opts); }
   }
 
   function extractLineProbes(body) {
@@ -909,7 +925,7 @@
 
       if (paraWin && typeof paraWin.ParaEditorLoad === 'function' && paraWin.g_sPara != null) {
         try {
-          assertNotAborted(opts);
+          assertFillSafe(opts);
           paraWin.ParaEditorLoad(paraWin.g_sPara, targetXml);
           await sleep(220);
           const xmlCheck = verifyWritten(0);
@@ -922,14 +938,14 @@
             return finish({ ok: true, summary: '內文已透過 DocNet 原生段落 XML 完整載入（首尾行驗證通過）' });
           }
         } catch (e) {
-          if (isRunAborted(opts)) throw e;
+          assertFillSafe(opts);
           pushTrace('err_ParaEditorLoad', { errType: String((e && e.name) || 'Error') });
         }
       }
 
       if (treeEditor && typeof treeEditor.xml2doc === 'function') {
         try {
-          assertNotAborted(opts);
+          assertFillSafe(opts);
           treeEditor.xml2doc(targetXml);
           if (paraWin && typeof paraWin.DoSavePara === 'function') {
             try { paraWin.DoSavePara(); } catch (e) { /* ignore */ }
@@ -945,14 +961,14 @@
             return finish({ ok: true, summary: '內文已透過 jdocs2 原生 xml2doc 完整載入（首尾行驗證通過）' });
           }
         } catch (e) {
-          if (isRunAborted(opts)) throw e;
+          assertFillSafe(opts);
           pushTrace('err_xml2doc', { errType: String((e && e.name) || 'Error') });
         }
       }
 
       // 1. 先單次 Ctrl+A + Backspace 清空原本預設骨架文字（主旨：／說明：／一、／擬辦：）
-      assertNotAborted(opts);
-      await clearJdocEditor(d, w, treeEditor, ime, targetPage);
+      assertFillSafe(opts);
+      await clearJdocEditor(d, w, treeEditor, ime, targetPage, opts);
       const afterClearLen = String((area && area.textContent) || '').replace(/\s+/g, '').length;
       pushTrace('after_clear', { afterClearLen, snap: snapshotJdocSafe(d, area, treeEditor) });
 
@@ -963,6 +979,7 @@
         if (ime && typeof ime.focus === 'function') ime.focus();
         await sleep(40);
 
+        assertFillSafe(opts);
         treeEditor.insertString(body);
         await sleep(200);
 
@@ -978,13 +995,15 @@
 
         // 若多行輸入被 insertString 擠成單一段落（paraCnt === 1），自動清空改採「逐行 insertString + Enter」
         if (check.hasFirst && check.hasLast && bodyLines.length > 1 && pCnt === 1) {
-          await clearJdocEditor(d, w, treeEditor, ime, targetPage);
+          assertFillSafe(opts);
+          await clearJdocEditor(d, w, treeEditor, ime, targetPage, opts);
           if (typeof treeEditor.focus === 'function') treeEditor.focus();
           if (typeof treeEditor.Focus === 'function') treeEditor.Focus();
           if (ime && typeof ime.focus === 'function') ime.focus();
           await sleep(40);
           const focusTarget = ime || targetPage || d.body;
           for (let i = 0; i < bodyLines.length; i++) {
+            assertFillSafe(opts);
             if (bodyLines[i]) treeEditor.insertString(bodyLines[i]);
             if (i < bodyLines.length - 1) {
               dispatchSingleKey(focusTarget, w, d, 'Enter', 'Enter', 13, false);
@@ -1011,6 +1030,7 @@
       // 3. 備援：若無 TreeEditor.insertString，嘗試原生 ClipboardEvent('paste')
       if (ime && typeof ime.focus === 'function') ime.focus();
       await sleep(40);
+      assertFillSafe(opts);
       let dispatchedPaste = false;
       const evWin = (w && w.ClipboardEvent) ? w : (d && d.defaultView) || w;
       const ClipEv = (evWin && evWin.ClipboardEvent) || (typeof ClipboardEvent === 'function' ? ClipboardEvent : null);
@@ -1044,7 +1064,7 @@
         });
       }
     } catch (e) {
-      if (isRunAborted(opts)) throw e;
+      assertFillSafe(opts);
       pushTrace('fatal_err', { errType: String((e && e.name) || 'Error') });
     }
 
@@ -1061,23 +1081,34 @@
     assertSafeNoPin(opts.rootWin);
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
     if (!main) throw new Error('找不到 Main2.aspx 主控台框架');
-    const createBtn = main.doc.querySelector('#elmCreateHdn > input.ModeBtn:nth-of-type(1)')
-      || [...main.doc.querySelectorAll('#elmCreateHdn input[type="button"]')].find((b) => /創簽稿/.test(b.value || ''));
-    if (!createBtn) throw new Error('找不到「創簽稿」按鈕');
-    clickSafe(createBtn);
-
-    const dlg = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/files_dlg_newprj\.htm$/i, null, opts.rootWin), 5000, 120);
+    const dialogPath = /\/file_system\/docnet\/dialog\/files_dlg_newprj\.htm$/i;
+    const check = createDocumentGuard(opts);
+    let dlg = findLatestFrame(dialogPath, null, opts.rootWin);
+    if (!dlg) {
+      const buttons = [...main.doc.querySelectorAll('#elmCreateHdn input[type="button"]')]
+        .filter((b) => !b.disabled && isVisible(b) && /創簽稿/.test(b.value || ''));
+      if (buttons.length !== 1) throw new Error('無法確認唯一的「創簽稿」按鈕，請手動開啟。');
+      check();
+      clickSafe(buttons[0]);
+      dlg = await waitFor(() => findLatestFrame(dialogPath, null, opts.rootWin), 5000, 120, opts);
+    }
+    check();
     if (!dlg) throw new Error('未偵測到「開新文件對話盒」');
-    const kw = String(docKind || '').trim();
+    const kw = String(docKind || '').trim().slice(0, 60);
+    let searched = false;
     if (kw) {
       const descInp = dlg.doc.getElementById('rDesc_Inp');
       const searchBtn = dlg.doc.querySelector('input[onclick*="rDo_FD_Search"]');
-      if (descInp) setFieldValue(descInp, kw);
-      if (searchBtn) clickSafe(searchBtn);
+      if (descInp && searchBtn && !searchBtn.disabled && isVisible(descInp) && isVisible(searchBtn)
+          && setFieldValue(descInp, kw) && descInp.value === kw) {
+        check();
+        clickSafe(searchBtn);
+        searched = true;
+      }
     }
     const okBtn = dlg.doc.querySelector('input[onclick*="OnOK"]');
     highlightFinalButton(dlg.doc, okBtn, `🔒 已開啟「開新文件對話盒」，請挑選「${kw || '簽／函'}」樣板後親自按紅框「確定」。`);
-    return { ok: true, pausedAtConfirm: true, summary: '已開啟創簽稿視窗' };
+    return { ok: true, pausedAtConfirm: true, summary: searched ? '已送出樣板搜尋，請手動挑選樣板並確認。' : '請手動搜尋、挑選樣板並確認。' };
   }
 
   // ---------- 2. 一鍵列印引擎（函／函稿／簽）—— 智慧頁數單／雙面＋可選自動送印 ----------
@@ -1352,6 +1383,7 @@
     assertSafeNoPin(opts.rootWin);
     assertNotAborted(opts);
     const kind = ['函', '函稿', '簽'].includes(targetKind) ? targetKind : '簽';
+    const docKind = kind === '函稿' ? '函' : kind;
 
     // 若已開啟 printer.htm，無法透過預覽確認目前文稿與格式是否相符，強制紅框停手避免誤印
     const existingPrinter = findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin);
@@ -1454,7 +1486,7 @@
 
     if (docSelect && !mismatchReason) {
       const curDocTxt = docSelect.selectedIndex >= 0 ? String(docSelect.options[docSelect.selectedIndex].textContent || '').trim() : '';
-      const hitDoc = selectOptionByMatcher(docSelect, matchDocOption(kind));
+      const hitDoc = selectOptionByMatcher(docSelect, matchDocOption(docKind));
       if (hitDoc) {
         chosenDoc = hitDoc.text;
         if (hitDoc.text !== curDocTxt) {
@@ -1462,7 +1494,7 @@
           await sleep(480);
         }
       } else {
-        mismatchReason = `本份公文沒有「${kind}」文稿可印，已改為紅框停手避免誤印其他文稿。`;
+        mismatchReason = `本份公文沒有「${docKind}」文稿可印，已改為紅框停手避免誤印其他文稿。`;
       }
     }
 
@@ -1565,6 +1597,38 @@
   }
 
   // ---------- 3. 畫面診斷工具（純唯讀，同時回傳目前開啟為「簽」或「函」） ----------
+  // 文號僅在本次操作的閉包中比對，不寫入設定或診斷輸出。
+  function readDocNumber(rootWin) {
+    const numbers = new Set();
+    for (const { doc } of walkFrames(rootWin)) {
+      const node = doc.getElementById?.('tempStorage');
+      if (!node || node.type === 'password') continue;
+      try {
+        const outer = JSON.parse(node.value || node.textContent || '{}');
+        const inner = typeof outer?.data === 'string' ? JSON.parse(outer.data) : (outer?.data || outer);
+        const no = inner?.EditorKeyInfo?.DocNumber;
+        if (typeof no === 'string' || Number.isSafeInteger(no)) {
+          if (String(no).trim()) numbers.add(String(no).trim());
+        }
+      } catch { /* 舊版可能未提供可解析的文號 */ }
+    }
+    if (numbers.size > 1) throw new Error('各框架文號不一致，請核對公文後重試。');
+    return [...numbers][0] || '';
+  }
+
+  function createDocumentGuard(opts, kind) {
+    let locked = readDocNumber(opts.rootWin);
+    return () => {
+      assertNotAborted(opts);
+      assertSafeNoPin(opts.rootWin);
+      const current = readDocNumber(opts.rootWin);
+      if (locked && locked !== current) throw new Error('文號變更或無法再確認，已停止，請核對已填欄位。');
+      locked = current;
+      const detected = kind && detectCurrentDocKind(opts.rootWin);
+      if (detected && detected !== kind) throw new Error('文稿種類不符，請切換至正確的簽或函編輯頁。');
+    };
+  }
+
   function detectCurrentDocKind(rootWin) {
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, rootWin);
     const mainText = String((main && main.doc && main.doc.body && main.doc.body.textContent) || '');
@@ -1789,11 +1853,12 @@
     let clipboardFallbackText = '';
     let bodyTrace = [];
 
+    if (!['簽', '函', '函稿'].includes(job?.docKind)) throw new Error('請指定簽或函。');
+    const check = createDocumentGuard(opts, job.docKind === '簽' ? '簽' : '函');
     const runStep = async (name, fn) => {
-      assertSafeNoPin(opts.rootWin);
-      assertNotAborted(opts);
+      check();
       const r = await fn();
-      assertNotAborted(opts);
+      check();
       if (r && r.skipped) skipped.push(`${name}（${r.reason || '略過'}）`);
       else if (r && r.ok) {
         done.push(r.summary || name);
@@ -1803,7 +1868,7 @@
       return r;
     };
 
-    const batchOpts = { ...opts, stopOnDialog: false, optionalField: true };
+    const batchOpts = { ...opts, checkDocument: check, stopOnDialog: false, optionalField: true };
     const isSign = (job && job.docKind) === '簽';
 
     await runStep('檔號', () => fillFileNo(job, batchOpts));
@@ -1818,8 +1883,7 @@
     // 填完後高亮「公文資料上傳」按鈕提醒人工核對，絕不自動點擊
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
     if (main) {
-      const uploadBtn = main.doc.querySelector('#mgr_menu > input.MgrBtn:nth-of-type(3)')
-        || [...main.doc.querySelectorAll('#mgr_menu input[type="button"]')].find((b) => /公文資料上傳/.test(b.value || ''));
+      const uploadBtn = [...main.doc.querySelectorAll('#mgr_menu input[type="button"]')].find((b) => /公文資料上傳/.test(b.value || ''));
       if (uploadBtn) {
         highlightFinalButton(main.doc, uploadBtn, '🔒 草稿已填入完成，請目視核對各欄位無誤後，親自按紅框「公文資料上傳」。');
       }

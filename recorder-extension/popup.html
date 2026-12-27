@@ -160,7 +160,7 @@
   </h1>
 
   <div class="privacy-note">
-    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，絕不記錄真實輸入文字、密碼／PIN、文號數字、主旨長文字或 URL 參數值。
+    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，短標籤與技術欄位仍可能包含敏感資訊。請使用測試資料，匯出後在本機檢查。
   </div>
 
   <div class="card">
@@ -185,7 +185,7 @@
         <option value="歸檔：單一與批次歸檔">歸檔：單一與批次歸檔</option>
         <option value="批次簽文：清單勾選與開文">批次簽文：清單勾選與開文</option>
         <option value="填寫：簽">填寫：簽</option>
-        <option value="填寫：函 / 函稿">填寫：函 / 函稿</option>
+        <option value="填寫：函 / 函稿">填寫：函</option>
         <option value="檔號 / 文號 / 受文者 / 附件">檔號 / 文號 / 受文者 / 附件</option>
         <option value="列印（函／函稿／簽）">列印（函／函稿／簽）</option>
         <option value="專案管制申請">專案管制申請</option>
@@ -196,7 +196,7 @@
       <button id="btnToggleRec" type="button" class="primary" style="flex:1;">🔴 開始側錄</button>
       <button id="btnSnapshot" type="button" class="blue">📸 掃描畫面表單</button>
     </div>
-    <div class="hint">提示：進入「簽／函編輯頁、歸檔彈窗、專案管制申請視窗」時，按一下「📸 掃描畫面表單」可一次抓齊全框架欄位與下拉代碼。</div>
+    <div class="hint">提示：進入「簽／函編輯頁、歸檔彈窗、專案管制申請視窗」時，按一下「📸 掃描畫面表單」會掃描已載入且符合白名單的框架。</div>
   </div>
 
   <div class="card">
@@ -207,6 +207,7 @@
       <button id="btnClear" type="button">🗑 清空</button>
     </div>
     <div id="statusMsg" class="status-msg"></div>
+    <div class="hint" id="coverage"></div>
     <div id="logPreview" class="log-preview">尚無側錄紀錄。</div>
   </div>
 

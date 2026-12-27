@@ -141,11 +141,11 @@
       const empty = document.createElement('div');
       empty.className = 'empty-state';
       const msg = document.createElement('div');
-      msg.textContent = `目前尚未建立「${docKind === '簽' ? '簽' : '函／函稿'}」範本。`;
+      msg.textContent = `目前尚未建立「${docKind === '簽' ? '簽' : '函'}」範本。`;
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'btn pri sm';
-      addBtn.textContent = `＋ 建立第一組「${docKind === '簽' ? '簽' : '函／函稿'}」範本`;
+      addBtn.textContent = `＋ 建立第一組「${docKind === '簽' ? '簽' : '函'}」範本`;
       addBtn.addEventListener('click', () => addTemplate(docKind));
       empty.appendChild(msg);
       empty.appendChild(addBtn);
@@ -262,7 +262,7 @@
         </div>
         <label class="f">
           <span class="f-head">
-            <span>函／函稿內文（寫入前會先清空原預設字再貼上）</span>
+            <span>函內文（寫入前會先清空原預設字再貼上）</span>
             <span class="var-chips">${varChipsHtml}</span>
           </span>
           <textarea data-k="body" class="compact-ta" placeholder="輸入函的常用內文，點右上角可快速插入變數"></textarea>
@@ -270,6 +270,17 @@
       `;
     }
 
+    card.querySelector('.editor-bar').insertAdjacentHTML('afterend', `
+      <div class="grid-2">
+        <label class="f">創簽稿樣板關鍵字<input data-k="newDocKeyword" maxlength="60" placeholder="留空以文別搜尋"></label>
+        <label><input type="checkbox" data-default> 設為本組預設範本</label>
+      </div>`);
+    const defaultBox = card.querySelector('[data-default]');
+    defaultBox.checked = tpl.isDefault;
+    defaultBox.addEventListener('change', () => {
+      for (const index of groupIndices) all[index].isDefault = defaultBox.checked && index === activeGlobalIdx;
+      markDirty();
+    });
     const nameLabelEl = card.querySelector('.editor-name');
     nameLabelEl.textContent = tpl.label || '未命名範本';
 
@@ -318,6 +329,8 @@
           [all[nextIdx], all[activeGlobalIdx]] = [all[activeGlobalIdx], all[nextIdx]];
         } else if (act === 'dup') {
           const copy = JSON.parse(JSON.stringify(tpl));
+          if (all.length >= store.MAX_TEMPLATES) return window.alert('範本已達 200 組上限。');
+          copy.isDefault = false;
           copy.id = `tpl-${Date.now()}`;
           copy.label = `${tpl.label}（複本）`;
           all.splice(activeGlobalIdx + 1, 0, copy);
@@ -342,12 +355,13 @@
 
   function addTemplate(docKind) {
     if (!draftConfig) return;
+    if (draftConfig.templates.length >= store.MAX_TEMPLATES) return window.alert('範本已達 200 組上限。');
     const cnt = draftConfig.templates.filter((t) => (docKind === '簽' ? t.docKind === '簽' : t.docKind !== '簽')).length + 1;
     const item = makeNewTemplate(docKind, cnt);
     draftConfig.templates.push(item);
     selectedIdByKind[docKind] = item.id;
     renderTemplates();
-    markDirty(`● 已新增「${docKind === '簽' ? '簽' : '函／函稿'}」範本（請填寫後按儲存）`);
+    markDirty(`● 已新增「${docKind === '簽' ? '簽' : '函'}」範本（請填寫後按儲存）`);
     const container = docKind === '簽' ? signListEl : letterListEl;
     const nameInput = container && container.querySelector('input[data-k="label"]');
     if (nameInput) {
@@ -507,7 +521,7 @@
         draftConfig = await store.patchConfig((latest) => ({
           ...latest,
           profile: parsed.profile ? { ...(latest.profile || {}), ...parsed.profile } : latest.profile,
-          printPrefs: parsed.printPrefs ? { ...(latest.printPrefs || {}), ...parsed.printPrefs } : latest.printPrefs,
+          printPrefs: parsed.printPrefs ? store.mergePrintPrefs(latest.printPrefs, parsed.printPrefs) : latest.printPrefs,
           extensionPrefs: parsed.extensionPrefs ? { ...(latest.extensionPrefs || {}), ...parsed.extensionPrefs } : latest.extensionPrefs,
         }));
       } else {

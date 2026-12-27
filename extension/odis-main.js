@@ -192,6 +192,9 @@
           }
         }
         if (matchedIdx >= 0) {
+          assertNotAborted(opts);
+          const guard = hasPinGuard(doc);
+          if (guard) throw new Error(guard);
           if (matchedVal !== undefined && typeof ddl.value === 'function') {
             ddl.value(matchedVal);
           } else {
@@ -205,6 +208,9 @@
       }
     }
 
+    assertNotAborted(opts);
+    const guard = hasPinGuard(doc);
+    if (guard) throw new Error(guard);
     // 備援：原生 <select> options 比對
     if (sel.options && sel.options.length) {
       for (let i = 0; i < sel.options.length; i++) {
@@ -222,8 +228,7 @@
   }
 
   function setDatePickerValue(inp, rocStr, adDate, $) {
-    if (!inp) return false;
-    setFieldValue(inp, rocStr);
+    if (!setFieldValue(inp, rocStr)) return false;
     if ($ && typeof $(inp).trigger === 'function') {
       try { $(inp).trigger('change'); } catch (e) { /* ignore */ }
     }
@@ -294,12 +299,13 @@
     const pinErr2 = hasPinGuard(doc);
     if (pinErr2) throw new Error(pinErr2);
 
-    let touched = false;
-    if (descInp && descText) { setFieldValue(descInp, descText); touched = true; }
-    if (startInp && startRoc) { setDatePickerValue(startInp, startRoc, startDate, $); touched = true; }
-    if (endInp && endRoc) { setDatePickerValue(endInp, endRoc, endDate, $); touched = true; }
-
-    if (touched) {
+    if (addBtn || descInp || startInp || endInp) {
+      if (![descInp, startInp, endInp].every(el => el && !el.disabled && el.type !== 'password')) {
+        throw new Error('預定工作事項欄位不齊，已停止儲存，請人工核對說明、起日和迄日。');
+      }
+      setFieldValue(descInp, descText);
+      setDatePickerValue(startInp, startRoc, startDate, $);
+      setDatePickerValue(endInp, endRoc, endDate, $);
       await sleep(160);
       assertNotAborted(opts);
       const pinErr3 = hasPinGuard(doc);
@@ -323,6 +329,8 @@
         });
         await sleep(160);
         assertNotAborted(opts);
+        const guard = hasPinGuard(doc);
+        if (guard) throw new Error(guard);
         const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
           || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
         if (saveBtn) saveBtn.click();

@@ -57,6 +57,7 @@
   // 安全護欄：若目前畫面有可見密碼欄或自然人憑證 PIN 視窗，暫停記錄敏感互動
   function hasVisiblePinOrPassword() {
     try {
+      if (/PIN\s*碼|自然人憑證|憑證密碼|讀卡機/i.test(document.title)) return true;
       const pws = document.querySelectorAll('input[type="password"]');
       for (const el of pws) {
         if (isVisible(el)) return true;
@@ -167,6 +168,7 @@
 
   function findLabelHint(el) {
     if (!el || el.nodeType !== 1) return '';
+    if (el.closest('.k-grid-content, tbody tr.k-master-row, tr[data-uid], [role="option"], .k-list-item, .k-list-container')) return '';
     const candidates = [];
 
     const aria = el.getAttribute('aria-label');
@@ -179,11 +181,11 @@
     if (el.id) {
       try {
         const lbl = document.querySelector(`label[for="${cssEscape(el.id)}"]`);
-        if (lbl && lbl.textContent) candidates.push(lbl.textContent);
+        if (lbl && !lbl.querySelector('select, textarea, [contenteditable]') && lbl.textContent) candidates.push(lbl.textContent);
       } catch (e) { /* ignore */ }
     }
     const wrapLabel = el.closest && el.closest('label');
-    if (wrapLabel && wrapLabel.textContent) candidates.push(wrapLabel.textContent);
+    if (wrapLabel && !wrapLabel.querySelector('select, textarea, [contenteditable]') && wrapLabel.textContent) candidates.push(wrapLabel.textContent);
 
     // 表格排版僅從 <th> 取得欄位標籤，不從資料 <td> 取值避免帶入公文文字
     const td = el.closest && el.closest('td');
@@ -194,8 +196,7 @@
 
     const tag = el.tagName.toLowerCase();
     // 避開 Kendo 資料列內的動態主旨連結，只取按鈕／頁籤／標籤文字
-    const inGridBody = Boolean(el.closest && el.closest('.k-grid-content, tbody tr.k-master-row'));
-    if (!inGridBody && (tag === 'button' || tag === 'a' || tag === 'th' || tag === 'label')) {
+    if (tag === 'button' || tag === 'a' || tag === 'th' || tag === 'label' || el.matches('[role="tab"]')) {
       candidates.push(el.textContent || '');
     } else if (tag === 'input' && /^(button|submit|reset)$/i.test(el.type || '')) {
       candidates.push(el.value || '');
@@ -329,7 +330,7 @@
     if (isPassword) {
       desc.inputState = { kind: 'password', redacted: true };
     } else if (['input', 'select', 'textarea'].includes(tag) || el.isContentEditable) {
-      const selectOpts = tag === 'select' && el.options
+      const selectOpts = tag === 'select' && el.id === 'DecisionType' && el.options
         ? [...el.options].slice(0, 40).map((o) => ({ value: o.value, label: o.textContent || '' }))
         : undefined;
       desc.inputState = S.classifyInputState({
@@ -339,7 +340,7 @@
         fileCount: el.files ? el.files.length : 0,
         selectedIndex: el.selectedIndex,
         optionCount: el.options ? el.options.length : 0,
-        selectedLabel: (el.options && el.selectedIndex >= 0 && el.options[el.selectedIndex])
+        selectedLabel: (selectOpts && el.selectedIndex >= 0 && el.options[el.selectedIndex])
           ? el.options[el.selectedIndex].textContent
           : '',
         options: selectOpts,
@@ -353,24 +354,28 @@
     return desc;
   }
 
-  function sendEvent(payload) {
+  function sendEvent(payload, onResult) {
     try {
       chrome.runtime.sendMessage({
         type: 'GW_REC_ADD_EVENT',
-        event: Object.assign({ frame: getFrameMeta(), tag: normalizeTag(state.activeTag) }, payload),
-      }, () => { void chrome.runtime.lastError; });
-    } catch (e) { /* extension reloaded */ }
+        event: Object.assign({ session: state.startedAt, frame: getFrameMeta(), tag: normalizeTag(state.activeTag) }, payload),
+      }, res => {
+        const error = chrome.runtime.lastError;
+        if (onResult) onResult(error ? null : res);
+      });
+    } catch (e) { if (onResult) onResult(null); }
   }
 
   function maybeProbeWidgetAsync(el, kind) {
     if (!ORIGIN || !el || (el.tagName === 'INPUT' && String(el.type || '').toLowerCase() === 'password')) return;
+    const session = state.startedAt;
     const probeToken = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     try {
       el.setAttribute('data-gw-rec-probe', probeToken);
       probeMainWorld({ probeToken }).then((probed) => {
         try { el.removeAttribute('data-gw-rec-probe'); } catch (e) { /* ignore */ }
         const info = probed && probed.elementInfo;
-        if (!active || !info) return;
+        if (!active || session !== state.startedAt || !info || hasVisiblePinOrPassword()) return;
         if ((info.kendoWidgets && info.kendoWidgets.length) || info.telerikControl || info.ckeditorInstance) {
           sendEvent({
             kind: `${kind}_widget_hint`,
@@ -440,23 +445,27 @@
   }
 
   async function takePageSnapshot(overrideTag) {
-    if (!S.matchesAllowlist(location.hostname, state.allowlist)) return;
+    if (!active) return;
+    const session = state.startedAt;
+    const tag = normalizeTag(overrideTag || state.activeTag);
     if (hasVisiblePinOrPassword()) {
+      showNotice('偵測到密碼或憑證，本框架已略過。');
       sendEvent({
         kind: 'snapshot_skipped_pin_guard',
-        tag: normalizeTag(overrideTag || state.activeTag),
+        tag,
       });
       return;
     }
 
     const probed = await probeMainWorld({ includeFrameworks: true, includeKendoSchemas: true });
 
+    if (!active || session !== state.startedAt || hasVisiblePinOrPassword()) return;
     const fields = [];
     const formNodes = document.querySelectorAll(
       'input:not([type="hidden"]):not([type="password"]), select, textarea, [contenteditable="true"], [role="combobox"], [role="listbox"]'
     );
     for (const el of formNodes) {
-      if (el.closest && el.closest('#gw-rec-floating-bar')) continue;
+      if (el.matches('input[type="password"]') || el.closest('#gw-rec-floating-bar')) continue;
       if (fields.length >= 120) break;
       fields.push(describeElementSync(el));
     }
@@ -469,7 +478,7 @@
     for (const el of btnNodes) {
       if (seenBtn.has(el)) continue;
       seenBtn.add(el);
-      if (el.closest && el.closest('#gw-rec-floating-bar')) continue;
+      if (el.matches('input[type="password"]') || el.closest('#gw-rec-floating-bar')) continue;
       if (buttons.length >= 140) break;
       const d = describeElementSync(el);
       if (d.labelHint || d.id || d.name || d.onclickHint || d.dataAttrs) buttons.push(d);
@@ -501,8 +510,7 @@
 
     sendEvent({
       kind: 'snapshot',
-      tag: normalizeTag(overrideTag || state.activeTag),
-      titleHint: S.sanitizeLabel(document.title || '', 20),
+      tag,
       frameworks: probed.frameworks || {},
       kendoSchemas: probed.kendoSchemas || undefined,
       counts: {
@@ -515,15 +523,18 @@
       buttons,
       tables,
       iframes,
+    }, res => {
+      if (!res?.ok) showNotice('此框架未儲存，請檢查側錄狀態與儲存空間。');
+      else if (res.trimmed) showNotice('空間不足，較早的紀錄已裁切。');
+      else showNotice('主畫面已儲存，請在工具列核對各框架紀錄。');
     });
+  }
 
-    if (isTop && barEl) {
-      const msg = barEl.querySelector('.gw-rec-toast');
-      if (msg) {
-        msg.textContent = `已觸發全框架表單掃描（含 ${iframes.length} 個內層框架），可點工具列預覽`;
-        setTimeout(() => { if (msg) msg.textContent = ''; }, 3500);
-      }
-    }
+  function showNotice(text) {
+    const msg = barEl?.querySelector('.gw-rec-toast');
+    if (!msg) return;
+    msg.textContent = text;
+    setTimeout(() => { if (msg.textContent === text) msg.textContent = ''; }, 4500);
   }
 
   function renderFloatingBar() {
@@ -550,7 +561,7 @@
       barEl.innerHTML = `
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
           <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4d4f;"></span>
-          <strong style="font-size:12px;">公文側錄中（已去識別化）</strong>
+          <strong style="font-size:12px;">公文側錄中</strong>
           <button type="button" data-act="snap" style="margin-left:auto;background:#1a73e8;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">📸 掃描畫面</button>
           <button type="button" data-act="stop" style="background:#5f6368;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">⏹ 停止</button>
         </div>
@@ -565,7 +576,7 @@
       for (const t of FLOW_TAGS) {
         const opt = document.createElement('option');
         opt.value = t;
-        opt.textContent = t;
+        opt.textContent = t === '填寫：函 / 函稿' ? '填寫：函' : t;
         sel.appendChild(opt);
       }
       sel.addEventListener('change', () => {
@@ -575,7 +586,9 @@
         chrome.runtime.sendMessage({ type: 'GW_REC_TRIGGER_SNAPSHOT', tag: sel.value }, () => { void chrome.runtime.lastError; });
       });
       barEl.querySelector('button[data-act="stop"]').addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { recording: false } }, () => { void chrome.runtime.lastError; });
+        chrome.runtime.sendMessage({ type: 'GW_REC_UPDATE_STATE', patch: { recording: false } }, res => {
+          if (chrome.runtime.lastError || !res?.ok) showNotice('停止失敗，請在工具列確認 REC 狀態。');
+        });
       });
 
       (document.body || document.documentElement).appendChild(barEl);
@@ -600,11 +613,11 @@
       document.addEventListener('focusout', onFocusOut, true);
       document.addEventListener('submit', onSubmit, true);
       window.postMessage({ type: 'GW_REC_SET_PRINT_HOOK', active: true }, ORIGIN);
+      const session = state.startedAt;
       probeMainWorld({ includeFrameworks: true }).then((probed) => {
-        if (active && !hasVisiblePinOrPassword()) {
+        if (active && session === state.startedAt && !hasVisiblePinOrPassword()) {
           sendEvent({
             kind: 'page_enter',
-            titleHint: S.sanitizeLabel(document.title || '', 20),
             frameworks: probed.frameworks || {},
           });
         }
@@ -623,7 +636,7 @@
 
   window.addEventListener('message', (ev) => {
     if (ev.source === window && ORIGIN && ev.origin === ORIGIN && ev.data && ev.data.type === 'GW_REC_PRINT_CALLED' && active) {
-      sendEvent({ kind: 'window_print_called' });
+      if (!hasVisiblePinOrPassword()) sendEvent({ kind: 'window_print_called' });
     }
   });
 
@@ -641,7 +654,7 @@
     }
   });
 
-  chrome.runtime.sendMessage({ type: 'GW_REC_GET_ALL' }, (res) => {
+  chrome.runtime.sendMessage({ type: 'GW_REC_GET_STATE' }, (res) => {
     if (chrome.runtime.lastError || !res) return;
     applyState(res.state);
   });

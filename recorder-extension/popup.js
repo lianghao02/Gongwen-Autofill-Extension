@@ -42,7 +42,7 @@
       schemaVersion: '1.1',
       tool: 'Gongwen-Autofill-Extension Safe DOM Recorder',
       exportedAt: new Date().toISOString(),
-      privacyNote: 'All input values, password fields, query parameter values, long text, and numeric IDs are redacted.',
+      privacyNote: 'Review locally before sharing. Structural metadata and short UI labels may contain sensitive information.',
       allowlist: currentState.allowlist || [],
       eventCount: currentEvents.length,
       events: currentEvents,
@@ -65,7 +65,15 @@
     }
 
     $('tagSelect').value = normalizeTag(currentState.activeTag);
+    $('btnSnapshot').disabled = !currentState.recording;
     $('eventCount').textContent = String(currentEvents.length);
+
+    const sessionEvents = currentEvents.filter(e => e.ts >= currentState.startedAt);
+    const hints = S.captureHints(sessionEvents);
+    $('coverage').textContent = currentState.startedAt
+      ? (sessionEvents.length < currentEvents.length ? '注意：匯出會包含舊紀錄。' : '')
+        + '本次側錄的結構線索（仍須人工核對） ' + hints.map(([label, seen]) => (seen ? '✓ ' : '？') + label).join(' · ')
+      : '';
 
     const chips = $('hostChips');
     chips.innerHTML = '';
@@ -126,6 +134,8 @@
         currentState = res.state;
         render();
         if (cb) cb(res.state);
+      } else {
+        setStatus('無法儲存側錄狀態，請確認儲存空間與 REC 標記。', true);
       }
     });
   }
@@ -269,8 +279,11 @@
     if (currentEvents.length > 0 && !window.confirm(`確定要清空全部 ${currentEvents.length} 筆側錄紀錄嗎？`)) {
       return;
     }
-    chrome.runtime.sendMessage({ type: 'GW_REC_CLEAR_EVENTS' }, () => {
-      if (chrome.runtime.lastError) return;
+    chrome.runtime.sendMessage({ type: 'GW_REC_CLEAR_EVENTS' }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) {
+        setStatus('清空失敗，請重試。', true);
+        return;
+      }
       currentEvents = [];
       render();
       setStatus('已清空側錄紀錄。');

@@ -1,6 +1,6 @@
 /*
  * SPEED30／DocNet 專用預設設定（純本機、去識別化範例）
- * 簽與函／函稿範本徹底分家；安全護欄 CONSERVATIVE_GUARD 強制啟用。
+ * 簽與函分別管理範本；安全護欄 CONSERVATIVE_GUARD 強制啟用。
  */
 (function (root) {
   'use strict';

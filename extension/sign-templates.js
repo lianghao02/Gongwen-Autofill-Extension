@@ -10,7 +10,8 @@
   })() : {});
 
   const STORAGE_KEY = EDITION.storageKey || 'gwDocnetConfig';
-  const VALID_KINDS = ['簽', '函', '函稿'];
+  const VALID_KINDS = ['簽', '函'];
+  const PRINT_TARGETS = ['簽', '函稿', '函'];
 
   function cleanStr(v, maxLen = 4000) {
     return String(v == null ? '' : v).trim().slice(0, maxLen);
@@ -63,12 +64,15 @@
 
   function normalizeTemplate(t, idx = 0) {
     const src = (t && typeof t === 'object') ? t : {};
-    const docKind = src.docKind === '簽' ? '簽' : (VALID_KINDS.includes(src.docKind) ? '函' : '簽');
+    // 舊備份的「函稿」沿用同一份函資料，只有列印格式分開。
+    const docKind = src.docKind === '函稿' || src.docKind === '函' ? '函' : '簽';
     const parsed = splitFileNo(src.fileYear, src.fileClass, src.caseNo, src.fileNo);
     const base = {
       id: cleanStr(src.id, 60) || `tpl-${idx + 1}`,
       label: cleanStr(src.label, 80) || `未命名範本 ${idx + 1}`,
       docKind,
+      newDocKeyword: cleanStr(src.newDocKeyword, 60),
+      isDefault: src.isDefault === true,
       fileYear: parsed.year,
       fileClass: parsed.cls,
       caseNo: parsed.caseNo,
@@ -98,11 +102,19 @@
     return !!v && typeof v === 'object' && !Array.isArray(v);
   }
 
+  function mergePrintPrefs(current, patch) {
+    const merged = { ...current, ...patch };
+    // 部分匯入舊格式時，既有新版欄位不可蓋過本次明確指定的偏好。
+    if (typeof patch.stopBeforeConfirm === 'boolean' && typeof patch.autoPrint !== 'boolean') delete merged.autoPrint;
+    if (typeof patch.duplex === 'boolean' && !VALID_DUPLEX_MODES.includes(patch.duplexMode)) delete merged.duplexMode;
+    return normalizePrintPrefs(merged);
+  }
+
   function normalizePrintPrefs(p) {
     const src = isPlainObject(p) ? p : {};
     const defPrint = (EDITION.defaults && EDITION.defaults.printPrefs) || {};
     const targets = Array.isArray(src.defaultTargets)
-      ? src.defaultTargets.filter((x) => VALID_KINDS.includes(x))
+      ? src.defaultTargets.filter((x) => PRINT_TARGETS.includes(x))
       : ['簽', '函稿', '函'];
     let duplexMode;
     if (VALID_DUPLEX_MODES.includes(src.duplexMode)) {
@@ -162,7 +174,11 @@
 
   function deduplicateTemplates(list) {
     const seen = new Set();
+    const defaults = new Set();
     return list.slice(0, MAX_TEMPLATES).map((tpl) => {
+      const group = tpl.docKind;
+      if (tpl.isDefault && defaults.has(group)) tpl.isDefault = false;
+      if (tpl.isDefault) defaults.add(group);
       let id = tpl.id || 'tpl';
       if (seen.has(id)) {
         let n = 2;
@@ -209,6 +225,9 @@
       return { ok: false, error: '設定檔根層必須為 JSON 物件' };
     }
     const hasTemplates = Array.isArray(parsed.templates);
+    if (parsed.templates !== undefined && !hasTemplates) {
+      return { ok: false, error: 'templates 必須為陣列' };
+    }
     const sectionKeys = ['printPrefs', 'extensionPrefs', 'profile'];
     for (const key of sectionKeys) {
       if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
@@ -274,6 +293,7 @@
   }
 
   async function saveConfig(next) {
+    if (next?.templates?.length > MAX_TEMPLATES) throw new Error('範本上限為 200 組，請先刪除不需要的範本。');
     const normalized = normalizeConfig({
       ...next,
       updatedAt: new Date().toISOString(),
@@ -307,12 +327,14 @@
   } catch (e) { /* ignore */ }
 
   const api = {
+    MAX_TEMPLATES,
     STORAGE_KEY,
     VALID_KINDS,
     splitRecipients,
     splitFileNo,
     normalizeDocNo,
     normalizeTemplate,
+    mergePrintPrefs,
     normalizePrintPrefs,
     normalizeExtensionPrefs,
     normalizeConfig,

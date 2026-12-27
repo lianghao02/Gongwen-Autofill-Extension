@@ -1,6 +1,6 @@
 /*
  * SPEED30／DocNet 文書編輯頁（/SPEED30/SUPERDESK/SUPERDESK/EIC）面板（ISOLATED world）
- * - 三純淨分頁：「✍ 簽」、「✉ 函／函稿」、「🖨 一鍵列印」，簽與函完全不混雜，開啟時自動依目前文稿切換。
+ * - 三純淨分頁：「✍ 簽」、「✉ 函」、「🖨 一鍵列印」，簽與函完全不混雜，開啟時自動依目前文稿切換。
  * - 右下角預設停靠＋跨 iframe 防卡死拖曳（PointerCapture + 全螢幕遮罩）。
  * - 檔號明確拆成「年度 + 分類號 + 保存年限」，內文先清空再貼上，最後絕不自動上傳／送印。
  */
@@ -93,7 +93,7 @@
       .icon-btn:hover { background: #f3ecd9; }
       .icon-btn:active { transform: translateY(1.5px); box-shadow: none; }
 
-      /* 三態導航列：簽｜函／函稿｜一鍵列印 */
+      /* 三態導航列：簽｜函｜一鍵列印 */
       .tabs {
         display: grid; grid-template-columns: 1fr 1.15fr 1.1fr; gap: 6px;
         margin-bottom: 9px; padding: 4px;
@@ -223,7 +223,7 @@
 
         <nav class="tabs" role="tablist" aria-label="功能導航">
           <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="sign">✍ 簽</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="letter">✉ 函／函稿</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="letter">✉ 函</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="print">🖨 一鍵列印</button>
         </nav>
 
@@ -246,6 +246,7 @@
               </label>
             </div>
           </div>
+          <button type="button" class="icon-btn" data-create="sign">創簽稿・搜尋樣板</button>
           <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 一鍵寫入「簽」（不自動上傳）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製簽內文</button>
@@ -253,7 +254,7 @@
           </div>
         </div>
 
-        <!-- 分頁 2：函／函稿（純粹只有函的欄位） -->
+        <!-- 分頁 2：函（純粹只有函的欄位） -->
         <div class="sec" id="sec-letter" role="tabpanel">
           <div class="card-box">
             <div class="tpl-bar">
@@ -290,7 +291,8 @@
               </label>
             </div>
           </div>
-          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 一鍵寫入「函／函稿」（不自動上傳）</button>
+          <button type="button" class="icon-btn" data-create="letter">創簽稿・搜尋樣板</button>
+          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 一鍵寫入「函」（不自動上傳）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製函內文</button>
             <button type="button" class="btn-sm" id="btn-clear-letter">🧹 清空欄位</button>
@@ -303,8 +305,8 @@
             <p class="print-meta" id="print-info"></p>
             <div class="grid-print">
               <button type="button" class="btn-print" data-print="簽">🖨 簽</button>
-              <button type="button" class="btn-print" data-print="函稿">🖨 函稿</button>
-              <button type="button" class="btn-print" data-print="函">🖨 函</button>
+              <button type="button" class="btn-print" data-print="函稿">🖨 函稿<br><small>供核批</small></button>
+              <button type="button" class="btn-print" data-print="函">🖨 函<br><small>有受文者</small></button>
             </div>
             <label class="print-toggle">
               <input type="checkbox" id="chk-auto-print">
@@ -377,7 +379,8 @@
   const pending = new Map();
   const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
     ? window.location.origin
-    : '*';
+    : null;
+  if (!targetOrigin) return;
 
   function setStatus(msg, isErr = false) {
     statusBox.textContent = msg;
@@ -408,7 +411,7 @@
     const targets = [
       $('#btn-fill-sign'),
       $('#btn-fill-letter'),
-      ...shadow.querySelectorAll('[data-print]'),
+      ...shadow.querySelectorAll('[data-print], [data-create]'),
     ];
     targets.forEach((btn) => { if (btn) btn.disabled = locked; });
   }
@@ -431,7 +434,7 @@
 
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.type !== 'GW_DOCNET_RES') return;
-    if (targetOrigin !== '*' && ev.origin !== targetOrigin) return;
+    if (ev.origin !== targetOrigin) return;
     const rec = pending.get(ev.data.reqId);
     if (!rec) return;
     pending.delete(ev.data.reqId);
@@ -643,6 +646,7 @@
         signTplSel.appendChild(opt);
       });
       if (prevS && sList.some((t) => t.id === prevS)) signTplSel.value = prevS;
+      else signTplSel.value = (sList.find((t) => t.isDefault) || sList[0]).id;
       if (fillForms || !dirtyForm.sign) {
         const picked = sList.find((t) => t.id === signTplSel.value) || sList[0];
         loadSignForm(picked);
@@ -661,6 +665,7 @@
         letterTplSel.appendChild(opt);
       });
       if (prevL && lList.some((t) => t.id === prevL)) letterTplSel.value = prevL;
+      else letterTplSel.value = (lList.find((t) => t.isDefault) || lList[0]).id;
       if (fillForms || !dirtyForm.letter) {
         const picked = lList.find((t) => t.id === letterTplSel.value) || lList[0];
         loadLetterForm(picked);
@@ -766,7 +771,7 @@
   });
 
   $('#btn-save-letter-tpl').addEventListener('click', async () => {
-    const name = window.prompt('請輸入「函／函稿」範本名稱：', '常用函復');
+    const name = window.prompt('請輸入「函」範本名稱：', '常用函復');
     if (!name || !name.trim()) return;
     const newId = `tpl-letter-${Date.now()}`;
     try {
@@ -799,7 +804,7 @@
       letterTplSel.value = newId;
       lastSelectedTplId.letter = newId;
       dirtyForm.letter = false;
-      setStatus(`✓ 已存入「函／函稿」範本：${name.trim()}`, false);
+      setStatus(`✓ 已存入「函」範本：${name.trim()}`, false);
     } catch (err) {
       setStatus(`✗ ${formatExtError(err)}`, true);
     }
@@ -847,12 +852,33 @@
     setStatus(ok ? '📋 已複製函內文（Ctrl+A 後 Ctrl+V 貼上）' : '無法存取剪貼簿', !ok);
   });
 
+  shadow.querySelectorAll('[data-create]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (actionBusy) return;
+      const sign = btn.dataset.create === 'sign';
+      const selected = sign ? signTplSel.value : letterTplSel.value;
+      const tpl = store.getConfig().templates.find((item) => item.id === selected);
+      const keyword = tpl?.newDocKeyword || tpl?.docKind || (sign ? '簽' : '函');
+      setActionLock(true);
+      try {
+        const res = await callMain('GW_DOCNET_REQ_FILL_FIELD', {
+          field: 'newDoc', job: { docKind: keyword },
+        }, 8000);
+        setStatus(res.summary, false);
+      } catch (err) {
+        setStatus(`✗ ${formatExtError(err)}`, true);
+      } finally {
+        setActionLock(false);
+      }
+    });
+  });
+
   let lastTraceList = [];
 
   async function executeFill(job) {
     if (actionBusy) return;
     setActionLock(true);
-    setStatus(`⏳ 正在寫入「${job.docKind === '簽' ? '簽' : '函／函稿'}」草稿…`);
+    setStatus(`⏳ 正在寫入「${job.docKind === '簽' ? '簽' : '函'}」…`);
     try {
       const res = await callMain('GW_DOCNET_REQ_FILL_ALL', job, 45000);
       if (Array.isArray(res.trace)) lastTraceList = res.trace;
@@ -944,7 +970,7 @@
       const cfg = store.getConfig();
       const isAuto = !(cfg.printPrefs && cfg.printPrefs.autoPrint === false);
       setActionLock(true);
-      setStatus(isAuto ? `⏳ 正在自動切換「${targetKind}」並依頁數送印…` : `⏳ 準備列印「${targetKind}」…`);
+      setStatus(isAuto ? `⏳ 正在套用「${targetKind}」列印格式並依頁數送印…` : `⏳ 準備列印「${targetKind}」…`);
       try {
         const res = await callMain('GW_DOCNET_REQ_PRINT', { targetKind, printPrefs: cfg.printPrefs }, 35000);
         if (res && res.autoClickedOk) {

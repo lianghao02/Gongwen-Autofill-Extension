@@ -143,8 +143,60 @@ function makeFrame(pathname, doc, childFrames = []) {
   };
 }
 
-// 4. 實測一鍵列印：避開空 #ctlDocList/#ctlFormatList、選「函稿」＋SHARP＋雙面，且絕不自動點擊 #elmOK
 (async () => {
+  // 相容舊版函稿、每組只設一個預設範本，匯入舊偏好時尊重手動確認。
+  const cfg = store.normalizeConfig({ templates: [
+    { docKind: '簽', isDefault: true },
+    { docKind: '函稿', isDefault: true, newDocKeyword: ' 函(稿) ' },
+    { docKind: '函', isDefault: true },
+  ] });
+  assert.deepStrictEqual(cfg.templates.map(t => t.isDefault), [true, true, false]);
+  assert.deepStrictEqual(cfg.templates.map(t => t.docKind), ['簽', '函', '函']);
+  assert.deepStrictEqual(store.normalizePrintPrefs({ defaultTargets: ['函稿', '函'] }).defaultTargets, ['函稿', '函']);
+  assert.strictEqual(cfg.templates[1].newDocKeyword, '函(稿)');
+  assert.strictEqual(store.validateImportConfig({ profile: {}, templates: {} }).ok, false);
+  const partial = store.mergePrintPrefs({ autoPrint: true, duplexMode: 'auto', printerKeyword: 'Office' },
+    { stopBeforeConfirm: true, duplex: false });
+  assert.strictEqual(partial.autoPrint, false);
+  assert.strictEqual(partial.duplexMode, 'simplex');
+  assert.strictEqual(partial.printerKeyword, 'Office');
+  await assert.rejects(store.saveConfig({ templates: Array(201).fill({}) }), /上限/);
+
+  {
+    const makeMeta = n => JSON.stringify({ data: JSON.stringify({ EditorKeyInfo: { DocNumber: n } }) });
+    const meta = makeEl('input', { id: 'tempStorage', value: makeMeta('001') });
+    const main = makeFrame('/file_system/docnet/module/Main2.aspx', makeDoc([]));
+    const rootWin = makeFrame('/EIC', makeDoc([meta]), [main]);
+    main.document.body.textContent = '範本檔：函稿';
+    await assert.rejects(docnet.runFillAll({ docKind: '簽' }, { rootWin }), /文稿種類不符/);
+    main.document.body.textContent = '';
+    const kw = makeEl('input', { id: 'rDesc_Inp' });
+    const search = makeEl('input', { type: 'button' });
+    const ok = makeEl('input', { type: 'button', attrs: { onclick: 'OnOK()' } });
+    const dialog = makeDoc([kw, search, ok]);
+    dialog.querySelector = sel => sel.includes('rDo_FD_Search') ? search : ok;
+    const create = makeEl('input', { type: 'button', value: '創簽稿', onClick() {
+      main.frames.push(makeFrame('/file_system/docnet/dialog/files_dlg_newprj.htm', dialog));
+    } });
+    main.document = makeDoc([create]);
+    await docnet.openNewDocDialog('簽(無稿)', { rootWin });
+    assert.strictEqual(kw.value, '簽(無稿)');
+    assert.strictEqual(search.clicks, 1);
+    assert.strictEqual(ok.clicks, 0);
+    kw.dispatchEvent = () => { meta.value = makeMeta('002'); };
+    await assert.rejects(docnet.openNewDocDialog('函', { rootWin }), /文號變更/);
+    assert.strictEqual(search.clicks, 1);
+    assert.strictEqual(create.clicks, 1);
+    assert.strictEqual(ok.clicks, 0);
+  }
+  {
+    const desc = makeEl('input', { id: 'PlanWorkItemDesc' });
+    const form = makeDoc([desc, makeEl('textarea', { id: 'ApplyDescription' })]);
+    await assert.rejects(speed30.fillExtensionModal({ reason: '測試' }, form), /欄位不齊/);
+    assert.strictEqual(desc.value, '');
+  }
+
+  // 4. 實測一鍵列印：避開空 #ctlDocList/#ctlFormatList、選「函稿」＋SHARP＋雙面，且絕不自動點擊 #elmOK
   const emptyDocList = makeEl('select', { id: 'ctlDocList', options: [] });
   const emptyFmtList = makeEl('select', { id: 'ctlFormatList', options: [] });
   const realDocList = makeEl('select', {
@@ -203,6 +255,14 @@ function makeFrame(pathname, doc, childFrames = []) {
   assert.strictEqual(duplexChk.checked, true, '應勾選雙面列印');
   assert.strictEqual(printerOk.clicks, 0, '關閉自動送印時絕不可自動點擊 printer.htm #elmOK');
   assert.ok(String(printerOk.style.outline || '').includes('#dc2626'), '應紅框高亮確定鈕');
+
+  // 「函稿」送核批，「函」列出受文者。兩種格式共用同一筆文稿。
+  assert.strictEqual(mainChildren.pop(), printerFrame, '模擬關閉前一次列印視窗，保留同一份預覽');
+  const finalPrint = await docnet.preparePrint('函', { printerKeyword: 'sharp', autoPrint: false }, { rootWin });
+  assert.strictEqual(finalPrint.ok, true);
+  assert.strictEqual(realDocList.selectedIndex, 1);
+  assert.strictEqual(realFmtList.selectedIndex, 0);
+  assert.strictEqual(printerOk.clicks, 0);
 
   // 4B. 實測智慧頁數單／雙面（1 頁自動單面、2 頁自動雙面）＋ OnPrint() 直觸自動送印並關回編輯頁
   {

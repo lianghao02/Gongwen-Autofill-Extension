@@ -105,6 +105,7 @@
         const nodes = document.querySelectorAll('select, input[data-role="dropdownlist"], input[data-role="combobox"]');
         for (const el of nodes) {
           if (out.dropDowns.length >= 25) break;
+          if (el.type === 'password' || el.closest('#gw-rec-floating-bar')) continue;
           const ddl = $(el).data('kendoDropDownList') || $(el).data('kendoComboBox');
           if (!ddl) continue;
           const valField = (ddl.options && ddl.options.dataValueField) || 'value';
@@ -112,7 +113,7 @@
           const rawItems = (ddl.dataSource && typeof ddl.dataSource.data === 'function')
             ? Array.from(ddl.dataSource.data() || [])
             : [];
-          const items = rawItems.slice(0, 40).map((it) => {
+          const items = (el.id === 'DecisionType' ? rawItems.slice(0, 40) : []).map((it) => {
             if (it && typeof it === 'object') {
               return {
                 value: safeShortText(it[valField], 24),
@@ -122,10 +123,10 @@
             return { value: safeShortText(it, 24), text: safeShortText(it, 20) };
           });
           out.dropDowns.push({
-            id: el.id || '',
-            name: el.getAttribute('name') || '',
-            dataSpeedId: el.getAttribute('data-speed-id') || '',
-            optionLabel: safeShortText(ddl.options && ddl.options.optionLabel, 20),
+            id: safeShortText(el.id, 64),
+            name: safeShortText(el.getAttribute('name'), 48),
+            dataSpeedId: safeShortText(el.getAttribute('data-speed-id'), 48),
+            hasOptionLabel: Boolean(ddl.options && ddl.options.optionLabel),
             itemCount: rawItems.length,
             items,
           });
@@ -160,7 +161,7 @@
             }
           } catch (e) { /* ignore */ }
           out.grids.push({
-            id: el.id || '',
+            id: safeShortText(el.id, 64),
             rowCount: (grid.dataSource && typeof grid.dataSource.total === 'function')
               ? Number(grid.dataSource.total() || 0)
               : 0,
@@ -174,14 +175,14 @@
     // 3. #tempStorage JSON 鍵名結構（僅列鍵名，絕不輸出文號或承辦人值）
     try {
       const ts = document.getElementById('tempStorage');
-      if (ts) {
+      if (ts && ts.type !== 'password') {
         const raw = (ts.textContent || ts.value || '').trim();
         if (raw) {
           const outer = JSON.parse(raw);
           const keys = Object.keys(outer || {}).slice(0, 20);
           let nestedKeys = [];
-          if (outer && typeof outer.data === 'string') {
-            const inner = JSON.parse(outer.data);
+          if (outer) {
+            const inner = typeof outer.data === 'string' ? JSON.parse(outer.data) : (outer.data || outer);
             nestedKeys = Object.keys(inner || {}).slice(0, 20);
             if (inner && inner.EditorKeyInfo && typeof inner.EditorKeyInfo === 'object') {
               out.editorKeyInfoKeys = Object.keys(inner.EditorKeyInfo).slice(0, 20);
