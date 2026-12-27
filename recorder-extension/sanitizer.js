@@ -315,6 +315,100 @@
     };
   }
 
+  function formatEventSummary(e) {
+    if (!e || typeof e !== 'object') return '';
+    const prefix = e.seq ? `#${e.seq} ` : '';
+    const kindMap = {
+      click: '點擊',
+      change: '變更',
+      field_blur: '輸入完畢',
+      form_submit: '送出表單',
+      page_enter: '進入頁面',
+      snapshot: '畫面快照',
+      snapshot_skipped_pin_guard: '已略過（PIN／密碼）',
+      window_print_called: '呼叫列印',
+    };
+    if (e.kind === 'snapshot') {
+      const c = e.counts || {};
+      const parts = [
+        `${Number(c.fields || 0)} 欄`,
+        `${Number(c.buttons || 0)} 鈕`,
+      ];
+      if (Number(c.tables || 0) > 0) parts.push(`${c.tables} 表`);
+      if (Number(c.iframes || 0) > 0) parts.push(`${c.iframes} 框架`);
+      const extra = [];
+      if (e.kendoSchemas?.grids?.length) extra.push(`Grid×${e.kendoSchemas.grids.length}`);
+      if (e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber')) extra.push('含文號鍵');
+      return `${prefix}快照（${parts.join('／')}${extra.length ? '｜' + extra.join('、') : ''}）`;
+    }
+    if (e.element) {
+      const tag = String(e.element.tag || '').toLowerCase();
+      const id = e.element.id ? `#${sanitizeIdentifier(e.element.id, 30)}` : '';
+      const hint = e.element.labelHint ? `「${sanitizeLabel(e.element.labelHint, 16)}」` : '';
+      const act = kindMap[e.kind] || e.kind || '事件';
+      return `${prefix}${act} ${tag}${id}${hint}`.trim();
+    }
+    const act = kindMap[e.kind] || e.kind || '事件';
+    return `${prefix}${act}`;
+  }
+
+  function summarizeSession(events) {
+    const list = Array.isArray(events) ? events : [];
+    const hints = hintsToMap(list);
+    let clicks = 0;
+    let snapshots = 0;
+    let skippedPin = 0;
+    const frameKeys = new Set();
+    const tech = new Set();
+
+    for (const e of list) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.kind === 'click') clicks += 1;
+      else if (e.kind === 'snapshot') snapshots += 1;
+      else if (e.kind === 'snapshot_skipped_pin_guard') skippedPin += 1;
+
+      if (typeof e.frameId === 'number') frameKeys.add(`f:${e.frameId}`);
+      else if (e.frame?.url?.pathname) frameKeys.add(`p:${e.frame.url.pathname}`);
+
+      const fw = e.frameworks || {};
+      if (fw.kendo) tech.add('Kendo UI');
+      if (fw.jquery) tech.add('jQuery');
+      if (fw.aspnetWebForms) tech.add('WebForms');
+      if (fw.telerikOrAjaxControlToolkit) tech.add('Telerik');
+      if (fw.ckeditor4 || fw.ckeditor5) tech.add('CKEditor');
+
+      if (e.kendoSchemas?.grids?.some((g) => g.columns?.length || g.dataItemKeys?.length)) tech.add('清單 Grid');
+      if (e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber')) tech.add('#tempStorage 文號鍵');
+      if (e.kendoSchemas?.dropDowns?.some((d) => isDecisionSelect(d.id) && d.items?.length)
+          || e.fields?.some((f) => isDecisionSelect(f.id) && f.inputState?.options?.length)) {
+        tech.add('決行下拉代碼');
+      }
+      if (e.fields?.some((f) => f.id === 'ApplyMonitorItem' || f.id === 'ApplyDescription')) {
+        tech.add('專案管制表單');
+      }
+      if (e.fields?.some((f) => f.id === 'rDesc_Inp') || /files_dlg_newprj\.htm$/i.test(e.frame?.url?.pathname || '')) {
+        tech.add('創簽稿視窗');
+      }
+    }
+
+    const recent = list
+      .filter((e) => e && !String(e.kind || '').endsWith('_widget_hint'))
+      .slice(-3)
+      .map(formatEventSummary)
+      .filter(Boolean);
+
+    return {
+      count: list.length,
+      clicks,
+      snapshots,
+      skippedPin,
+      frameCount: frameKeys.size,
+      detectedTech: [...tech].slice(0, 8),
+      recent,
+      hints,
+    };
+  }
+
   function selectEvents(events, startedAt, scope) {
     if (scope === 'all') return events;
     if (typeof startedAt !== 'string' || !startedAt) return [];
@@ -329,6 +423,8 @@
     CAPTURE_STEPS,
     hintsToMap,
     getGuideStatus,
+    formatEventSummary,
+    summarizeSession,
     selectEvents,
     exportEvents,
     isSystemCodeSelect,

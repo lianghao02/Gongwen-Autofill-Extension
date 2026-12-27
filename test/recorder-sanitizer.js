@@ -140,4 +140,41 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
   assert.strictEqual(all.nextIndex, -1);
 }
 
+// 7. Live session summary (detectedTech, counts, recent sanitized summaries)
+{
+  const sum = S.summarizeSession([
+    {
+      seq: 1,
+      kind: 'click',
+      tag: '導航：切換簽／函與創簽稿',
+      frameId: 0,
+      element: { tag: 'span', id: 'nav_123456', labelHint: '簽' },
+    },
+    {
+      seq: 2,
+      kind: 'snapshot',
+      tag: '歸檔：單一與批次歸檔',
+      frameId: 1,
+      frameworks: { kendo: '2024', jquery: '3.7' },
+      counts: { fields: 12, buttons: 8, tables: 1, iframes: 2 },
+      kendoSchemas: {
+        grids: [{ columns: [{ field: 'DocNumber' }] }],
+        editorKeyInfoKeys: ['DocNumber'],
+      },
+      fields: [{ id: 'ddlDecisionType', inputState: { options: [{ value: '6', label: '存查' }] } }],
+    },
+  ]);
+  assert.strictEqual(sum.count, 2);
+  assert.strictEqual(sum.clicks, 1);
+  assert.strictEqual(sum.snapshots, 1);
+  assert.strictEqual(sum.frameCount, 2);
+  assert.ok(sum.detectedTech.includes('Kendo UI'));
+  assert.ok(sum.detectedTech.includes('清單 Grid'));
+  assert.ok(sum.detectedTech.includes('#tempStorage 文號鍵'));
+  assert.ok(sum.detectedTech.includes('決行下拉代碼'));
+  assert.strictEqual(sum.recent.length, 2);
+  assert.ok(sum.recent[0].includes('#1 點擊 span#nav_[ID]「簽」'));
+  assert.ok(sum.recent[1].includes('#2 快照（12 欄／8 鈕／1 表／2 框架｜Grid×1、含文號鍵）'));
+}
+
 console.log('ALL recorder-sanitizer tests passed!');

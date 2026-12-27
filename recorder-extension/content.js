@@ -579,17 +579,31 @@
         </div>
         <div data-el="guide-box" style="margin-top:6px;padding:6px 8px;border-radius:7px;background:#272a33;border:1px solid #3c4252;">
           <div style="display:flex;align-items:center;gap:4px;">
-            <strong data-el="guide-title" style="font-size:11.5px;color:#fde68a;flex:1;min-width:0;">🧭 現在要錄什麼</strong>
+            <strong data-el="guide-title" style="font-size:11.5px;color:#fde68a;flex:1;min-width:0;">🎯 現在要什麼</strong>
             <button type="button" data-act="prev" title="上一步" style="background:#383c4a;color:#fff;border:none;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:11px;">◀</button>
             <button type="button" data-act="next" title="下一步" style="background:#383c4a;color:#fff;border:none;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:11px;">▶</button>
             <button type="button" data-act="toggle-guide" style="background:transparent;color:#9ca3af;border:1px solid #4b5563;border-radius:4px;padding:1px 5px;cursor:pointer;font-size:10.5px;">收合</button>
           </div>
-          <div data-el="guide-body" style="margin-top:4px;font-size:11.5px;line-height:1.45;">
-            <div data-el="guide-todo" style="color:#f3f4f6;"></div>
-            <div data-el="guide-caution" style="margin-top:2px;color:#fca5a5;font-size:11px;"></div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;">
-              <span data-el="guide-state" style="font-size:11px;color:#93c5fd;"></span>
-              <button type="button" data-act="jump-next" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:11px;font-weight:700;">前往下一步 ▶</button>
+          <div data-el="guide-body" style="margin-top:5px;font-size:11.5px;line-height:1.45;display:grid;gap:5px;">
+            <div>
+              <div style="font-size:10.5px;color:#fde68a;font-weight:700;">🎯 現在要什麼</div>
+              <div data-el="guide-todo" style="color:#f3f4f6;"></div>
+              <div data-el="guide-caution" style="margin-top:2px;color:#fca5a5;font-size:11px;"></div>
+            </div>
+            <div style="padding-top:4px;border-top:1px dashed #3c4252;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <span style="font-size:10.5px;color:#93c5fd;font-weight:700;">🔎 偵測到什麼</span>
+                <button type="button" data-act="jump-next" style="display:none;background:#16a34a;color:#fff;border:none;border-radius:4px;padding:1px 7px;cursor:pointer;font-size:10.5px;font-weight:700;">前往下一步 ▶</button>
+              </div>
+              <div data-el="guide-state" style="font-size:11px;color:#bfdbfe;"></div>
+              <div data-el="guide-tech" style="font-size:10.5px;color:#9ca3af;margin-top:1px;"></div>
+            </div>
+            <div style="padding-top:4px;border-top:1px dashed #3c4252;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <span style="font-size:10.5px;color:#86efac;font-weight:700;">📝 錄到了什麼</span>
+                <span data-el="rec-counts" style="font-size:10.5px;color:#d1d5db;">0 筆</span>
+              </div>
+              <div data-el="rec-recent" style="margin-top:2px;font-size:10.5px;color:#e5e7eb;white-space:pre-line;font-family:ui-monospace,Consolas,monospace;">尚未錄到事件</div>
             </div>
           </div>
         </div>
@@ -664,6 +678,7 @@
 
     if (typeof S.getGuideStatus === 'function') {
       const guide = S.getGuideStatus(state.sessionHints);
+      const summary = state.sessionSummary || {};
       const idx = Math.min(Math.max(0, Number(state.guideStep) || 0), guide.steps.length - 1);
       const step = guide.steps[idx];
       const progEl = barEl.querySelector('[data-el="prog"]');
@@ -672,6 +687,9 @@
       const todoEl = barEl.querySelector('[data-el="guide-todo"]');
       const cautionEl = barEl.querySelector('[data-el="guide-caution"]');
       const stateEl = barEl.querySelector('[data-el="guide-state"]');
+      const techEl = barEl.querySelector('[data-el="guide-tech"]');
+      const countsEl = barEl.querySelector('[data-el="rec-counts"]');
+      const recentEl = barEl.querySelector('[data-el="rec-recent"]');
       const jumpBtn = barEl.querySelector('button[data-act="jump-next"]');
       const toggleBtn = barEl.querySelector('button[data-act="toggle-guide"]');
 
@@ -680,22 +698,39 @@
         progEl.style.background = guide.allDone ? '#14532d' : '#2d2f36';
         progEl.style.color = guide.allDone ? '#86efac' : '#93c5fd';
       }
-      if (titleEl && step) titleEl.textContent = `🧭 ${step.title}`;
-      if (bodyEl) bodyEl.style.display = guideCollapsed ? 'none' : 'block';
+      if (titleEl && step) titleEl.textContent = step.title;
+      if (bodyEl) bodyEl.style.display = guideCollapsed ? 'none' : 'grid';
       if (toggleBtn) toggleBtn.textContent = guideCollapsed ? '展開' : '收合';
       if (todoEl && step) todoEl.textContent = step.todo;
       if (cautionEl && step) cautionEl.textContent = `⚠ ${step.caution}`;
       if (stateEl && step) {
+        const hitKeys = step.hintKeys.filter((k) => state.sessionHints && state.sessionHints[k]);
         if (guide.allDone) {
-          stateEl.textContent = '✓ 5 步主要線索皆已辨識！可按「⏹ 停止」並下載 JSON';
+          stateEl.textContent = '✓ 5 步目標線索已全數偵測到！可按「⏹ 停止」下載 JSON';
           stateEl.style.color = '#86efac';
         } else if (step.done) {
-          stateEl.textContent = '✓ 本步線索已辨識，可切下一步';
+          stateEl.textContent = `✓ 本步已偵測：${hitKeys.join('、')}`;
           stateEl.style.color = '#86efac';
         } else {
-          stateEl.textContent = `待辨識：${step.missingHints.join('、')}`;
-          stateEl.style.color = '#93c5fd';
+          const hitTxt = hitKeys.length ? `已偵測：${hitKeys.join('、')}｜` : '';
+          stateEl.textContent = `${hitTxt}還缺：${step.missingHints.join('、')}`;
+          stateEl.style.color = '#bfdbfe';
         }
+      }
+      if (techEl) {
+        const techList = Array.isArray(summary.detectedTech) ? summary.detectedTech : [];
+        techEl.textContent = techList.length ? `畫面特徵：${techList.join(' · ')}` : '畫面特徵：尚未掃描或偵測到特徵';
+      }
+      if (countsEl) {
+        const c = Number(summary.count || 0);
+        const cl = Number(summary.clicks || 0);
+        const sn = Number(summary.snapshots || 0);
+        const fr = Number(summary.frameCount || 0);
+        countsEl.textContent = `共 ${c} 筆（點擊 ${cl}｜快照 ${sn}${fr ? `｜${fr} 框架` : ''}）`;
+      }
+      if (recentEl) {
+        const rec = Array.isArray(summary.recent) ? summary.recent : [];
+        recentEl.textContent = rec.length ? rec.join('\n') : '尚未錄到事件（請點擊或按「📸 掃描畫面」）';
       }
       if (jumpBtn) {
         const showJump = Boolean(step && step.done && !guide.allDone && guide.nextIndex >= 0);

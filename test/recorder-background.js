@@ -180,15 +180,22 @@ async function test() {
   const stWithHints = await send({ type: 'GW_REC_GET_STATE' });
   assert.equal(stWithHints.events, undefined);
   assert.equal(stWithHints.state.sessionHints['管制表單'], true);
+  assert.equal(stWithHints.state.sessionSummary.count, 2);
+  assert.equal(stWithHints.state.sessionSummary.snapshots, 2);
+  assert.ok(stWithHints.state.sessionSummary.detectedTech.includes('專案管制表單'));
+  assert.ok(stWithHints.state.sessionSummary.recent.length >= 1);
   await update({ recording: true, startedAt: 'three' });
   assert.deepEqual(data.recState.sessionHints, {});
+  assert.equal(data.recState.sessionSummary.count, 0);
   assert.equal((await send({
     type: 'GW_REC_ADD_EVENT',
     event: { kind: 'snapshot', session: 'three', fields: [{ id: 'rDesc_Inp' }] },
   }, { url: 'https://fixture.test', tab: { id: 1 }, frameId: 0 })).ok, true);
   assert.equal(data.recState.sessionHints['創簽稿視窗'], true);
+  assert.ok(data.recState.sessionSummary.detectedTech.includes('創簽稿視窗'));
   assert.equal((await send({ type: 'GW_REC_CLEAR_EVENTS' })).ok, true);
   assert.deepEqual(data.recState.sessionHints, {});
+  assert.equal(data.recState.sessionSummary.count, 0);
   storageError = true;
   assert.equal((await update({ recording: false })).ok, false);
   assert.equal(data.recState.recording, true);

@@ -112,10 +112,30 @@
       });
       if (curStep) {
         $('guideTodo').textContent = `${curStep.title}：${curStep.todo}`;
-        $('guideCaution').textContent = curStep.done
-          ? '✓ 本步主要線索已辨識，可直接切到下一步。'
-          : `⚠ ${curStep.caution}`;
-        $('guideCaution').style.color = curStep.done ? '#166534' : '#b91c1c';
+        $('guideCaution').textContent = `⚠ ${curStep.caution}`;
+        $('guideCaution').style.color = '#b91c1c';
+      }
+      if (typeof S.summarizeSession === 'function' && $('guideDetected')) {
+        const sum = S.summarizeSession(sessionEvents);
+        const hitKeys = curStep ? curStep.hintKeys.filter((k) => sum.hints[k]) : [];
+        if (guide.allDone) {
+          $('guideDetected').textContent = '✓ 5 步目標線索已全部偵測完成！';
+          $('guideDetected').style.color = '#166534';
+        } else if (curStep && curStep.done) {
+          $('guideDetected').textContent = `✓ 本步已偵測：${hitKeys.join('、')}（可切下一步）`;
+          $('guideDetected').style.color = '#166534';
+        } else if (curStep) {
+          const hitTxt = hitKeys.length ? `已偵測：${hitKeys.join('、')}｜` : '';
+          $('guideDetected').textContent = `${hitTxt}還缺：${curStep.missingHints.join('、')}`;
+          $('guideDetected').style.color = '#1e293b';
+        }
+        $('guideTech').textContent = sum.detectedTech.length
+          ? `已偵測畫面特徵：${sum.detectedTech.join(' · ')}`
+          : '尚未掃描到畫面特徵';
+        const recentTxt = sum.recent.length ? `｜最近：${sum.recent[sum.recent.length - 1]}` : '';
+        $('guideRecorded').textContent = sum.count
+          ? `本次共 ${sum.count} 筆（點擊 ${sum.clicks}｜快照 ${sum.snapshots}${sum.frameCount ? `｜${sum.frameCount} 框架` : ''}）${recentTxt}`
+          : '本次尚未錄到任何事件';
       }
     }
 

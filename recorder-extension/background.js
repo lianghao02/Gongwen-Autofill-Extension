@@ -23,6 +23,16 @@ const LEGACY_TAG_MAP = {
   '申請專案（一般公文轉專案）': '專案管制申請',
 };
 
+const DEFAULT_SUMMARY = {
+  count: 0,
+  clicks: 0,
+  snapshots: 0,
+  skippedPin: 0,
+  frameCount: 0,
+  detectedTech: [],
+  recent: [],
+};
+
 const DEFAULT_STATE = {
   recording: false,
   allowlist: [],
@@ -30,6 +40,7 @@ const DEFAULT_STATE = {
   startedAt: null,
   guideStep: 0,
   sessionHints: {},
+  sessionSummary: Object.assign({}, DEFAULT_SUMMARY),
 };
 
 function normalizeTag(raw) {
@@ -47,6 +58,19 @@ function normalizeHints(raw) {
   return out;
 }
 
+function normalizeSummary(raw) {
+  const s = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  return {
+    count: Number(s.count || 0),
+    clicks: Number(s.clicks || 0),
+    snapshots: Number(s.snapshots || 0),
+    skippedPin: Number(s.skippedPin || 0),
+    frameCount: Number(s.frameCount || 0),
+    detectedTech: Array.isArray(s.detectedTech) ? s.detectedTech.slice(0, 8).map(String) : [],
+    recent: Array.isArray(s.recent) ? s.recent.slice(-3).map(String) : [],
+  };
+}
+
 function normalizeState(raw) {
   const merged = Object.assign({}, DEFAULT_STATE, raw || {});
   merged.activeTag = normalizeTag(merged.activeTag);
@@ -57,6 +81,7 @@ function normalizeState(raw) {
     ? merged.guideStep
     : 0;
   merged.sessionHints = normalizeHints(merged.sessionHints);
+  merged.sessionSummary = normalizeSummary(merged.sessionSummary);
   return merged;
 }
 
@@ -79,9 +104,10 @@ async function setState(patch) {
   return enqueue(async () => {
     const cur = await getState();
     const cleanPatch = Object.assign({}, patch || {});
-    // 新一輪開始側錄時重設本次線索進度，避免殘留上一輪提示
+    // 新一輪開始側錄時重設本次線索與摘要，避免殘留上一輪提示
     if (cleanPatch.startedAt && cleanPatch.startedAt !== cur.startedAt) {
       cleanPatch.sessionHints = {};
+      cleanPatch.sessionSummary = Object.assign({}, DEFAULT_SUMMARY);
       if (!Number.isInteger(cleanPatch.guideStep)) cleanPatch.guideStep = 0;
     }
     const next = normalizeState(Object.assign({}, cur, cleanPatch));
@@ -146,15 +172,19 @@ async function appendEvent(evt, sender) {
         events.splice(0, events.length - MAX_EVENTS);
       }
       const saved = await persistEventsWithQuotaGuard(events);
-      if (saved.ok && typeof GW_REC_SANITIZER.hintsToMap === 'function') {
+      if (saved.ok && typeof GW_REC_SANITIZER.summarizeSession === 'function') {
         const sessionEvents = GW_REC_SANITIZER.selectEvents(events, state.startedAt, 'current');
-        const nextHints = normalizeHints(GW_REC_SANITIZER.hintsToMap(sessionEvents));
-        const changed = Object.keys(nextHints).some((k) => !state.sessionHints[k]);
-        if (changed) {
-          try {
-            await chrome.storage.local.set({ recState: Object.assign({}, state, { sessionHints: nextHints }) });
-          } catch (e) { /* ignore hint sync error */ }
-        }
+        const summary = GW_REC_SANITIZER.summarizeSession(sessionEvents);
+        const nextHints = normalizeHints(summary.hints);
+        const nextSummary = normalizeSummary(summary);
+        try {
+          await chrome.storage.local.set({
+            recState: Object.assign({}, state, {
+              sessionHints: nextHints,
+              sessionSummary: nextSummary,
+            }),
+          });
+        } catch (e) { /* ignore summary sync error */ }
       }
       return Object.assign(saved, { seq });
     } catch (e) {
@@ -223,7 +253,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const cur = await getState();
           await chrome.storage.local.set({
             recEvents: [],
-            recState: Object.assign({}, cur, { sessionHints: {} }),
+            recState: Object.assign({}, cur, {
+              sessionHints: {},
+              sessionSummary: Object.assign({}, DEFAULT_SUMMARY),
+            }),
           });
         });
         sendResponse({ ok: true });
