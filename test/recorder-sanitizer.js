@@ -3,6 +3,23 @@
 const assert = require('assert');
 const S = require('../recorder-extension/sanitizer');
 
+// Session identity, not timestamp order, determines the default export.
+{
+  const events = [
+    { seq: 1, session: 'prior', ts: '2099-01-01' },
+    { seq: 2, session: 'now', ts: '2025-01-01' },
+    { seq: 3, ts: '2099-01-02' },
+  ];
+  assert.deepStrictEqual(S.exportEvents(events, 'now'), [{ seq: 2, ts: '2025-01-01' }]);
+  assert.deepStrictEqual(S.exportEvents(events, 'now', 'invalid'), S.exportEvents(events, 'now'));
+  assert.deepStrictEqual(S.exportEvents(events, null), []);
+  assert.deepStrictEqual(S.exportEvents(events, 'next'), []);
+  const all = S.exportEvents(events, 'now', 'all');
+  assert.deepStrictEqual(all.map(e => e.seq), [1, 2, 3]);
+  assert.ok(all.every(e => !('session' in e)));
+  assert.equal(events[1].session, 'now');
+}
+
 // 1. URL sanitization: strips query values, UUIDs, and 5+ digit numeric path IDs
 {
   const u = S.sanitizeUrl('https://odm.example.gov.tw/Doc/1150012345/550e8400-e29b-41d4-a716-446655440000/edit?docNo=1150012345&user=wang&mode=sign#top');

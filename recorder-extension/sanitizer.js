@@ -232,7 +232,19 @@
     ];
   }
 
+  function selectEvents(events, startedAt, scope) {
+    if (scope === 'all') return events;
+    if (typeof startedAt !== 'string' || !startedAt) return [];
+    return events.filter(e => e.session === startedAt);
+  }
+
+  function exportEvents(events, startedAt, scope) {
+    return selectEvents(events, startedAt, scope).map(({ session, ...event }) => event);
+  }
+
   const api = {
+    selectEvents,
+    exportEvents,
     isSystemCodeSelect,
     captureHints,
     sanitizeUrl,

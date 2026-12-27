@@ -24,6 +24,20 @@ const speed30 = require('../extension/odis-main.js');
   }
 }
 
+// 舊設定與匯入偏好皆限制為支援的字級和寬度。
+{
+  const prefs = raw => store.normalizeConfig({ panelPrefs: raw }).panelPrefs;
+  assert.deepStrictEqual(prefs(), { fontSize: 'standard', width: 'standard' });
+  assert.deepStrictEqual(prefs({ fontSize: 'toString', width: '100vw' }), prefs());
+  assert.deepStrictEqual(store.panelStyle(prefs({ fontSize: 'large', width: 'wide' })), { fontSize: '16px', width: '480px' });
+  assert.deepStrictEqual(store.panelStyle(prefs({ fontSize: 'small', width: 'compact' })), { fontSize: '12px', width: '344px' });
+  assert.strictEqual(store.validateImportConfig({ panelPrefs: { width: 'wide' } }).isPartial, true);
+  assert.strictEqual(store.validateImportConfig({ panelPrefs: [] }).ok, false);
+  assert.strictEqual(store.printRule('simplex'), '固定單面');
+  assert.strictEqual(store.printRule('duplex'), '固定雙面');
+  assert.match(store.printRule('auto'), /1 頁單面.*2 頁以上雙面/);
+}
+
 // 2. 多組範本資料層與純本機變數展開驗證
 {
   const cfg = store.normalizeConfig({

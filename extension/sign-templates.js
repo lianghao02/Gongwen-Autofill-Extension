@@ -190,6 +190,18 @@
     });
   }
 
+  function panelStyle(prefs) {
+    const size = { small: 12, standard: 13, large: 16 }[prefs.fontSize];
+    const width = { compact: 344, standard: 376, wide: 480 }[prefs.width];
+    return { fontSize: size + 'px', width: width + 'px' };
+  }
+
+  function printRule(mode) {
+    if (mode === 'simplex') return '固定單面';
+    if (mode === 'duplex') return '固定雙面';
+    return '1 頁單面，2 頁以上雙面';
+  }
+
   function normalizeConfig(raw) {
     const def = isPlainObject(EDITION.defaults) ? EDITION.defaults : {};
     const src = isPlainObject(raw) ? raw : {};
@@ -207,6 +219,10 @@
     return {
       version: 2,
       conservativeGuard: true,
+      panelPrefs: {
+        fontSize: ['small', 'large'].includes(src.panelPrefs?.fontSize) ? src.panelPrefs.fontSize : 'standard',
+        width: ['compact', 'wide'].includes(src.panelPrefs?.width) ? src.panelPrefs.width : 'standard',
+      },
       profile: {
         unit: cleanStr(profileSrc.unit, 80),
         title: cleanStr(profileSrc.title, 80),
@@ -228,7 +244,7 @@
     if (parsed.templates !== undefined && !hasTemplates) {
       return { ok: false, error: 'templates 必須為陣列' };
     }
-    const sectionKeys = ['printPrefs', 'extensionPrefs', 'profile'];
+    const sectionKeys = ['printPrefs', 'extensionPrefs', 'profile', 'panelPrefs'];
     for (const key of sectionKeys) {
       if (parsed[key] !== undefined && !isPlainObject(parsed[key])) {
         return { ok: false, error: `${key} 欄位格式必須為 JSON 物件` };
@@ -337,6 +353,8 @@
     mergePrintPrefs,
     normalizePrintPrefs,
     normalizeExtensionPrefs,
+    panelStyle,
+    printRule,
     normalizeConfig,
     validateImportConfig,
     formatRocDate,

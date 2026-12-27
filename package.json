@@ -1,9 +1,10 @@
 {
   "name": "gongwen-autofill-extension",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "private": true,
   "description": "SPEED30／DocNet 公文系統純本機輔助擴充功能（簽／函範本填入、智慧頁數單雙面一鍵列印、專案管制申請輔助）",
   "scripts": {
+    "test:ui": "node test/ui-smoke.js",
     "check": "node -e \"const fs=require('fs'),cp=require('child_process');for(const d of ['extension','recorder-extension']){for(const f of fs.readdirSync(d)){if(f.endsWith('.js'))cp.execFileSync(process.execPath,['--check',d+'/'+f],{stdio:'inherit'});}JSON.parse(fs.readFileSync(d+'/manifest.json','utf8'));}console.log('Syntax & manifests OK');\"",
     "test": "npm run check && node test/docnet-core.js && node test/recorder-sanitizer.js && node test/recorder-background.js"
   }

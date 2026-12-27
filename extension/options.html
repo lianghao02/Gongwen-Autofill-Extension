@@ -611,6 +611,18 @@
   @media (max-width: 720px) {
     .grid-2 { grid-template-columns: 1fr; }
   }
+  .tpl-search { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .tpl-search input { max-width: 300px; }
+  .tpl-search span, .preview summary { font-size: 13px; color: #305344; }
+  .tpl-pill[draggable="true"] { cursor: grab; }
+  .tpl-pill.drop-target, button:focus-visible, summary:focus-visible { outline: 2px solid #16583a; outline-offset: 2px; }
+  .preview { border-top: 1px solid #ded7c6; padding-top: 8px; }
+  .preview summary { cursor: pointer; font-weight: 700; }
+  .preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
+  #reset-section { max-width: 240px; }
+  #display-sample { max-width: 100%; }
+  .btn, .btn.sm, .btn.sm.danger, .tpl-pill, .nav-btn.is-active { box-shadow: none; border-width: 1px; }
+  .tab-panel, .nav-card { box-shadow: 0 3px 12px #25362e14; border-width: 1px; }
 </style>
 </head>
 <body>
@@ -622,7 +634,7 @@
       <div class="brand-text">
         <h1 class="brand-title">公文自動填入｜設定中心</h1>
         <button type="button" class="guard-pill" id="btn-guard-info" title="查看最保守安全護欄與本機儲存說明">
-          🔒 純本機・不自動送出
+          🔒 純本機・不自動送件
         </button>
       </div>
     </div>
@@ -672,6 +684,10 @@
         </div>
         <button type="button" class="btn pri sm" id="btn-add-sign">＋ 新增「簽」範本</button>
       </div>
+      <div class="tpl-search">
+        <input type="text" id="sign-search" aria-label="搜尋簽範本" placeholder="搜尋簽範本名稱或關鍵字">
+        <span role="status" id="sign-matches"></span>
+      </div>
       <div class="tpl-switcher" id="sign-tpl-tabs" aria-label="選擇要編輯的簽範本"></div>
       <div id="sign-tpl-list"></div>
     </section>
@@ -685,6 +701,10 @@
         </div>
         <button type="button" class="btn pri sm" id="btn-add-letter">＋ 新增「函」範本</button>
       </div>
+      <div class="tpl-search">
+        <input type="text" id="letter-search" aria-label="搜尋函範本" placeholder="搜尋函範本名稱或關鍵字">
+        <span role="status" id="letter-matches"></span>
+      </div>
       <div class="tpl-switcher" id="letter-tpl-tabs" aria-label="選擇要編輯的函範本"></div>
       <div id="letter-tpl-list"></div>
     </section>
@@ -694,7 +714,7 @@
       <div class="panel-head">
         <div class="panel-head-title">
           <h2>一鍵列印偏好</h2>
-          <p class="panel-sub">編輯頁點一下即自動切換文稿／格式、依頁數決定單／雙面並銜接列印。</p>
+          <p class="panel-sub">請選擇印表機、單雙面規則與送印方式。編輯頁也可直接變更自動送印偏好。</p>
         </div>
       </div>
       <div class="sub-section" style="display:grid;gap:12px;">
@@ -709,13 +729,13 @@
               <option value="duplex">永遠雙面列印</option>
               <option value="simplex">永遠單面列印</option>
             </select>
-            <small>開啟預覽時自動讀取「共 N 頁」頁數，1 頁取消雙面、2 頁以上勾選雙面。</small>
+            <small id="rule-preview" aria-live="polite"></small>
           </label>
         </div>
         <label class="f">送印執行模式
           <span class="toggle-card">
             <input type="checkbox" id="print-auto">
-            <span>在編輯頁點列印後直接自動送印，印完自動關閉預覽返回編輯頁</span>
+            <span>在編輯頁按列印後，核對通過即自動送印</span>
           </span>
           <small>取消勾選則會在選好印表機與單／雙面後紅框停在「確定」按鈕前由您手動按下。</small>
         </label>
@@ -793,17 +813,43 @@
       </div>
 
       <div class="sub-section">
-        <h3>2. 本機備份與還原（JSON）</h3>
+        <h3>2. 浮動面板顯示</h3>
+        <div class="grid-2">
+          <label class="f">面板字級<select id="panel-size">
+            <option value="small">小（12 px）</option><option value="standard">標準（13 px）</option><option value="large">大（16 px）</option>
+          </select></label>
+          <label class="f">面板寬度<select id="panel-width">
+            <option value="compact">精簡（344 px）</option><option value="standard">標準（376 px）</option><option value="wide">寬版（480 px）</option>
+          </select></label>
+        </div>
+        <div class="preview-line" id="display-sample">面板預覽　檔號年度 ／ 分類號 ／ 案次號</div>
+      </div>
+
+      <div class="sub-section">
+        <h3>3. 本機備份與還原（JSON）</h3>
+        <p class="panel-sub" id="last-export"></p>
         <div class="row-act">
           <button type="button" class="btn" id="btn-export">⬇ 匯出設定 JSON</button>
           <button type="button" class="btn" id="btn-import">⬆ 匯入設定 JSON</button>
-          <button type="button" class="btn danger" id="btn-reset">↺ 重設為預設範例</button>
+          <button type="button" class="btn danger" id="btn-reset">↺ 重設全部設定</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden>
         </div>
       </div>
 
       <div class="sub-section">
-        <h3>3. 安全護欄說明</h3>
+        <h3>4. 還原單一分類</h3>
+        <p class="panel-sub">只調整選取的分類，按「儲存所有設定」後才生效。還原範本前建議先匯出備份。</p>
+        <div class="row-act">
+          <select id="reset-section" aria-label="要還原的分類">
+            <option value="panelPrefs">浮動面板顯示</option><option value="profile">個人基本資料</option>
+            <option value="extensionPrefs">專案管制申請</option><option value="printPrefs">一鍵列印</option>
+            <option value="簽">簽範本</option><option value="函">函範本</option>
+          </select>
+          <button class="btn sm" type="button" id="reset-one">還原此分類</button>
+        </div>
+      </div>
+      <div class="sub-section">
+        <h3>5. 安全護欄說明</h3>
         <ul class="guard-list">
           <li><strong>純本機運行</strong>：所有範本與設定僅存於本機瀏覽器，零外部連線、零外部 AI。</li>
           <li><strong>網域嚴格鎖定</strong>：僅於 <code>https://edoc.tnpd.gov.tw/SPEED30/*</code> 啟用，不讀取其他網頁。</li>

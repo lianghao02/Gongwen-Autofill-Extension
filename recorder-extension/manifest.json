@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "公文欄位側錄器（去識別化偵測工具）",
   "short_name": "公文側錄器",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "僅在手動啟用與白名單網域內運作，跨 iframe 與彈窗記錄公文系統按鈕與表單欄位結構（自動遮罩部分敏感資訊，匯出前請人工核對）。",
   "permissions": [
     "storage",

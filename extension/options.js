@@ -75,6 +75,12 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  function updateBodyPreview(card) {
+    card.querySelector('.preview pre').textContent = store.renderTemplateText(card.querySelector('textarea[data-k="body"]').value, {
+      unit: $('prof-unit').value, title: $('prof-title').value,
+    }) || '尚未填寫內文';
+  }
+
   function updateProfilePreview() {
     if (!profilePreviewEl) return;
     const unit = $('prof-unit').value.trim() || '（未填單位）';
@@ -84,6 +90,7 @@
       { unit, title }
     );
     profilePreviewEl.textContent = sample;
+    document.querySelectorAll('.preview[open]').forEach(el => updateBodyPreview(el.closest('.editor-box')));
   }
 
   function makeNewTemplate(docKind, count) {
@@ -119,6 +126,23 @@
     return ['agency', 'word', 'year', 'number', 'subNo'].some((k) => String(docNo[k] || '').trim() !== '');
   }
 
+  function filterPills(kind) {
+    const key = kind === '簽' ? 'sign' : 'letter';
+    const query = $(key + '-search').value.trim().toLowerCase();
+    const pills = $(key + '-tpl-tabs').querySelectorAll('.tpl-pill');
+    const group = draftConfig.templates.filter(t => t.docKind === kind);
+    let count = 0;
+    pills.forEach((pill, i) => {
+      const t = group[i];
+      pill.hidden = ![t.label, t.newDocKeyword].some(value => (value || '').toLowerCase().includes(query));
+      pill.draggable = !query && pills.length > 1;
+      if (!pill.hidden) count++;
+    });
+    $(key + '-tpl-tabs').hidden = count === 0;
+    $(key + '-matches').textContent = query
+      ? `找到 ${count} 組，點選範本切換編輯` : (pills.length > 1 ? '可拖曳排序，或使用前移、後移' : '');
+  }
+
   function renderGroup(tabsEl, container, docKind) {
     tabsEl.innerHTML = '';
     container.innerHTML = '';
@@ -138,6 +162,7 @@
 
     if (!groupIndices.length) {
       tabsEl.hidden = true;
+      filterPills(docKind);
       const empty = document.createElement('div');
       empty.className = 'empty-state';
       const msg = document.createElement('div');
@@ -162,7 +187,8 @@
     const tpl = all[activeGlobalIdx];
     selectedIdByKind[docKind] = tpl.id;
 
-    // 渲染上方範本切換膠囊列
+    // 僅接受同一組按鈕發起的拖曳，另一文別的範本位置不變。
+    let from = null;
     groupIndices.forEach((gi, pos) => {
       const item = all[gi];
       const pill = document.createElement('button');
@@ -182,8 +208,35 @@
         selectedIdByKind[docKind] = item.id;
         renderGroup(tabsEl, container, docKind);
       });
+      pill.addEventListener('dragstart', e => {
+        if (!pill.draggable) return e.preventDefault();
+        from = pos;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(pos + 1));
+      });
+      pill.addEventListener('dragover', e => {
+        if (from === null || from === pos) return;
+        e.preventDefault();
+        pill.classList.add('drop-target');
+      });
+      pill.addEventListener('dragleave', () => pill.classList.remove('drop-target'));
+      pill.addEventListener('dragend', () => {
+        from = null;
+        tabsEl.querySelectorAll('.drop-target').forEach(p => p.classList.remove('drop-target'));
+      });
+      pill.addEventListener('drop', e => {
+        if (from === null || from === pos) return;
+        e.preventDefault();
+        const ordered = groupIndices.map(i => all[i]);
+        ordered.splice(pos, 0, ordered.splice(from, 1)[0]);
+        groupIndices.forEach((i, j) => { all[i] = ordered[j]; });
+        renderGroup(tabsEl, container, docKind);
+        markDirty();
+      });
       tabsEl.appendChild(pill);
     });
+
+    filterPills(docKind);
 
     // 渲染單一範本編輯卡
     const card = document.createElement('div');
@@ -272,7 +325,7 @@
 
     card.querySelector('.editor-bar').insertAdjacentHTML('afterend', `
       <div class="grid-2">
-        <label class="f">創簽稿樣板關鍵字<input data-k="newDocKeyword" maxlength="60" placeholder="留空以文別搜尋"></label>
+        <label class="f">創簽稿樣板關鍵字<input type="text" data-k="newDocKeyword" maxlength="60" placeholder="留空以文別搜尋"></label>
         <label><input type="checkbox" data-default> 設為本組預設範本</label>
       </div>`);
     const defaultBox = card.querySelector('[data-default]');
@@ -289,6 +342,7 @@
       el.value = tpl[el.dataset.k] || '';
       el.addEventListener('input', () => {
         tpl[el.dataset.k] = el.value;
+        if (['label', 'newDocKeyword'].includes(el.dataset.k)) filterPills(docKind);
         if (el.dataset.k === 'label') {
           const display = el.value || '未命名範本';
           nameLabelEl.textContent = display;
@@ -346,6 +400,11 @@
       });
     });
 
+    card.insertAdjacentHTML('beforeend', '<details class="preview"><summary>預覽代入變數後的內文</summary><pre></pre></details>');
+    const preview = card.querySelector('.preview');
+    const update = () => { if (preview.open) updateBodyPreview(card); };
+    preview.addEventListener('toggle', update);
+    bodyTa.addEventListener('input', update);
     container.appendChild(card);
   }
 
@@ -359,6 +418,7 @@
     if (draftConfig.templates.length >= store.MAX_TEMPLATES) return window.alert('範本已達 200 組上限。');
     const cnt = draftConfig.templates.filter((t) => (docKind === '簽' ? t.docKind === '簽' : t.docKind !== '簽')).length + 1;
     const item = makeNewTemplate(docKind, cnt);
+    $(docKind === '簽' ? 'sign-search' : 'letter-search').value = '';
     draftConfig.templates.push(item);
     selectedIdByKind[docKind] = item.id;
     renderTemplates();
@@ -371,7 +431,19 @@
     }
   }
 
+  function updateSamples() {
+    $('rule-preview').textContent = '目前規則 · ' + store.printRule($('print-duplex-mode').value);
+    const style = store.panelStyle(readPanelPrefs());
+    Object.assign($('display-sample').style, style);
+  }
+
+  function readPanelPrefs() {
+    return { fontSize: $('panel-size').value, width: $('panel-width').value };
+  }
+
   function renderAll() {
+    $('panel-size').value = draftConfig.panelPrefs.fontSize;
+    $('panel-width').value = draftConfig.panelPrefs.width;
     $('prof-unit').value = (draftConfig.profile && draftConfig.profile.unit) || '';
     $('prof-title').value = (draftConfig.profile && draftConfig.profile.title) || '';
     const pp = draftConfig.printPrefs || {};
@@ -384,6 +456,7 @@
     $('ext-days').value = String(ext.defaultDays != null ? ext.defaultDays : 0);
     $('ext-work-tpl').value = ext.workItemTemplate || '{主旨}';
     $('ext-reasons').value = (ext.reasons || []).join('\n');
+    updateSamples();
     updateProfilePreview();
     renderTemplates();
   }
@@ -392,6 +465,7 @@
     const base = draftConfig || store.getConfig();
     return store.normalizeConfig({
       ...base,
+      panelPrefs: readPanelPrefs(),
       profile: {
         ...(base.profile || {}),
         unit: $('prof-unit').value,
@@ -420,7 +494,7 @@
   async function saveAll() {
     if (!draftConfig) return;
     const rawDays = Number($('ext-days').value);
-    if (!Number.isFinite(rawDays) || rawDays < 0 || rawDays > 180) {
+    if (!$('ext-days').validity.valid || !Number.isInteger(rawDays) || rawDays < 0 || rawDays > 180) {
       setMsg('✗ 自訂限辦天數請輸入 0～180 之間的整數。', 'err');
       return;
     }
@@ -453,9 +527,9 @@
       markDirty();
     });
   });
-  ['print-duplex-mode', 'print-auto', 'ext-reason-code'].forEach((id) => {
+  ['print-duplex-mode', 'print-auto', 'ext-reason-code', 'panel-size', 'panel-width'].forEach((id) => {
     const el = $(id);
-    if (el) el.addEventListener('change', () => markDirty());
+    if (el) el.addEventListener('change', () => { updateSamples(); markDirty(); });
   });
 
   // 專案管制申請工作事項插入變數按鈕
@@ -464,6 +538,10 @@
       insertAtCursor($(btn.dataset.insertTarget), btn.dataset.token || '');
     });
   });
+
+  for (const [key, kind] of [['sign', '簽'], ['letter', '函']]) {
+    $(key + '-search').addEventListener('input', () => { if (draftConfig) filterPills(kind); });
+  }
 
   $('btn-add-sign').addEventListener('click', () => addTemplate('簽'));
   $('btn-add-letter').addEventListener('click', () => addTemplate('函'));
@@ -483,6 +561,11 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
+  function showLastExport(date) {
+    $('last-export').textContent = date ? '上次要求下載備份 · ' + date + '（請確認檔案已保存）' : '尚無本機匯出時間紀錄';
+  }
+  try { showLastExport(localStorage.getItem('gwLastExport')); } catch (_) { showLastExport(); }
+
   $('btn-export').addEventListener('click', () => {
     if (!draftConfig) return;
     const data = collectDraft();
@@ -492,6 +575,9 @@
     a.href = url;
     a.download = `gongwen-templates-backup-${formatLocalDate()}.json`;
     a.click();
+    const date = new Date().toLocaleString('zh-TW');
+    showLastExport(date);
+    try { localStorage.setItem('gwLastExport', date); } catch (_) {}
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     if (isDirty) {
       setMsg('✓ 已匯出備份（仍有尚未儲存的變更，記得按儲存）', 'dirty');
@@ -521,6 +607,7 @@
         if (!window.confirm('這份檔案不含範本清單，將僅更新對應的偏好設定並保留您目前的全部範本，確定匯入嗎？')) return;
         draftConfig = await store.patchConfig((latest) => ({
           ...latest,
+          panelPrefs: { ...latest.panelPrefs, ...parsed.panelPrefs },
           profile: parsed.profile ? { ...(latest.profile || {}), ...parsed.profile } : latest.profile,
           printPrefs: parsed.printPrefs ? store.mergePrintPrefs(latest.printPrefs, parsed.printPrefs) : latest.printPrefs,
           extensionPrefs: parsed.extensionPrefs ? { ...(latest.extensionPrefs || {}), ...parsed.extensionPrefs } : latest.extensionPrefs,
@@ -540,9 +627,45 @@
     }
   });
 
+  $('reset-one').addEventListener('click', () => {
+    if (!draftConfig) return;
+    const section = $('reset-section');
+    const key = section.value;
+    const warning = key === 'printPrefs' ? '預設會開啟自動送印。' : '';
+    if (!window.confirm(`還原「${section.selectedOptions[0].textContent}」並替換此分類的草稿？${warning}按儲存後生效。`)) return;
+    const defaults = store.normalizeConfig(null);
+    if (key === '簽' || key === '函') {
+      const keep = draftConfig.templates.filter(t => t.docKind !== key);
+      const reset = defaults.templates.filter(t => t.docKind === key);
+      if (keep.length + reset.length > store.MAX_TEMPLATES) return setMsg('還原後會超過範本上限。', 'err');
+      draftConfig.templates = keep.concat(reset);
+      selectedIdByKind[key] = '';
+      $(key === '簽' ? 'sign-search' : 'letter-search').value = '';
+      renderTemplates();
+    } else {
+      // 僅重設指定的輸入欄，避免其他分類未儲存的內容被正規化或覆寫。
+      const fields = {
+        panelPrefs: { 'panel-size': 'fontSize', 'panel-width': 'width' },
+        profile: { 'prof-unit': 'unit', 'prof-title': 'title' },
+        printPrefs: { 'print-keyword': 'printerKeyword', 'print-duplex-mode': 'duplexMode', 'print-auto': 'autoPrint' },
+        extensionPrefs: { 'ext-monitor': 'monitorItemKeyword', 'ext-days': 'defaultDays', 'ext-work-tpl': 'workItemTemplate',
+          'ext-reasons': 'reasons', 'ext-reason-code': 'reasonCode' },
+      };
+      draftConfig[key] = defaults[key];
+      for (const [id, field] of Object.entries(fields[key])) {
+        const value = defaults[key][field];
+        if ($(id).type === 'checkbox') $(id).checked = value;
+        else $(id).value = Array.isArray(value) ? value.join('\n') : value;
+      }
+      updateProfilePreview();
+      updateSamples();
+    }
+    markDirty(`已還原「${section.selectedOptions[0].textContent}」草稿，請核對後儲存。`);
+  });
+
   $('btn-reset').addEventListener('click', async () => {
     if (!draftConfig) return;
-    if (!window.confirm('確定要重設為預設範例設定？您目前的自訂範本將被覆蓋（建議先匯出備份）。')) return;
+    if (!window.confirm('確定要重設全部設定並開啟預設的自動送印？您目前的自訂範本將被覆蓋（建議先匯出備份）。')) return;
     try {
       draftConfig = await store.saveConfig(store.normalizeConfig(null));
       hasExternalUpdate = false;

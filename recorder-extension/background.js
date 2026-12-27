@@ -116,7 +116,8 @@ async function appendEvent(evt, sender) {
         windowId: sender && sender.tab ? sender.tab.windowId : null,
         frameId: sender && typeof sender.frameId === 'number' ? sender.frameId : null,
       });
-      delete record.session;
+      // 僅供本機精確分組。匯出時移除此欄，避免用時間先後猜測本次範圍。
+      record.session = state.startedAt;
       events.push(record);
       if (events.length > MAX_EVENTS) {
         events.splice(0, events.length - MAX_EVENTS);

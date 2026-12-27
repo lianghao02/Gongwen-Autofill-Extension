@@ -164,10 +164,14 @@ async function test() {
   assert.equal(data.recEvents[0].frameId, 2);
   assert.equal((await send({ type: 'GW_REC_GET_STATE' })).events, undefined);
   await update({ recording: false });
+  assert.equal(S.selectEvents(data.recEvents, data.recState.startedAt).length, 1);
   assert.equal((await save('one')).ok, false);
   await update({ recording: true, startedAt: 'two' });
   assert.equal((await save('one')).ok, false);
   assert.equal(data.recEvents.length, 1);
+  assert.equal(S.selectEvents(data.recEvents, 'two').length, 0);
+  assert.equal((await save('two')).ok, true);
+  assert.deepEqual(S.exportEvents(data.recEvents, 'two').map(e => e.seq), [2]);
   storageError = true;
   assert.equal((await update({ recording: false })).ok, false);
   assert.equal(data.recState.recording, true);

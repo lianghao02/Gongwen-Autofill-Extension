@@ -33,7 +33,7 @@
   const IS_EDGE = /\bEdg\//.test(navigator.userAgent);
   const EXT_VER = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
     ? `v${chrome.runtime.getManifest().version}`
-    : 'v2.1.1';
+    : 'v2.1.2';
   const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
     ? window.location.origin
     : null;
@@ -91,17 +91,21 @@
       .panel {
         display: none; position: fixed; right: 16px; bottom: 64px; z-index: 2147483010;
         width: 376px; max-width: calc(100vw - 16px);
-        max-height: calc(100vh - 24px); overflow-y: auto;
+        max-height: calc(100vh - 76px); overflow-y: auto; overscroll-behavior: contain;
         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
         color: #1e293b;
         background-color: #faf5e8;
         background-image: radial-gradient(#e4d7be 1.1px, transparent 1.1px);
         background-size: 20px 20px;
-        border: 2px solid #1e293b; border-radius: 14px;
-        box-shadow: 0 4px 0 #1e293b, 0 14px 32px rgba(15, 23, 42, .22);
+        border: 1px solid #47594e; border-radius: 14px;
+        box-shadow: 0 6px 24px rgba(15, 23, 42, .18);
         padding: 10px 11px 9px;
       }
-      .panel.open { display: block; }
+      .panel.open { display: flex; flex-direction: column; }
+      .panel > :not(.card-box) { flex: none; }
+      .panel .card-box { overflow-y: auto; overscroll-behavior: contain; min-height: 100px; }
+      .param-fold, .param-body, .row2 { min-width: 0; }
+      .card-box, .param-body { grid-template-columns: minmax(0, 1fr); }
 
       .head {
         display: flex; align-items: center; justify-content: space-between;
@@ -186,18 +190,32 @@
         display: flex; justify-content: space-between; align-items: center; gap: 6px;
       }
       .foot-guard { font-size: 11px; font-weight: 700; color: #64748b; }
+      .panel .head-act button { font-size: .92em; padding-inline: 6px; }
+      .panel button { box-shadow: none; border-width: 1px; font-size: 1em; }
+      .panel label.f, .panel summary, .panel .status { font-size: .96em; }
+      .panel input:not([type=checkbox]), .panel textarea, .panel select { min-width: 0; font-size: 1em; }
+      .panel label, .panel .card-box, .panel .form-grid { min-width: 0; }
+      .panel .btn-pri { font-size: 1.06em; }
+      .panel .head, .panel .foot { flex-wrap: wrap; }
+      .panel .head-act { margin-left: auto; }
+      .panel .head-title { flex-shrink: 0; }
+      .panel .card-box { overflow-wrap: anywhere; }
+      .panel summary { cursor: pointer; color: #26563b; font-weight: 700; }
+      .panel .status { overflow-wrap: anywhere; max-height: 18vh; overflow: auto; }
+      .panel :focus-visible { outline: 2px solid #176339; outline-offset: 2px; }
+      .panel .foot-guard { color: #475569; font-size: .9em; }
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
     <div class="panel" id="panel" role="dialog" aria-label="專案管制申請與申請單輔助">
       <div class="head" id="drag-head" title="按住可拖曳面板位置">
         <div class="head-title">
-          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 專案管制申請小幫手'}</h2>
+          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 專案管制申請'}</h2>
           <span class="ver-tag">${EXT_VER}</span>
         </div>
         <div class="head-act">
           <button type="button" class="icon-btn" id="btn-opts">⚙ 設定</button>
-          <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置" aria-label="重設面板位置">↘</button>
+          <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置" aria-label="重設面板位置">歸位</button>
           <button type="button" class="icon-btn" id="btn-close" title="收合" aria-label="收合面板">－</button>
         </div>
       </div>
@@ -222,7 +240,7 @@
             <textarea id="ext-reason-text" placeholder="請輸入本次專案管制申請原因"></textarea>
           </label>
           <details class="param-fold">
-            <summary>▸ 展開調整列管項目、天數與工作事項</summary>
+            <summary>列管項目與工作事項<br><span id="plan-summary"></span></summary>
             <div class="param-body">
               <div class="row2">
                 <label class="f">擬修正列管項目關鍵字
@@ -243,7 +261,7 @@
             </div>
           </details>
         </div>
-        <button type="button" class="btn-pri" id="btn-fill-ext">⚡ 一鍵填入專案管制申請表單（停在「申請」前）</button>
+        <button type="button" class="btn-pri" id="btn-fill-ext">一鍵填入（停在「申請」前）</button>
         <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製申請原因（備用）</button>
       `}
 
@@ -275,19 +293,26 @@
 
   function clampBox(left, top, el) {
     const w = (el && el.offsetWidth) || 376;
-    const h = (el && el.offsetHeight) || 120;
+    // 拖至視窗下方仍保留可操作的表單區，浮動按鈕則完整留在視窗內。
+    const h = el === panel ? 440 : (el.offsetHeight || 48);
     return {
       left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8)),
-      top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - Math.min(h, 80) - 8)),
+      top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - h - 8)),
     };
   }
   function syncPanelMaxHeight(topPx) {
     if (typeof topPx === 'number' && Number.isFinite(topPx)) {
-      const avail = Math.max(220, Math.floor(window.innerHeight - topPx - 14));
+      const avail = Math.max(0, Math.floor(window.innerHeight - topPx - 10));
       panel.style.maxHeight = `${avail}px`;
     } else {
       panel.style.maxHeight = '';
     }
+  }
+  function applyPanelPrefs() {
+    const style = store.panelStyle(store.getConfig().panelPrefs);
+    panel.style.width = style.width;
+    panel.style.fontSize = style.fontSize;
+    applySavedPos();
   }
   function applySavedPos() {
     try {
@@ -407,6 +432,8 @@
     statusBox.textContent = msg;
     statusBox.classList.toggle('err', !!isErr);
     statusBox.classList.add('show');
+    statusBox.scrollTop = 0;
+    if (panel.classList.contains('open')) statusBox.scrollIntoView({ block: 'nearest' });
   }
 
   function formatExtError(err) {
@@ -443,11 +470,14 @@
     if (fabJustDragged) return;
     const open = !panel.classList.contains('open');
     panel.classList.toggle('open', open);
+    try { localStorage.setItem(OPEN_KEY, String(open)); } catch (_) {}
     fab.setAttribute('aria-expanded', String(open));
     if (open) applySavedPos();
   });
   $('#btn-close').addEventListener('click', () => {
     panel.classList.remove('open');
+    try { localStorage.setItem(OPEN_KEY, 'false'); } catch (_) {}
+    fab.focus();
     fab.setAttribute('aria-expanded', 'false');
   });
   $('#btn-opts').addEventListener('click', () => {
@@ -502,11 +532,21 @@
     let userEditedReason = false;
     let userEditedParams = false;
     let lastReasonIdx = '0';
+    const daysError = '請輸入 0～180 的整數天數，0 代表依系統帶算。';
 
+    daysInp.addEventListener('input', () => {
+      if (daysInp.validity.valid && statusBox.textContent === daysError) statusBox.classList.remove('show');
+    });
     reasonTxt.addEventListener('input', () => { userEditedReason = true; });
+    function showPlanSummary() {
+      const days = Number(daysInp.value);
+      const daysText = daysInp.validity.valid ? (days ? days + ' 天' : '天數依系統') : '請核對天數';
+      const work = workTplInp.value.trim() || '{主旨}';
+      $('#plan-summary').textContent = daysText + ' · ' + (work === '{主旨}' ? '帶入主旨或原因' : '自訂工作事項');
+    }
     [monitorInp, daysInp, reasonCodeSel, workTplInp].forEach((el) => {
-      el.addEventListener('input', () => { userEditedParams = true; });
-      el.addEventListener('change', () => { userEditedParams = true; });
+      el.addEventListener('input', () => { userEditedParams = true; showPlanSummary(); });
+      el.addEventListener('change', () => { userEditedParams = true; showPlanSummary(); });
     });
 
     const renderConfig = (force = false) => {
@@ -517,6 +557,7 @@
         reasonCodeSel.value = ext.reasonCode || 'ReasonsZ';
         workTplInp.value = ext.workItemTemplate || '{主旨}';
       }
+      showPlanSummary();
       const reasons = ext.reasons || [];
       reasonSel.innerHTML = '';
       reasons.forEach((r, i) => {
@@ -562,8 +603,10 @@
     fillBtn.addEventListener('click', async () => {
       if (actionBusy) return;
       const rawDays = Number(daysInp.value);
-      if (!Number.isFinite(rawDays) || rawDays < 0 || rawDays > 180) {
-        setStatus('⚠ 自訂天數請輸入 0～180 之間的整數（0 代表沿用系統帶出天數）。', true);
+      if (!daysInp.validity.valid || !Number.isInteger(rawDays) || rawDays < 0 || rawDays > 180) {
+        daysInp.closest('details').open = true;
+        daysInp.focus();
+        setStatus(daysError, true);
         return;
       }
       actionBusy = true;
@@ -572,7 +615,7 @@
       const payload = {
         applyType: cfgExt.applyType || 'Paper',
         monitorItemKeyword: monitorInp.value.trim(),
-        days: Math.round(rawDays),
+        days: rawDays,
         reasonCode: reasonCodeSel.value,
         reason: reasonTxt.value.trim(),
         workItemTemplate: workTplInp.value.trim() || '{主旨}',
@@ -597,10 +640,17 @@
     globalThis.addEventListener('gw-config-changed', () => renderConfig(false));
   }
 
+  const OPEN_KEY = POS_KEY + (IS_REPORT_VIEWER ? 'ReportOpen' : 'Open');
   function mount() {
     if (!document.body || isLoginLikePage()) return;
     if (!document.getElementById(host.id)) document.body.appendChild(host);
-    applySavedPos();
+    store.ready.then(() => {
+      applyPanelPrefs();
+      try {
+        if (localStorage.getItem(OPEN_KEY) === 'true' && !panel.classList.contains('open')) fab.click();
+      } catch (_) {}
+    });
+    globalThis.addEventListener('gw-config-changed', applyPanelPrefs);
   }
 
   if (document.body) mount();

@@ -151,6 +151,11 @@
       color: #0f766e;
       margin-top: 4px;
     }
+    #scopeNotice { color: #91400d; margin-bottom: 6px; }
+    #coverage { line-height: 1.65; color: #3d505f; white-space: pre-line; }
+    #btnClear { color: #932b22; }
+    #btnCopy { padding-inline: 4px; }
+    #statusMsg:empty { display: none; }
   </style>
 </head>
 <body>
@@ -180,7 +185,7 @@
   <div class="card">
     <div class="sec-title">2. 側錄控制與流程標籤</div>
     <div class="row">
-      <select id="tagSelect">
+      <select aria-label="流程標籤" id="tagSelect">
         <option value="導航：切換簽／函與創簽稿">導航：切換簽／函與創簽稿</option>
         <option value="歸檔：單一與批次歸檔">歸檔：單一與批次歸檔</option>
         <option value="批次簽文：清單勾選與開文">批次簽文：清單勾選與開文</option>
@@ -200,13 +205,20 @@
   </div>
 
   <div class="card">
-    <div class="sec-title">3. 已側錄紀錄（<span id="eventCount">0</span> 筆）</div>
+    <div class="sec-title">3. 匯出範圍（<span id="eventCount">0</span> 筆）</div>
     <div class="row">
-      <button id="btnCopy" type="button" class="blue" style="flex:1;">📋 複製去識別化 JSON</button>
-      <button id="btnDownload" type="button">💾 下載 JSON</button>
-      <button id="btnClear" type="button">🗑 清空</button>
+      <select id="exportScope" aria-label="匯出範圍">
+        <option value="current" id="scopeCurrent">僅本次</option>
+        <option value="all" id="scopeAll">全部紀錄</option>
+      </select>
     </div>
-    <div id="statusMsg" class="status-msg"></div>
+    <div id="scopeNotice" role="status" class="hint"></div>
+    <div class="row">
+      <button disabled id="btnCopy" type="button" class="blue" style="flex:1;">📋 複製去識別化 JSON</button>
+      <button disabled id="btnDownload" type="button">💾 下載 JSON</button>
+      <button id="btnClear" type="button">清空全部</button>
+    </div>
+    <div id="statusMsg" role="status" class="status-msg"></div>
     <div class="hint" id="coverage"></div>
     <div id="logPreview" class="log-preview">尚無側錄紀錄。</div>
   </div>

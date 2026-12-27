@@ -2,7 +2,7 @@
  * SPEED30／DocNet 文書編輯頁（/SPEED30/SUPERDESK/SUPERDESK/EIC）面板（ISOLATED world）
  * - 三純淨分頁：「✍ 簽」、「✉ 函」、「🖨 一鍵列印」，簽與函完全不混雜，開啟時自動依目前文稿切換。
  * - 右下角預設停靠＋跨 iframe 防卡死拖曳（PointerCapture + 全螢幕遮罩）。
- * - 檔號明確拆成「年度 + 分類號 + 保存年限」，內文先清空再貼上，最後絕不自動上傳／送印。
+ * - 檔號明確拆成「年度 + 分類號 + 案次號 + 保存年限」，內文先清空再貼上，最後絕不自動上傳／送印。
  */
 (function () {
   'use strict';
@@ -17,7 +17,7 @@
   const ROC_NOW = String(new Date().getFullYear() - 1911);
   const EXT_VER = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
     ? `v${chrome.runtime.getManifest().version}`
-    : 'v2.1.0';
+    : 'v2.1.2';
 
   const host = document.createElement('div');
   host.id = 'gw-docnet-host';
@@ -61,17 +61,40 @@
       .panel {
         display: none; position: fixed; right: 16px; bottom: 64px; z-index: 2147483010;
         width: 376px; max-width: calc(100vw - 16px);
-        max-height: calc(100vh - 24px); overflow-y: auto;
+        max-height: calc(100vh - 76px); overflow-y: auto; overscroll-behavior: contain;
         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
         color: #1e293b;
         background-color: #faf5e8;
         background-image: radial-gradient(#e4d7be 1.1px, transparent 1.1px);
         background-size: 20px 20px;
-        border: 2px solid #1e293b; border-radius: 14px;
-        box-shadow: 0 4px 0 #1e293b, 0 14px 32px rgba(15, 23, 42, .22);
+        border: 1px solid #47594e; border-radius: 14px;
+        box-shadow: 0 6px 24px rgba(15, 23, 42, .18);
         padding: 10px 11px 9px;
       }
-      .panel.open { display: block; }
+      .panel.open { display: flex; flex-direction: column; }
+      .panel > :not(.sec) { flex: none; }
+      .panel .sec.active { display: flex; flex-direction: column; min-height: 90px; }
+      .sec > .card-box { overflow-y: auto; overscroll-behavior: contain; min-height: 84px; }
+      .sec > button, .sec > .btn-row { flex: none; }
+      .adv-box[open] > label { margin: 6px 0; }
+      .file-fields { display: grid; gap: 6px; grid-template-columns: 1fr 1.4fr 1fr 1fr; }
+      .file-fields input { padding-inline: 4px; }
+      #docno-summary, .print-meta { overflow-wrap: anywhere; }
+      @container (max-width: 22em) {
+        .file-fields, .form-grid .row-4-docno { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .body-head { flex-wrap: wrap; }
+      }
+      .body-head { display: flex; align-items: center; justify-content: space-between; font-size: .95em; }
+      .body-head label { font-weight: 700; }
+      .panel .zoom { color: #175132; background: transparent; border: 0; padding: 4px; font-weight: 700; }
+      .form-grid.zoomed > :not(.body-head):not(textarea) { display: none; }
+      .form-grid.zoomed textarea { height: 48vh; font-size: 1.2em; }
+      .panel .status.wait { background: #fff6d6; color: #774409; border-color: #b27412; }
+      .tools[open] summary { margin-bottom: 6px; }
+      .tools summary { font-size: .92em; }
+      @media (max-height: 540px) {
+        .panel .sec.active, .panel .sec > .card-box { flex: none; }
+      }
 
       .head {
         display: flex; align-items: center; justify-content: space-between;
@@ -114,7 +137,6 @@
       }
 
       .sec { display: none; }
-      .sec.active { display: block; }
 
       .card-box {
         background: #fffdf7; border: 1.5px solid #d8c8aa;
@@ -127,10 +149,9 @@
         border: 1.5px solid #d8c8aa; border-radius: 8px;
         background: #fff; color: #1e293b; font-weight: 700; font-size: 12.5px;
       }
-      .form-grid { display: grid; gap: 7px; }
+      .form-grid { display: grid; gap: 5px; container-type: inline-size; }
       .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .row-3 { display: grid; grid-template-columns: 68px 1fr 56px; gap: 6px; }
-      .row-4-docno { display: grid; grid-template-columns: 1.15fr 0.72fr 1.15fr 0.68fr; gap: 5px; }
+      .row-4-docno { display: grid; grid-template-columns: 1.15fr .9fr 1.15fr .8fr; gap: 5px; }
 
       label.f { display: grid; gap: 2px; font-size: 11.5px; font-weight: 800; color: #334155; }
       input[type="text"], textarea {
@@ -145,9 +166,8 @@
 
       .adv-box {
         border: 1.5px dashed #d8c8aa; border-radius: 8px; background: #faf5e8;
-        padding: 6px 8px; display: grid; gap: 6px;
+        padding: 6px 8px;
       }
-      .adv-title { font-size: 11.5px; font-weight: 800; color: #334155; }
 
       .btn-pri {
         width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 8px 10px;
@@ -206,6 +226,20 @@
         display: flex; justify-content: space-between; align-items: center; gap: 6px;
       }
       .foot-guard { font-size: 11px; font-weight: 700; color: #64748b; }
+      .panel .head-act button { font-size: .92em; padding-inline: 6px; }
+      .panel button { box-shadow: none; border-width: 1px; font-size: 1em; }
+      .panel label.f, .panel summary, .panel .status, .panel .print-meta, .panel .print-toggle { font-size: .96em; }
+      .panel input:not([type=checkbox]), .panel textarea, .panel select { min-width: 0; font-size: 1em; }
+      .panel label, .panel .card-box, .panel .form-grid { min-width: 0; }
+      .panel .btn-pri, .panel .btn-print { font-size: 1.06em; }
+      .panel .head, .panel .foot { flex-wrap: wrap; }
+      .panel .head-act { margin-left: auto; }
+      .panel .head-title { flex-shrink: 0; }
+      .panel .card-box { overflow-wrap: anywhere; }
+      .panel summary { cursor: pointer; color: #26563b; font-weight: 700; }
+      .panel .status { overflow-wrap: anywhere; max-height: 18vh; overflow: auto; }
+      .panel :focus-visible { outline: 2px solid #176339; outline-offset: 2px; }
+      .panel .foot-guard { color: #475569; font-size: .9em; }
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
@@ -217,8 +251,8 @@
           </div>
           <div class="head-act">
             <button type="button" class="icon-btn" id="btn-options">⚙ 設定</button>
-            <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">↘</button>
-            <button type="button" class="icon-btn" id="btn-close" title="收合">－</button>
+            <button type="button" class="icon-btn" id="btn-reset-pos" title="重設位置">歸位</button>
+            <button type="button" class="icon-btn" id="btn-close" title="收合" aria-label="收合面板">－</button>
           </div>
         </div>
 
@@ -236,15 +270,18 @@
               <button type="button" class="icon-btn" id="btn-save-sign-tpl">💾 存範本</button>
             </div>
             <div class="form-grid">
-              <div class="row-3">
-                <label class="f">年度<input type="text" id="s-year" placeholder="自動 ${ROC_NOW}"></label>
+              <div class="file-fields">
+                <label class="f">檔號年度<input type="text" id="s-year" placeholder="自動 ${ROC_NOW}"></label>
                 <label class="f">分類號<input type="text" id="s-class" placeholder="例如：210299"></label>
-                <label class="f">年限<input type="text" id="s-keep" placeholder="3"></label>
+                <label class="f">案次號<input type="text" id="s-case" placeholder="選填" maxlength="20"></label>
+                <label class="f">保存年限<input type="text" id="s-keep" placeholder="3"></label>
               </div>
               <label class="f">決行層級<input type="text" id="s-level" placeholder="第一層決行"></label>
-              <label class="f">簽內文（先清空原預設字再貼上）
-                <textarea id="s-body" placeholder="輸入本件簽的內容；留空則不動原本內文"></textarea>
-              </label>
+              <div class="body-head">
+                <label for="s-body">簽內文（先清空原預設字再貼上）</label>
+                <button type="button" class="zoom" aria-pressed="false">放大編輯</button>
+              </div>
+              <textarea id="s-body" placeholder="輸入本件簽的內容；留空則不動原本內文"></textarea>
             </div>
           </div>
           <button type="button" class="btn-sm" data-create="sign">創簽稿・搜尋樣板</button>
@@ -263,10 +300,11 @@
               <button type="button" class="icon-btn" id="btn-save-letter-tpl">💾 存範本</button>
             </div>
             <div class="form-grid">
-              <div class="row-3">
-                <label class="f">年度<input type="text" id="l-year" placeholder="自動 ${ROC_NOW}"></label>
+              <div class="file-fields">
+                <label class="f">檔號年度<input type="text" id="l-year" placeholder="自動 ${ROC_NOW}"></label>
                 <label class="f">分類號<input type="text" id="l-class" placeholder="例如：210299"></label>
-                <label class="f">年限<input type="text" id="l-keep" placeholder="5"></label>
+                <label class="f">案次號<input type="text" id="l-case" placeholder="選填" maxlength="20"></label>
+                <label class="f">保存年限<input type="text" id="l-keep" placeholder="5"></label>
               </div>
               <div class="row-2">
                 <label class="f">決行層級<input type="text" id="l-level" placeholder="第一層決行"></label>
@@ -277,19 +315,21 @@
                 <label class="f">副本受文者<input type="text" id="l-cc" placeholder="選填"></label>
               </div>
               <label class="f">附件說明<input type="text" id="l-att" placeholder="例如：如說明（留空略過）"></label>
-              <div class="adv-box">
-                <div class="adv-title">發文字號（絕不自動取號）</div>
+              <details class="adv-box" id="docno">
+                <summary>發文字號（不自動取號）· <span id="docno-summary">選填</span></summary>
                 <label class="f">發文機關<input type="text" id="l-agency" placeholder="留空維持原值"></label>
                 <div class="row-4-docno">
                   <label class="f">發文字<input type="text" id="l-word" placeholder="選填"></label>
-                  <label class="f">年度<input type="text" id="l-docYear" placeholder="${ROC_NOW}"></label>
+                  <label class="f">發文年度<input type="text" id="l-docYear" placeholder="${ROC_NOW}"></label>
                   <label class="f">文號<input type="text" id="l-number" placeholder="選填"></label>
                   <label class="f">支號<input type="text" id="l-subNo" placeholder="選填"></label>
                 </div>
+              </details>
+              <div class="body-head">
+                <label for="l-body">函內文（先清空原預設字再貼上）</label>
+                <button type="button" class="zoom" aria-pressed="false">放大編輯</button>
               </div>
-              <label class="f">函內文（先清空原預設字再貼上）
-                <textarea id="l-body" class="compact" placeholder="輸入本件函的內容；留空則不動原本內文"></textarea>
-              </label>
+              <textarea id="l-body" class="compact" placeholder="輸入本件函的內容；留空則不動原本內文"></textarea>
             </div>
           </div>
           <button type="button" class="btn-sm" data-create="letter">創簽稿・搜尋樣板</button>
@@ -311,7 +351,7 @@
             </div>
             <label class="print-toggle">
               <input type="checkbox" id="chk-auto-print">
-              <span>直接自動送印（1 頁單面／2 頁↑雙面，印完回編輯頁）</span>
+              <span>自動送印（變更立即儲存，往後列印也會套用）</span>
             </label>
           </div>
         </div>
@@ -319,10 +359,10 @@
         <div class="status" id="status" role="status" aria-live="polite"></div>
 
         <div class="foot">
-          <div style="display:flex;gap:5px;">
+          <details class="tools"><summary>進階工具</summary>
             <button type="button" class="icon-btn" id="btn-inspect">🔍 檢查畫面</button>
             <button type="button" class="icon-btn" id="btn-copy-trace" title="複製最近一次寫入的去識別化追蹤紀錄（不含公文內容）">📋 複製追蹤</button>
-          </div>
+          </details>
           <span class="foot-guard">🔒 純本機・不自動上傳</span>
         </div>
       </div>
@@ -350,6 +390,7 @@
   const signFields = {
     year: $('#s-year'),
     cls: $('#s-class'),
+    caseNo: $('#s-case'),
     keep: $('#s-keep'),
     level: $('#s-level'),
     body: $('#s-body'),
@@ -357,6 +398,7 @@
   const letterFields = {
     year: $('#l-year'),
     cls: $('#l-class'),
+    caseNo: $('#l-case'),
     keep: $('#l-keep'),
     delegation: $('#l-delegation'),
     level: $('#l-level'),
@@ -374,6 +416,7 @@
   let reqSeq = 0;
   let activeTab = 'sign';
   let hasAutoDetected = false;
+  let userSelectedTab = false;
   let actionBusy = false;
   const dirtyForm = { sign: false, letter: false };
   const lastSelectedTplId = { sign: '', letter: '' };
@@ -385,8 +428,11 @@
 
   function setStatus(msg, isErr = false) {
     statusBox.textContent = msg;
+    statusBox.scrollTop = 0;
+    statusBox.classList.toggle('wait', !isErr && /^(⏳|提示)/.test(msg));
     statusBox.classList.toggle('err', !!isErr);
     statusBox.classList.add('show');
+    if (panel.classList.contains('open')) statusBox.scrollIntoView({ block: 'nearest' });
   }
 
   function formatExtError(err) {
@@ -398,6 +444,7 @@
   }
 
   function switchTab(tab) {
+    if (activeTab !== tab && !actionBusy) statusBox.classList.remove('show');
     activeTab = tab;
     shadow.querySelectorAll('.tab').forEach((b) => {
       const on = b.dataset.tab === tab;
@@ -410,6 +457,7 @@
   function setActionLock(locked) {
     actionBusy = locked;
     const targets = [
+      chkAutoPrint,
       $('#btn-fill-sign'),
       $('#btn-fill-letter'),
       ...shadow.querySelectorAll('[data-print], [data-create]'),
@@ -456,19 +504,26 @@
   // ---------- 跨 iframe 絲滑拖曳 ----------
   function clampBox(left, top, el) {
     const w = (el && el.offsetWidth) || 376;
-    const h = (el && el.offsetHeight) || 120;
+    // 拖至視窗下方仍保留可操作的表單區，浮動按鈕則完整留在視窗內。
+    const h = el === panel ? 440 : (el.offsetHeight || 48);
     return {
       left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - w - 8)),
-      top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - Math.min(h, 80) - 8)),
+      top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - h - 8)),
     };
   }
   function syncPanelMaxHeight(topPx) {
     if (typeof topPx === 'number' && Number.isFinite(topPx)) {
-      const avail = Math.max(220, Math.floor(window.innerHeight - topPx - 14));
+      const avail = Math.max(0, Math.floor(window.innerHeight - topPx - 10));
       panel.style.maxHeight = `${avail}px`;
     } else {
       panel.style.maxHeight = '';
     }
+  }
+  function applyPanelPrefs() {
+    const style = store.panelStyle(store.getConfig().panelPrefs);
+    panel.style.width = style.width;
+    panel.style.fontSize = style.fontSize;
+    applySavedPos();
   }
   function applySavedPos() {
     try {
@@ -580,7 +635,36 @@
   });
 
   // ---------- 簽／函範本分離載入 ----------
-  const selectedCaseNo = { sign: '', letter: '' };
+  const loadedClass = { sign: '', letter: '' };
+  function confirmCase(kind, fields) {
+    const caseNo = fields.caseNo.value.trim();
+    if (!caseNo || fields.cls.value.trim() === loadedClass[kind]) return true;
+    if (window.confirm(`分類號已變更，仍要使用案次號「${caseNo}」嗎？取消可返回修改或清空案次號。`)) return true;
+    setZoom(fields.body.closest('.form-grid'), false);
+    fields.caseNo.focus();
+    return false;
+  }
+
+  function updateDocNo() {
+    const fields = ['agency', 'word', 'docYear', 'number', 'subNo'];
+    const parts = fields.map(k => letterFields[k].value.trim()).filter(Boolean);
+    $('#docno-summary').textContent = parts.length ? parts.join('／') : '選填';
+  }
+  $('#docno').addEventListener('input', updateDocNo);
+  function setZoom(grid, zoomed) {
+    grid.classList.toggle('zoomed', zoomed);
+    const btn = grid.querySelector('.zoom');
+    btn.setAttribute('aria-pressed', String(zoomed));
+    btn.textContent = zoomed ? '返回欄位' : '放大編輯';
+  }
+
+  shadow.querySelectorAll('.zoom').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const grid = btn.closest('.form-grid');
+      setZoom(grid, !grid.classList.contains('zoomed'));
+      grid.querySelector('textarea').focus();
+    });
+  });
   function getSignTemplates() {
     return (store.getConfig().templates || []).filter((t) => t.docKind === '簽');
   }
@@ -593,7 +677,8 @@
     const cfg = store.getConfig();
     signFields.year.value = tpl.fileYear || '';
     signFields.cls.value = tpl.fileClass || '';
-    selectedCaseNo.sign = tpl.caseNo || '';
+    loadedClass.sign = signFields.cls.value.trim();
+    signFields.caseNo.value = tpl.caseNo || '';
     signFields.keep.value = tpl.keepYears || '';
     signFields.level.value = tpl.level || '';
     signFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
@@ -606,7 +691,8 @@
     const cfg = store.getConfig();
     letterFields.year.value = tpl.fileYear || '';
     letterFields.cls.value = tpl.fileClass || '';
-    selectedCaseNo.letter = tpl.caseNo || '';
+    loadedClass.letter = letterFields.cls.value.trim();
+    letterFields.caseNo.value = tpl.caseNo || '';
     letterFields.keep.value = tpl.keepYears || '';
     letterFields.delegation.value = tpl.delegation || '';
     letterFields.level.value = tpl.level || '';
@@ -619,6 +705,7 @@
     letterFields.docYear.value = (tpl.docNo && tpl.docNo.year) || '';
     letterFields.number.value = (tpl.docNo && tpl.docNo.number) || '';
     letterFields.subNo.value = (tpl.docNo && tpl.docNo.subNo) || '';
+    updateDocNo();
     dirtyForm.letter = false;
     lastSelectedTplId.letter = tpl.id || '';
   }
@@ -643,7 +730,7 @@
       sList.forEach((t) => {
         const opt = document.createElement('option');
         opt.value = t.id;
-        opt.textContent = t.label;
+        opt.textContent = (t.isDefault ? '★ ' : '') + t.label;
         signTplSel.appendChild(opt);
       });
       if (prevS && sList.some((t) => t.id === prevS)) signTplSel.value = prevS;
@@ -662,7 +749,7 @@
       lList.forEach((t) => {
         const opt = document.createElement('option');
         opt.value = t.id;
-        opt.textContent = t.label;
+        opt.textContent = (t.isDefault ? '★ ' : '') + t.label;
         letterTplSel.appendChild(opt);
       });
       if (prevL && lList.some((t) => t.id === prevL)) letterTplSel.value = prevL;
@@ -674,10 +761,8 @@
     }
 
     const p = cfg.printPrefs || {};
-    const modeTxt = p.duplexMode === 'simplex'
-      ? '固定單面'
-      : (p.duplexMode === 'duplex' ? '固定雙面' : '1頁單面／2頁↑雙面');
-    const actionTxt = p.autoPrint !== false ? '自動送印' : '停在紅框確定前';
+    const modeTxt = store.printRule(p.duplexMode);
+    const actionTxt = p.autoPrint !== false ? '自動送印' : '手動確認送印';
     printInfo.textContent = `印表機：${p.printerKeyword || '系統預設'}｜${modeTxt}｜${actionTxt}`;
     if (chkAutoPrint) chkAutoPrint.checked = p.autoPrint !== false;
   }
@@ -689,6 +774,7 @@
     if (fabJustDragged) return;
     const open = !panel.classList.contains('open');
     panel.classList.toggle('open', open);
+    try { localStorage.setItem(OPEN_KEY, String(open)); } catch (_) {}
     fab.setAttribute('aria-expanded', String(open));
     if (open) {
       applySavedPos();
@@ -697,6 +783,7 @@
         hasAutoDetected = true;
         try {
           const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3000);
+          if (userSelectedTab) return;
           if (info && info.detectedKind === '簽') switchTab('sign');
           else if (info && info.detectedKind === '函') switchTab('letter');
         } catch (e) { /* ignore */ }
@@ -706,6 +793,8 @@
 
   $('#btn-close').addEventListener('click', () => {
     panel.classList.remove('open');
+    try { localStorage.setItem(OPEN_KEY, 'false'); } catch (_) {}
+    fab.focus();
     fab.setAttribute('aria-expanded', 'false');
   });
 
@@ -720,7 +809,10 @@
   });
 
   shadow.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    btn.addEventListener('click', () => {
+      userSelectedTab = true;
+      switchTab(btn.dataset.tab);
+    });
   });
 
   signTplSel.addEventListener('change', () => {
@@ -743,6 +835,7 @@
   });
 
   $('#btn-save-sign-tpl').addEventListener('click', async () => {
+    if (!confirmCase('sign', signFields)) return;
     const name = window.prompt('請輸入「簽」範本名稱：', '常用簽辦');
     if (!name || !name.trim()) return;
     const newId = `tpl-sign-${Date.now()}`;
@@ -755,7 +848,7 @@
           docKind: '簽',
           fileYear: signFields.year.value.trim(),
           fileClass: signFields.cls.value.trim(),
-          caseNo: selectedCaseNo.sign || '',
+          caseNo: signFields.caseNo.value.trim(),
           keepYears: signFields.keep.value.trim(),
           level: signFields.level.value.trim(),
           body: signFields.body.value,
@@ -764,6 +857,7 @@
       renderConfig(false);
       signTplSel.value = newId;
       lastSelectedTplId.sign = newId;
+      loadedClass.sign = signFields.cls.value.trim();
       dirtyForm.sign = false;
       setStatus(`✓ 已存入「簽」範本：${name.trim()}`, false);
     } catch (err) {
@@ -772,6 +866,7 @@
   });
 
   $('#btn-save-letter-tpl').addEventListener('click', async () => {
+    if (!confirmCase('letter', letterFields)) return;
     const name = window.prompt('請輸入「函」範本名稱：', '常用函復');
     if (!name || !name.trim()) return;
     const newId = `tpl-letter-${Date.now()}`;
@@ -784,7 +879,7 @@
           docKind: '函',
           fileYear: letterFields.year.value.trim(),
           fileClass: letterFields.cls.value.trim(),
-          caseNo: selectedCaseNo.letter || '',
+          caseNo: letterFields.caseNo.value.trim(),
           keepYears: letterFields.keep.value.trim(),
           delegation: letterFields.delegation.value.trim(),
           level: letterFields.level.value.trim(),
@@ -804,6 +899,7 @@
       renderConfig(false);
       letterTplSel.value = newId;
       lastSelectedTplId.letter = newId;
+      loadedClass.letter = letterFields.cls.value.trim();
       dirtyForm.letter = false;
       setStatus(`✓ 已存入「函」範本：${name.trim()}`, false);
     } catch (err) {
@@ -832,7 +928,8 @@
       }
       resetBtn();
       Object.values(fieldsMap).forEach((el) => { el.value = ''; });
-      selectedCaseNo[kindKey] = '';
+      loadedClass[kindKey] = '';
+      if (kindKey === 'letter') updateDocNo();
       dirtyForm[kindKey] = true;
       setStatus('已清空所有欄位。', false);
     });
@@ -901,12 +998,13 @@
   }
 
   $('#btn-fill-sign').addEventListener('click', () => {
+    if (!confirmCase('sign', signFields)) return;
     const cfg = store.getConfig();
     const job = {
       docKind: '簽',
       fileYear: signFields.year.value.trim(),
       fileClass: signFields.cls.value.trim(),
-      caseNo: selectedCaseNo.sign || '',
+      caseNo: signFields.caseNo.value.trim(),
       keepYears: signFields.keep.value.trim(),
       level: signFields.level.value.trim(),
       body: store.renderTemplateText(signFields.body.value, cfg.profile),
@@ -917,12 +1015,13 @@
   });
 
   $('#btn-fill-letter').addEventListener('click', () => {
+    if (!confirmCase('letter', letterFields)) return;
     const cfg = store.getConfig();
     const job = {
       docKind: '函',
       fileYear: letterFields.year.value.trim(),
       fileClass: letterFields.cls.value.trim(),
-      caseNo: selectedCaseNo.letter || '',
+      caseNo: letterFields.caseNo.value.trim(),
       keepYears: letterFields.keep.value.trim(),
       delegation: letterFields.delegation.value.trim(),
       level: letterFields.level.value.trim(),
@@ -947,7 +1046,9 @@
 
   if (chkAutoPrint) {
     chkAutoPrint.addEventListener('change', async () => {
+      if (actionBusy) return;
       const nextVal = chkAutoPrint.checked;
+      setActionLock(true);
       try {
         await store.patchConfig((cfg) => ({
           ...cfg,
@@ -957,9 +1058,12 @@
           },
         }));
         renderConfig(false);
+        setStatus(nextVal ? '已儲存。往後列印會自動送印。' : '已儲存。往後列印會停在確認前。');
       } catch (err) {
         chkAutoPrint.checked = !nextVal;
         setStatus(`✗ ${formatExtError(err)}`, true);
+      } finally {
+        setActionLock(false);
       }
     });
   }
@@ -971,14 +1075,17 @@
       const cfg = store.getConfig();
       const isAuto = !(cfg.printPrefs && cfg.printPrefs.autoPrint === false);
       setActionLock(true);
-      setStatus(isAuto ? `⏳ 正在套用「${targetKind}」列印格式並依頁數送印…` : `⏳ 準備列印「${targetKind}」…`);
+      setStatus(isAuto ? `⏳ 正在套用「${targetKind}」列印格式並準備送印…` : `⏳ 準備列印「${targetKind}」…`);
       try {
         const res = await callMain('GW_DOCNET_REQ_PRINT', { targetKind, printPrefs: cfg.printPrefs }, 35000);
         if (res && res.autoClickedOk) {
           setStatus(`✓ 已自動送印：${res.summary}`, false);
+        } else if (res?.forcedStopReason) {
+          setStatus(`⚠ 請核對列印狀態\n${res.forcedStopReason}`, true);
+        } else if (res?.pausedAtConfirm) {
+          setStatus(`提示 · 等待手動操作\n${res.summary}\n請核對紅框標示後再送印。`);
         } else {
-          const reasonLine = res && res.forcedStopReason ? `\n⚠️ ${res.forcedStopReason}` : '\n🔒 請核對後親自點擊紅框「確定」。';
-          setStatus(`✓ ${res.summary}${reasonLine}`, false);
+          setStatus('無法確認送印結果，請先檢查列印佇列。', true);
         }
       } catch (err) {
         setStatus(`✗ ${formatExtError(err)}`, true);
@@ -1032,11 +1139,18 @@
     }
   });
 
+  const OPEN_KEY = POS_KEY + 'Open';
   function mount() {
     if (!document.body) return;
     if (!document.getElementById(host.id)) document.body.appendChild(host);
-    applySavedPos();
-    store.ready.then(() => renderConfig(true));
+    store.ready.then(() => {
+      applyPanelPrefs();
+      renderConfig(true);
+      try {
+        if (localStorage.getItem(OPEN_KEY) === 'true' && !panel.classList.contains('open')) fab.click();
+      } catch (_) {}
+    });
+    globalThis.addEventListener('gw-config-changed', applyPanelPrefs);
     globalThis.addEventListener('gw-config-changed', () => renderConfig(false));
   }
 
