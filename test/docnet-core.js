@@ -54,13 +54,13 @@ const speed30 = require('../extension/odis-main.js');
       },
     ],
     printPrefs: { printerKeyword: 'SHARP', duplex: true, stopBeforeConfirm: false },
-    extensionPrefs: { defaultDays: 14, reasons: ['測試展期原因'], stopBeforeConfirm: false },
+    extensionPrefs: { defaultDays: 14, reasons: ['測試專案管制申請原因'], stopBeforeConfirm: false },
   });
 
   assert.strictEqual(cfg.conservativeGuard, true);
   assert.strictEqual(cfg.printPrefs.duplexMode, 'auto', '預設列印應採依頁數自動單／雙面');
   assert.strictEqual(cfg.printPrefs.autoPrint, true, '預設列印應啟用自動送印');
-  assert.strictEqual(cfg.extensionPrefs.stopBeforeConfirm, true, '展期最保守停手護欄不可關閉');
+  assert.strictEqual(cfg.extensionPrefs.stopBeforeConfirm, true, '專案管制申請最保守停手護欄不可關閉');
   assert.deepStrictEqual(store.splitFileNo('', '', '', '210299'), { year: '', cls: '210299', caseNo: '' });
   assert.deepStrictEqual(store.splitFileNo('115', '210299', '01', ''), { year: '115', cls: '210299', caseNo: '01' });
   assert.deepStrictEqual(store.splitRecipients('第一分局、第二分局, 第三分局'), ['第一分局', '第二分局', '第三分局']);
@@ -674,7 +674,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     };
     const jdocFrame = makeFrame('/file_system/docnet/jdocs2/jdoc.htm', jdocDoc);
     const rootJdoc = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [jdocFrame]);
-    const sampleBody = '主旨：有關本案專案展期案，簽請鈞核。\n說明：\n一、依據辦理。\n擬辦：陳核後列管。';
+    const sampleBody = '主旨：有關本案專案管制申請案，簽請鈞核。\n說明：\n一、依據辦理。\n擬辦：陳核後列管。';
 
     const okBodyRes = await docnet.fillBody({ body: sampleBody }, { rootWin: rootJdoc });
     assert.strictEqual(okBodyRes.ok, true);
@@ -741,10 +741,10 @@ function makeFrame(pathname, doc, childFrames = []) {
 
     // 6G. 實測 DocNet 原生 <本文> XML 生成與 ParaEditorLoad / xml2doc 載入（零鍵盤模擬、完整保留主旨與縮排）
     const builtXml = docnet.buildDocnetParaXml(
-      '主旨：有關本案專案展期案，簽請鈞核。\n說明：\n一、依據A & B函辦理。\n二、檢附資料。\n擬辦：陳核後列管。'
+      '主旨：有關本案專案管制申請案，簽請鈞核。\n說明：\n一、依據A & B函辦理。\n二、檢附資料。\n擬辦：陳核後列管。'
     );
     assert.ok(builtXml.startsWith('<本文 Pitch="2" FontStyle="false"><FONTS>'), '應輸出標準 DocNet <本文> XML');
-    assert.ok(builtXml.includes('<段落 ORD="" FI="0" OI="6" VA="1">主旨：有關本案專案展期案，簽請鈞核。</段落>'), '主旨段應完整無漏');
+    assert.ok(builtXml.includes('<段落 ORD="" FI="0" OI="6" VA="1">主旨：有關本案專案管制申請案，簽請鈞核。</段落>'), '主旨段應完整無漏');
     assert.ok(builtXml.includes('<段落 ORD="一、" FI="2" OI="6" VA="1">依據A &amp; B函辦理。</段落>'), '說明項次應正確拆出 ORD 並跳脫 XML 符號');
     assert.ok(builtXml.includes('<段落 ORD="" FI="0" OI="6" VA="1">擬辦：陳核後列管。</段落>'), '擬辦段應獨立成段');
 
@@ -764,11 +764,11 @@ function makeFrame(pathname, doc, childFrames = []) {
     const xmlRes = await docnet.fillBody({ body: sampleBody }, { rootWin: rootXml });
     assert.strictEqual(xmlRes.ok, true);
     assert.ok(!xmlRes.fallbackClipboard);
-    assert.ok(loadedXml.includes('主旨：有關本案專案展期案'), 'ParaEditorLoad 必須收到含完整主旨之 XML');
+    assert.ok(loadedXml.includes('主旨：有關本案專案管制申請案'), 'ParaEditorLoad 必須收到含完整主旨之 XML');
     assert.ok(xmlRes.summary.includes('原生段落 XML'), '應優先走原生段落 XML 路徑');
     assert.ok(Array.isArray(xmlRes.trace) && xmlRes.trace.length >= 2, '應回傳去識別化寫入追蹤陣列');
     const traceStr = JSON.stringify(xmlRes.trace);
-    assert.ok(!traceStr.includes('專案展期案') && !traceStr.includes('依據辦理'), '追蹤紀錄嚴禁外洩任何實際公文文字');
+    assert.ok(!traceStr.includes('專案管制申請案') && !traceStr.includes('依據辦理'), '追蹤紀錄嚴禁外洩任何實際公文文字');
     assert.ok(traceStr.includes('主旨') && traceStr.includes('擬辦'), '追蹤紀錄應保留安全結構標籤便於診斷');
   }
 
@@ -869,7 +869,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(pOk.clicks, 0);
   }
 
-  // 7. 實測 SPEED30 專案展期真實 DOM 填入與最保守護欄（絕不點擊 #ApplyProjectControl）
+  // 7. 實測 SPEED30 專案管制申請真實 DOM 填入與最保守護欄（絕不點擊 #ApplyProjectControl）
   const dt = speed30.computeTargetDate(7, new Date(2026, 11, 23));
   assert.strictEqual(dt.rocSlash, '115/12/30');
 

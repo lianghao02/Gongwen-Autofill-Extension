@@ -296,6 +296,13 @@ async function test() {
   }]));
   assert.ok(hints['決行選項'] && hints['歸檔清單'] && hints['文號鍵名']);
   assert.equal(hints['主辦清單'], false);
+  // 驗證新舊步驟 7 標籤皆可亮起「主辦清單」
+  for (const tag of ['批次作業：清單勾選與開文', '批次簽文：清單勾選與開文']) {
+    const hBatch = Object.fromEntries(S.captureHints([{
+      kind: 'snapshot', tag, kendoSchemas: { grids: [{ columns: [{ field: 'DocNumber' }] }] },
+    }]));
+    assert.equal(hBatch['主辦清單'], true);
+  }
   console.log('ALL recorder-background tests passed!');
 }
 test().catch(err => { console.error(err); process.exitCode = 1; });

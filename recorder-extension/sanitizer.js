@@ -252,7 +252,7 @@
         || e.fields?.some(f => isDecisionSelect(f.id) && f.inputState?.options?.length))],
       ['管制表單', snaps.some(e => hasField(e, 'ApplyDescription') || hasField(e, 'ApplyMonitorItem'))],
       ['申請單報表', snaps.some(isReportSnap)],
-      ['主辦清單', snaps.some(e => e.tag?.startsWith('批次簽文：') && hasGrid(e))],
+      ['主辦清單', snaps.some(e => /^(?:批次作業|批次簽文)：/.test(e.tag || '') && hasGrid(e))],
       ['文號鍵名', snaps.some(e => e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber'))],
     ];
   }
@@ -323,7 +323,7 @@
       index: 7,
       shortTitle: '主辦開文',
       title: '步驟 7／7：主辦清單與開文進編輯頁',
-      tag: '批次簽文：清單勾選與開文',
+      tag: '批次作業：清單勾選與開文',
       hintKeys: ['主辦清單'],
       todo: '在主辦公文清單按「📸 掃描畫面」→ 點 1 筆進 /EIC 等載入完成再按「📸 掃描畫面」',
       caution: '全部完成後按「⏹ 停止」→ 工具列下載「僅本次」JSON 並停用側錄器',
@@ -407,7 +407,7 @@
     決行選項: '請在歸檔彈窗開啟中按「📸 掃描畫面」；若已掃仍缺，代表警局下拉 ID 非 DecisionType，按「🩺 回報缺漏」即可秒加白名單。',
     管制表單: '請在「專案管制申請」表單開啟中按「📸 掃描畫面」。',
     申請單報表: '開一件專案管制申請單的報表預覽頁（含列印／儲存至檔案工具列）按「📸 掃描畫面」；若目前無舊件可先跳過。',
-    主辦清單: '切到「批次簽文：清單勾選與開文」並在主辦公文清單按「📸 掃描畫面」。',
+    主辦清單: '切到「批次作業：清單勾選與開文」並在主辦公文清單按「📸 掃描畫面」。',
   };
 
   function collectObservedStructure(list) {

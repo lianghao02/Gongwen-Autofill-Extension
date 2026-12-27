@@ -16,9 +16,9 @@
   const FLOW_TAGS = [
     '導航：切換簽／函與創簽稿',
     '歸檔：單一與批次歸檔',
-    '批次簽文：清單勾選與開文',
+    '批次作業：清單勾選與開文',
     '填寫：簽',
-    '填寫：函 / 函稿',
+    '填寫：函',
     '檔號 / 文號 / 受文者 / 附件',
     '列印（函／函稿／簽）',
     '專案管制申請',
@@ -27,6 +27,8 @@
   const LEGACY_TAG_MAP = {
     '專案展期': '專案管制申請',
     '申請專案（一般公文轉專案）': '專案管制申請',
+    '批次簽文：清單勾選與開文': '批次作業：清單勾選與開文',
+    '填寫：函 / 函稿': '填寫：函',
   };
   function normalizeTag(raw) {
     const mapped = LEGACY_TAG_MAP[raw] || raw;
@@ -625,7 +627,7 @@
       for (const t of FLOW_TAGS) {
         const opt = document.createElement('option');
         opt.value = t;
-        opt.textContent = t === '填寫：函 / 函稿' ? '填寫：函' : t;
+        opt.textContent = t;
         sel.appendChild(opt);
       }
 

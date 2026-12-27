@@ -11,6 +11,8 @@
   const LEGACY_TAG_MAP = {
     '專案展期': '專案管制申請',
     '申請專案（一般公文轉專案）': '專案管制申請',
+    '批次簽文：清單勾選與開文': '批次作業：清單勾選與開文',
+    '填寫：函 / 函稿': '填寫：函',
   };
 
   let currentState = { recording: false, allowlist: [], activeTag: DEFAULT_TAG };
