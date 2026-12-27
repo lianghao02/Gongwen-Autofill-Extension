@@ -335,7 +335,14 @@
     if (isPassword) {
       desc.inputState = { kind: 'password', redacted: true };
     } else if (['input', 'select', 'textarea'].includes(tag) || el.isContentEditable) {
-      const selectOpts = tag === 'select' && S.isSystemCodeSelect(el.id) && el.options
+      const optTexts = tag === 'select' && el.options
+        ? [...el.options].slice(0, 20).map((o) => o.textContent || '')
+        : [];
+      const allowSelectOpts = tag === 'select' && el.options && (
+        S.isSystemCodeSelect(el.id)
+        || (typeof S.isPreviewFormatSelect === 'function' && S.isPreviewFormatSelect(location.pathname, el.id, optTexts))
+      );
+      const selectOpts = allowSelectOpts
         ? [...el.options].slice(0, 40).map((o) => ({ value: o.value, label: o.textContent || '' }))
         : undefined;
       desc.inputState = S.classifyInputState({
@@ -569,7 +576,7 @@
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
           <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4d4f;"></span>
           <strong style="font-size:12px;">公文側錄中</strong>
-          <span data-el="prog" style="font-size:11px;padding:1px 6px;border-radius:999px;background:#2d2f36;color:#93c5fd;font-weight:700;">0/5</span>
+          <span data-el="prog" style="font-size:11px;padding:1px 6px;border-radius:999px;background:#2d2f36;color:#93c5fd;font-weight:700;">0/7</span>
           <button type="button" data-act="snap" style="margin-left:auto;background:#1a73e8;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">📸 掃描畫面</button>
           <button type="button" data-act="stop" style="background:#5f6368;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">⏹ 停止</button>
         </div>
@@ -726,7 +733,7 @@
       if (stateEl && step) {
         const hitKeys = step.hintKeys.filter((k) => state.sessionHints && state.sessionHints[k]);
         if (guide.allDone) {
-          stateEl.textContent = '✓ 5 步目標線索已全數偵測到！可按「⏹ 停止」下載 JSON';
+          stateEl.textContent = '✓ 7 步目標線索已全數偵測到！可按「⏹ 停止」下載 JSON';
           stateEl.style.color = '#86efac';
         } else if (step.done) {
           stateEl.textContent = `✓ 本步已偵測：${hitKeys.join('、')}`;

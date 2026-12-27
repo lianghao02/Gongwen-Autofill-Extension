@@ -115,12 +115,12 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
   assert.strictEqual(S.isSystemCodeSelect(id), false);
 }
 
-// 6. 5-step capture guide status calculation (both events array & boolean hint map)
+// 6. 7-step one-shot capture guide status calculation (both events array & boolean hint map)
 {
-  assert.strictEqual(S.CAPTURE_STEPS.length, 5);
+  assert.strictEqual(S.CAPTURE_STEPS.length, 7);
   const empty = S.getGuideStatus([]);
   assert.strictEqual(empty.doneCount, 0);
-  assert.strictEqual(empty.totalCount, 5);
+  assert.strictEqual(empty.totalCount, 7);
   assert.strictEqual(empty.nextIndex, 0);
   assert.strictEqual(empty.allDone, false);
 
@@ -133,11 +133,19 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
 
   const all = S.getGuideStatus({
     導航點擊: true, 文號鍵名: true, 創簽稿視窗: true,
-    歸檔清單: true, 決行選項: true, 管制表單: true, 主辦清單: true,
+    列印預覽: true, 列印格式: true,
+    歸檔清單: true, 決行選項: true,
+    管制表單: true, 申請單報表: true, 主辦清單: true,
   });
-  assert.strictEqual(all.doneCount, 5);
+  assert.strictEqual(all.doneCount, 7);
   assert.strictEqual(all.allDone, true);
   assert.strictEqual(all.nextIndex, -1);
+
+  // preview.htm 短格式下拉白名單：僅限 preview.htm，非預覽頁與人員選單一律拒絕
+  assert.strictEqual(S.isPreviewFormatSelect('/file_system/docnet/dialog/preview.htm', '', ['函稿', '函']), true);
+  assert.strictEqual(S.isPreviewFormatSelect('/file_system/docnet/dialog/preview.htm', 'ctlFormatList', []), true);
+  assert.strictEqual(S.isPreviewFormatSelect('/SPEED30/List', '', ['函稿', '函']), false);
+  assert.strictEqual(S.isPreviewFormatSelect('/file_system/docnet/dialog/preview.htm', 'Staff', ['王小明', '林大華']), false);
 }
 
 // 7. Live session summary (detectedTech, counts, recent sanitized summaries)
@@ -163,18 +171,38 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
       },
       fields: [{ id: 'ddlDecisionType', inputState: { options: [{ value: '6', label: '存查' }] } }],
     },
+    {
+      seq: 3,
+      kind: 'snapshot',
+      tag: '列印（函／函稿／簽）',
+      frameId: 2,
+      frame: { url: { pathname: '/file_system/docnet/dialog/preview.htm' } },
+      fields: [{ id: 'fmtSel', inputState: { options: [{ value: '1', label: '函稿' }, { value: '2', label: '函' }] } }],
+    },
+    {
+      seq: 4,
+      kind: 'snapshot',
+      tag: '專案管制申請',
+      frameId: 3,
+      frame: { url: { pathname: '/SPEED30/ReportViewer/PreviewReport/123' } },
+      buttons: [{ id: 'Ribbon_T0G1I0' }],
+    },
   ]);
-  assert.strictEqual(sum.count, 2);
+  assert.strictEqual(sum.count, 4);
   assert.strictEqual(sum.clicks, 1);
-  assert.strictEqual(sum.snapshots, 1);
-  assert.strictEqual(sum.frameCount, 2);
+  assert.strictEqual(sum.snapshots, 3);
+  assert.strictEqual(sum.frameCount, 4);
   assert.ok(sum.detectedTech.includes('Kendo UI'));
   assert.ok(sum.detectedTech.includes('清單 Grid'));
   assert.ok(sum.detectedTech.includes('#tempStorage 文號鍵'));
   assert.ok(sum.detectedTech.includes('決行下拉代碼'));
-  assert.strictEqual(sum.recent.length, 2);
-  assert.ok(sum.recent[0].includes('#1 點擊 span#nav_[ID]「簽」'));
-  assert.ok(sum.recent[1].includes('#2 快照（12 欄／8 鈕／1 表／2 框架｜Grid×1、含文號鍵）'));
+  assert.ok(sum.detectedTech.includes('列印預覽'));
+  assert.ok(sum.detectedTech.includes('申請單報表'));
+  assert.strictEqual(sum.hints['列印預覽'], true);
+  assert.strictEqual(sum.hints['列印格式'], true);
+  assert.strictEqual(sum.hints['申請單報表'], true);
+  assert.strictEqual(sum.recent.length, 3);
+  assert.ok(sum.recent[0].includes('#2 快照（12 欄／8 鈕／1 表／2 框架｜Grid×1、含文號鍵）'));
 }
 
 // 8. Missing-hint diagnosis report (actionable fix tip + observed select IDs, zero PII)
@@ -191,7 +219,7 @@ for (const id of [null, '', 'Officer', 'Unit', 'ApplyMonitorItemStaff']) {
       },
       fields: [{ id: 'ArchiveMethodCode', tag: 'select', inputState: { kind: 'select' } }],
     },
-  ], 2);
+  ], 3);
   assert.ok(diag.stepMissing.includes('決行選項'));
   assert.ok(diag.observedSelectIds.includes('ArchiveMethodCode'));
   assert.match(diag.fixTip, /DecisionType/);

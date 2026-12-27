@@ -119,7 +119,7 @@
         const sum = S.summarizeSession(sessionEvents);
         const hitKeys = curStep ? curStep.hintKeys.filter((k) => sum.hints[k]) : [];
         if (guide.allDone) {
-          $('guideDetected').textContent = '✓ 5 步目標線索已全部偵測完成！';
+          $('guideDetected').textContent = '✓ 7 步目標線索已全部偵測完成！';
           $('guideDetected').style.color = '#166534';
         } else if (curStep && curStep.done) {
           $('guideDetected').textContent = `✓ 本步已偵測：${hitKeys.join('、')}（可切下一步）`;

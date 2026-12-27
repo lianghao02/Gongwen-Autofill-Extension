@@ -214,19 +214,44 @@
     return isDecisionSelect(id) || /^ApplyMonitorItem$/i.test(id || '');
   }
 
+  function isPreviewFormatSelect(pathname, id, optionTexts) {
+    if (!/\/file_system\/docnet\/dialog\/preview\.htm$/i.test(String(pathname || ''))) return false;
+    if (/^ctlFormatList$/i.test(String(id || ''))) return true;
+    const texts = Array.isArray(optionTexts)
+      ? optionTexts.map((t) => String(t || '').trim()).filter(Boolean)
+      : [];
+    if (!texts.length || texts.length > 20) return false;
+    const hasFormatWord = texts.some((t) => /^(函稿|函|簽|簽稿|清稿)$/.test(t) || /函稿|清稿/.test(t));
+    const allShort = texts.every((t) => t.length <= 16);
+    return hasFormatWord && allShort;
+  }
+
   function captureHints(events) {
     const snaps = events.filter(e => e.kind === 'snapshot');
     const hasGrid = e => e.kendoSchemas?.grids?.some(g => g.columns?.length || g.dataItemKeys?.length)
       || e.tables?.some(t => t.headers?.some(h => h.dataField));
     const hasField = (e, id) => e.fields?.some(f => f.id === id);
+    const hasBtnOrField = (e, id) => hasField(e, id) || e.buttons?.some(b => b.id === id);
+    const isPreviewSnap = e => /\/file_system\/docnet\/(dialog\/preview|frame\/PreviewDoc)\.htm$/i.test(e.frame?.url?.pathname || '');
+    const hasPreviewFmt = e => isPreviewSnap(e) && (
+      e.fields?.some(f => f.inputState?.options?.some(o => /函稿|函|簽|清稿/.test(o.label || '')))
+      || e.kendoSchemas?.dropDowns?.some(d => d.items?.some(o => /函稿|函|簽|清稿/.test(o.text || '')))
+    );
+    const isReportSnap = e => /\/ReportViewer\//i.test(e.frame?.url?.pathname || '')
+      || hasBtnOrField(e, 'Ribbon_T0G0I0')
+      || hasBtnOrField(e, 'Ribbon_T0G1I0')
+      || hasBtnOrField(e, 'Ribbon_PM_DXI0_T');
     return [
       ['導航點擊', events.some(e => e.tag?.startsWith('導航：') && e.kind === 'click'
         && /簽|函|來文|編輯/.test(e.element?.labelHint || ''))],
       ['創簽稿視窗', snaps.some(e => hasField(e, 'rDesc_Inp') || /files_dlg_newprj\.htm$/i.test(e.frame?.url?.pathname))],
+      ['列印預覽', snaps.some(isPreviewSnap)],
+      ['列印格式', snaps.some(hasPreviewFmt)],
       ['歸檔清單', snaps.some(e => e.tag?.startsWith('歸檔：') && hasGrid(e))],
       ['決行選項', snaps.some(e => e.kendoSchemas?.dropDowns?.some(d => isDecisionSelect(d.id) && d.items?.length)
         || e.fields?.some(f => isDecisionSelect(f.id) && f.inputState?.options?.length))],
       ['管制表單', snaps.some(e => hasField(e, 'ApplyDescription') || hasField(e, 'ApplyMonitorItem'))],
+      ['申請單報表', snaps.some(isReportSnap)],
       ['主辦清單', snaps.some(e => e.tag?.startsWith('批次簽文：') && hasGrid(e))],
       ['文號鍵名', snaps.some(e => e.kendoSchemas?.editorKeyInfoKeys?.includes('DocNumber'))],
     ];
@@ -237,7 +262,7 @@
       id: 'nav',
       index: 1,
       shortTitle: '切換導航',
-      title: '步驟 1／5：切換「簽／函／來文」導航',
+      title: '步驟 1／7：切換「簽／函／來文」導航',
       tag: '導航：切換簽／函與創簽稿',
       hintKeys: ['導航點擊', '文號鍵名'],
       todo: '進一篇測試公文（/EIC）→ 點切換「簽／函／來文／編輯模式」→ 按「📸 掃描畫面」',
@@ -247,17 +272,27 @@
       id: 'newdoc',
       index: 2,
       shortTitle: '創簽稿',
-      title: '步驟 2／5：創簽稿樣板視窗',
+      title: '步驟 2／7：創簽稿樣板視窗',
       tag: '導航：切換簽／函與創簽稿',
       hintKeys: ['創簽稿視窗'],
       todo: '點「創簽稿」→ 點一下常用「簽／函」樣板列 → 在樣板視窗按「📸 掃描畫面」',
       caution: '不要按確定建立，掃完關閉視窗即可',
     },
     {
-      id: 'archive',
+      id: 'print_preview',
       index: 3,
+      shortTitle: '列印預覽',
+      title: '步驟 3／7：列印預覽（核對函／函稿／簽格式）',
+      tag: '列印（函／函稿／簽）',
+      hintKeys: ['列印預覽', '列印格式'],
+      todo: '在同一篇公文按「預覽」→ 預覽視窗開啟後確認看得到「函／函稿／簽」格式選單 → 按「📸 掃描畫面」',
+      caution: '不要按送印，掃完直接關閉預覽視窗',
+    },
+    {
+      id: 'archive',
+      index: 4,
       shortTitle: '歸檔',
-      title: '步驟 3／5：歸檔清單與歸檔視窗',
+      title: '步驟 4／7：歸檔清單與歸檔視窗',
       tag: '歸檔：單一與批次歸檔',
       hintKeys: ['歸檔清單', '決行選項'],
       todo: '回待歸檔清單按「📸 掃描畫面」→ 勾 1 筆點開歸檔視窗再按「📸 掃描畫面」',
@@ -265,19 +300,29 @@
     },
     {
       id: 'project',
-      index: 4,
+      index: 5,
       shortTitle: '專案管制',
-      title: '步驟 4／5：專案管制申請視窗',
+      title: '步驟 5／7：專案管制申請視窗',
       tag: '專案管制申請',
       hintKeys: ['管制表單'],
       todo: '在待辦清單按「📸 掃描畫面」→ 勾 1 筆開「專案管制申請」再按「📸 掃描畫面」',
       caution: '不要按申請送出；記一下平常送出後會回清單還是跳報表頁',
     },
     {
+      id: 'report_viewer',
+      index: 6,
+      shortTitle: '申請單報表',
+      title: '步驟 6／7：專案管制申請單報表預覽',
+      tag: '專案管制申請',
+      hintKeys: ['申請單報表'],
+      todo: '開一件既有申請單的「報表預覽」頁 → 按「📸 掃描畫面」（若目前無舊申請單可按 ▶ 先跳過）',
+      caution: '不要新送申請或真的送印，掃完關閉報表頁即可',
+    },
+    {
       id: 'batch_sign',
-      index: 5,
+      index: 7,
       shortTitle: '主辦開文',
-      title: '步驟 5／5：主辦清單與開文進編輯頁',
+      title: '步驟 7／7：主辦清單與開文進編輯頁',
       tag: '批次簽文：清單勾選與開文',
       hintKeys: ['主辦清單'],
       todo: '在主辦公文清單按「📸 掃描畫面」→ 點 1 筆進 /EIC 等載入完成再按「📸 掃描畫面」',
@@ -356,9 +401,12 @@
     導航點擊: '先確認上方標籤為「導航：切換簽／函與創簽稿」，再點切換簽／函／來文的按鈕；若已點仍缺，按「🩺 回報缺漏」即可對齊警局按鈕。',
     文號鍵名: '進 /EIC 公文編輯頁等載入完成後按「📸 掃描畫面」；若仍缺可能是鍵名不同，按「🩺 回報缺漏」確認。',
     創簽稿視窗: '請在「創簽稿」開新文件彈窗開啟時，再按一次「📸 掃描畫面」。',
+    列印預覽: '在公文編輯頁按「預覽」開啟 preview.htm 視窗後，再按「📸 掃描畫面」。',
+    列印格式: '預覽視窗開啟後確認上方文稿／格式選單已載入，再按「📸 掃描畫面」；若已掃仍缺，按「🩺 回報缺漏」核對警局格式名稱。',
     歸檔清單: '切到「歸檔：單一與批次歸檔」並在待歸檔清單頁按「📸 掃描畫面」。',
     決行選項: '請在歸檔彈窗開啟中按「📸 掃描畫面」；若已掃仍缺，代表警局下拉 ID 非 DecisionType，按「🩺 回報缺漏」即可秒加白名單。',
     管制表單: '請在「專案管制申請」表單開啟中按「📸 掃描畫面」。',
+    申請單報表: '開一件專案管制申請單的報表預覽頁（含列印／儲存至檔案工具列）按「📸 掃描畫面」；若目前無舊件可先跳過。',
     主辦清單: '切到「批次簽文：清單勾選與開文」並在主辦公文清單按「📸 掃描畫面」。',
   };
 
@@ -446,6 +494,13 @@
       if (e.fields?.some((f) => f.id === 'rDesc_Inp') || /files_dlg_newprj\.htm$/i.test(e.frame?.url?.pathname || '')) {
         tech.add('創簽稿視窗');
       }
+      if (/\/file_system\/docnet\/(dialog\/preview|frame\/PreviewDoc)\.htm$/i.test(e.frame?.url?.pathname || '')) {
+        tech.add('列印預覽');
+      }
+      if (/\/ReportViewer\//i.test(e.frame?.url?.pathname || '')
+          || e.buttons?.some((b) => b.id === 'Ribbon_T0G0I0' || b.id === 'Ribbon_T0G1I0')) {
+        tech.add('申請單報表');
+      }
     }
 
     const recent = list
@@ -529,6 +584,7 @@
     selectEvents,
     exportEvents,
     isSystemCodeSelect,
+    isPreviewFormatSelect,
     captureHints,
     sanitizeUrl,
     sanitizeIdentifier,

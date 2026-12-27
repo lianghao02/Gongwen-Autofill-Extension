@@ -113,8 +113,10 @@
           const rawItems = (ddl.dataSource && typeof ddl.dataSource.data === 'function')
             ? (ddl.dataSource.data() || [])
             : [];
-          // 只保留系統代碼選單，與 ISOLATED world 的 isSystemCodeSelect 一致。
-          const allowed = /DecisionType|^ApplyMonitorItem$/i.test(el.id || '');
+          // 只保留系統代碼選單，以及 preview.htm 內的短列印格式選單（函／函稿／簽）。
+          const isPreview = /\/file_system\/docnet\/dialog\/preview\.htm$/i.test(String(location.pathname || ''));
+          const allowed = /DecisionType|^ApplyMonitorItem$/i.test(el.id || '')
+            || (isPreview && /^ctlFormatList$/i.test(el.id || ''));
           const items = (allowed ? Array.prototype.slice.call(rawItems, 0, 40) : []).map((it) => {
             if (it && typeof it === 'object') {
               return {
