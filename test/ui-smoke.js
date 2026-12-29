@@ -219,8 +219,12 @@ async function run() {
     await el('[data-level-group="letter"] [data-level="第二層決行"]').click();
     assert.equal(await el('#l-delegation').inputValue(), '本案依分層負責規定授權業務主管決行');
     assert.ok(await el('#l-number').isVisible());
-    await el('#l-word').fill('測試字');
     assert.ok(await el('#l-docYear').isVisible());
+    // 低頻發文字／支號／發文機關預設收合，點開後即可填寫
+    assert.equal(await el('#l-word').isVisible(), false);
+    await el('#docno summary').click();
+    await el('#l-word').fill('測試字');
+    await el('#docno summary').click();
     await el('#sec-letter .zoom').click();
     assert.equal(await el('#l-case').isVisible(), false);
     await el('#sec-letter .zoom').click();
@@ -324,6 +328,28 @@ async function run() {
     assert.equal(speedLog.runLog[0].step, 'ext_self_check');
     assert.equal(speedLog.liveState.extModal.grid.dsCount, 1);
     await el('[data-mode=batch]').click();
+    // 驗證精簡按鈕排版：讀取清單與批次控制按鈕不可拉成全寬長空條，且保有適當間距
+    const btnMetrics = await el('#panel').evaluate((panel) => {
+      const panelW = panel.getBoundingClientRect().width;
+      const box = (sel) => {
+        const n = panel.querySelector(sel);
+        const r = n.getBoundingClientRect();
+        return { w: r.width, left: r.left, right: r.right, top: r.top };
+      };
+      return {
+        panelW,
+        load: box('#btn-batch-load-live'),
+        clear: box('#btn-batch-clear'),
+        start: box('#btn-batch-start'),
+        pause: box('#btn-batch-pause'),
+        stop: box('#btn-batch-stop'),
+      };
+    });
+    assert.ok(btnMetrics.load.w < btnMetrics.panelW * 0.5, '讀取清單按鈕不可拉成佔滿整排的長空條');
+    assert.ok(btnMetrics.start.w < btnMetrics.panelW * 0.5, '開始批次按鈕不可拉成全寬長空條');
+    assert.ok(btnMetrics.clear.left - btnMetrics.load.right >= 6, '讀取清單與清除勾選應保留適當間距');
+    assert.ok(btnMetrics.pause.left - btnMetrics.start.right >= 6, '開始批次與暫停按鈕應並排且保有間距');
+    assert.ok(btnMetrics.stop.left >= btnMetrics.pause.right + 6, '結束批次按鈕應與暫停拉開間距');
     await el('#btn-batch-load-live').click();
     const checks = el('#batch-tbody input[type=checkbox]');
     await checks.nth(1).waitFor();

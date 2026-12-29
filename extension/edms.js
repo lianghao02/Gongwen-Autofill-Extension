@@ -108,8 +108,8 @@
       .head-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
       .head h2 { margin: 0; font-size: 14px; font-weight: 800; color: #1e293b; white-space: nowrap; }
       .ver-tag {
-        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
-        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 900;
+        background: #efe6d2; color: #475569; border: 1px solid #d8c8aa;
+        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 700;
       }
       .head-act { display: flex; gap: 4px; }
       .icon-btn {
@@ -137,7 +137,7 @@
         box-shadow: 0 2px 0 #1e293b;
       }
       .tab[data-tab="print"].active {
-        background: #1d4ed8; border-color: #1e293b; color: #fff;
+        background: #1f6640; border-color: #1e293b; color: #fff;
       }
 
       .sec { display: none; }
@@ -182,33 +182,41 @@
         padding: 6px 8px;
       }
 
+      .act-primary {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        margin-bottom: 6px;
+      }
       .btn-pri {
-        width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 8px 10px;
-        background: #1f6640; color: #fff; font-weight: 800; font-size: 13.5px;
-        box-shadow: 0 3px 0 #1e293b; margin-bottom: 6px;
-        transition: transform .08s ease, box-shadow .08s ease;
+        flex: 1 1 auto; border: 1.5px solid #1e293b; border-radius: 9px; padding: 7px 14px;
+        background: #1f6640; color: #fff; font-weight: 800; font-size: 13px;
+        white-space: nowrap; min-height: 34px;
+        transition: transform .08s ease, background-color .12s ease;
       }
       .btn-pri:hover:not(:disabled) { background: #175132; }
-      .btn-pri:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
-      .btn-pri:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+      .btn-pri:active:not(:disabled) { transform: translateY(1px); }
+      .btn-pri:disabled { opacity: .6; cursor: wait; }
       .btn-add {
-        width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 7px 10px;
-        background: #fef3c7; color: #78350f; font-weight: 800; font-size: 13px;
-        box-shadow: 0 2px 0 #1e293b; margin-bottom: 6px;
-        transition: transform .08s ease, box-shadow .08s ease;
+        flex: 0 1 auto; border: 1.5px solid #1f6640; border-radius: 9px; padding: 7px 12px;
+        background: #eef8f1; color: #14532d; font-weight: 800; font-size: 12.5px;
+        white-space: nowrap; min-height: 34px;
+        transition: transform .08s ease, background-color .12s ease;
       }
-      .btn-add:hover:not(:disabled) { background: #fde68a; }
-      .btn-add:active:not(:disabled) { transform: translateY(1.5px); box-shadow: none; }
-      .btn-add:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+      .btn-add:hover:not(:disabled) { background: #ddf2e4; }
+      .btn-add:active:not(:disabled) { transform: translateY(1px); }
+      .btn-add:disabled { opacity: .6; cursor: wait; }
 
-      .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .btn-sm {
-        border: 1.5px solid #1e293b; background: #fffdf7; color: #1e293b;
-        border-radius: 8px; padding: 5px 6px; font-size: 12px; font-weight: 700;
-        box-shadow: 0 2px 0 #1e293b;
+        width: auto; border: 1px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 8px; padding: 4px 11px; min-height: 29px;
+        font-size: 12px; font-weight: 700; white-space: nowrap;
       }
       .btn-sm:hover { background: #f3ecd9; }
-      .btn-sm:active { transform: translateY(1.5px); box-shadow: none; }
+      .btn-sm:active { transform: translateY(1px); }
+      .btn-sm.btn-danger-ghost {
+        margin-left: auto; border-color: #d99b95; color: #991b1b; background: #fffdf7;
+      }
+      .btn-sm.btn-danger-ghost:hover { background: #fdeceb; border-color: #b3261e; }
 
       .print-meta {
         font-size: 12px; font-weight: 700; color: #334155;
@@ -217,14 +225,13 @@
       }
       .grid-print { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
       .btn-print {
-        border: 2px solid #1e293b; background: #eff6ff; color: #1e3a8a;
-        border-radius: 10px; padding: 13px 6px; font-size: 14px; font-weight: 900;
-        box-shadow: 0 3px 0 #1e293b;
-        transition: transform .08s ease, box-shadow .08s ease;
+        border: 1.5px solid #1f6640; background: #eef8f1; color: #14532d;
+        border-radius: 10px; padding: 12px 6px; font-size: 13.5px; font-weight: 800;
+        transition: transform .08s ease, background-color .12s ease;
       }
-      .btn-print:hover:not(:disabled) { background: #dbeafe; }
-      .btn-print:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
-      .btn-print:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+      .btn-print:hover:not(:disabled) { background: #ddf2e4; }
+      .btn-print:active:not(:disabled) { transform: translateY(1px); }
+      .btn-print:disabled { opacity: .6; cursor: wait; }
       .btn-sm.confirming { background: #fee2e2; border-color: #b91c1c; color: #991b1b; }
       .print-toggle {
         margin-top: 9px; padding: 6px 8px; border-radius: 8px;
@@ -365,17 +372,19 @@
                 <input type="hidden" id="s-level" value="">
               </div>
               <div class="body-head">
-                <label for="s-body">簽內文（先清空原預設字再貼上）</label>
+                <label for="s-body">簽內文</label>
                 <button type="button" class="zoom" aria-pressed="false">放大編輯</button>
               </div>
-              <textarea id="s-body" placeholder="輸入本件簽的內容；留空則不動原本內文"></textarea>
+              <textarea id="s-body" placeholder="輸入簽內文（會先清空原預設字；留空則不動原文）"></textarea>
             </div>
           </div>
-          <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 寫入現有「簽」（覆蓋，無則新增）</button>
-          <button type="button" class="btn-add" id="btn-new-fill-sign">➕ 新增一份「簽」並寫入（保留舊稿）</button>
+          <div class="act-primary">
+            <button type="button" class="btn-pri" id="btn-fill-sign" title="覆蓋目前同類文稿；若本案尚無此文稿則自動引導新增">⚡ 寫入現有「簽」</button>
+            <button type="button" class="btn-add" id="btn-new-fill-sign" title="保留既有舊稿，新建一份同類文稿並寫入">➕ 新增「簽」</button>
+          </div>
           <div class="btn-row">
-            <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製簽內文</button>
-            <button type="button" class="btn-sm" id="btn-clear-sign">🧹 清空欄位</button>
+            <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製內文</button>
+            <button type="button" class="btn-sm btn-danger-ghost" id="btn-clear-sign">🧹 清空欄位</button>
           </div>
         </div>
 
@@ -401,43 +410,47 @@
                 </div>
                 <input type="hidden" id="l-level" value="">
               </div>
-              <label class="f">分層負責（函專用，第二層自動帶入）<input type="text" id="l-delegation" placeholder="第一層留空；選第二層自動帶入"></label>
+              <label class="f">分層負責<input type="text" id="l-delegation" placeholder="點第二層決行自動帶入；第一層留空"></label>
               <div class="row-2">
-                <label class="f">正本受文者（頓號隔）<input type="text" id="l-to" placeholder="例如：本局各分局"></label>
+                <label class="f">正本受文者<input type="text" id="l-to" placeholder="多機關用頓號隔開"></label>
                 <label class="f">副本受文者<input type="text" id="l-cc" placeholder="選填"></label>
               </div>
               <div class="row-2">
-                <label class="f">附件說明<input type="text" id="l-att" placeholder="例如：如說明（留空略過）"></label>
-                <label class="f">發文日期（留空預設今天）<input type="text" id="l-docDate" placeholder="預設今天（如 115/12/28）"></label>
+                <label class="f">附件說明<input type="text" id="l-att" placeholder="如說明（留空略過）"></label>
+                <label class="f">發文日期<input type="text" id="l-docDate" placeholder="留空今天，填 - 略過"></label>
               </div>
               <div id="docno">
                 <div class="docno-head-row">
                   <strong>發文字號（不取號）</strong>
                   <button type="button" class="docno-sync-btn" id="btn-sync-docno" title="從本案重新帶入年度與文號">重新帶入</button>
                 </div>
-                <div class="row-4-docno">
+                <div class="row-2">
                   <label class="f">年度<input type="text" id="l-docYear" placeholder="${ROC_NOW}"></label>
                   <label class="f">文號<input type="text" id="l-number" placeholder="自動帶入"></label>
-                  <label class="f">發文字<input type="text" id="l-word" placeholder="選填"></label>
-                  <label class="f">支號<input type="text" id="l-subNo" placeholder="選填"></label>
                 </div>
-                <details class="adv-box">
-                  <summary>發文機關（選填）</summary>
-                  <label class="f">發文機關<input type="text" id="l-agency" placeholder="留空維持原值"></label>
+                <details class="adv-box" id="docno-adv">
+                  <summary>發文字／支號／發文機關（選填）</summary>
+                  <div class="row-2" style="margin-top:5px;">
+                    <label class="f">發文字<input type="text" id="l-word" placeholder="選填"></label>
+                    <label class="f">支號<input type="text" id="l-subNo" placeholder="選填"></label>
+                  </div>
+                  <label class="f" style="margin-top:5px;">發文機關<input type="text" id="l-agency" placeholder="留空維持原值"></label>
                 </details>
               </div>
               <div class="body-head">
-                <label for="l-body">函內文（先清空原預設字再貼上）</label>
+                <label for="l-body">函內文</label>
                 <button type="button" class="zoom" aria-pressed="false">放大編輯</button>
               </div>
-              <textarea id="l-body" class="compact" placeholder="輸入本件函的內容；留空則不動原本內文"></textarea>
+              <textarea id="l-body" class="compact" placeholder="輸入函內文（會先清空原預設字；留空則不動原文）"></textarea>
             </div>
           </div>
-          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 寫入現有「函」（覆蓋，無則新增）</button>
-          <button type="button" class="btn-add" id="btn-new-fill-letter">➕ 新增一份「函」並寫入（保留舊稿）</button>
+          <div class="act-primary">
+            <button type="button" class="btn-pri" id="btn-fill-letter" title="覆蓋目前同類文稿；若本案尚無此文稿則自動引導新增">⚡ 寫入現有「函」</button>
+            <button type="button" class="btn-add" id="btn-new-fill-letter" title="保留既有舊稿，新建一份函並寫入">➕ 新增「函」</button>
+          </div>
           <div class="btn-row">
-            <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製函內文</button>
-            <button type="button" class="btn-sm" id="btn-clear-letter">🧹 清空欄位</button>
+            <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製內文</button>
+            <button type="button" class="btn-sm btn-danger-ghost" id="btn-clear-letter">🧹 清空欄位</button>
           </div>
         </div>
 
@@ -938,8 +951,8 @@
   const btnNewFillSign = $('#btn-new-fill-sign');
   function syncSignActionLabels(tpl) {
     const labelKind = /便簽/.test(String((tpl && tpl.newDocKeyword) || '')) ? '便簽' : '簽';
-    if (btnFillSign) btnFillSign.textContent = `⚡ 寫入現有「${labelKind}」（覆蓋，無則新增）`;
-    if (btnNewFillSign) btnNewFillSign.textContent = `➕ 新增一份「${labelKind}」並寫入（保留舊稿）`;
+    if (btnFillSign) btnFillSign.textContent = `⚡ 寫入現有「${labelKind}」`;
+    if (btnNewFillSign) btnNewFillSign.textContent = `➕ 新增「${labelKind}」`;
   }
 
   function loadSignForm(tpl) {
@@ -979,6 +992,10 @@
     letterFields.docYear.value = '';
     letterFields.number.value = '';
     letterFields.subNo.value = (tpl.docNo && tpl.docNo.subNo) || '';
+    const docnoAdv = $('#docno-adv');
+    if (docnoAdv) {
+      docnoAdv.open = Boolean(letterFields.word.value.trim() || letterFields.subNo.value.trim() || letterFields.agency.value.trim());
+    }
     autoFilledDocNo = '';
     autoFilledDocYear = '';
     if (currentPageDocNumber) applyPageDocNumberToForm(currentPageDocNumber, false);

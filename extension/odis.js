@@ -119,8 +119,8 @@
       .head-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
       .head h2 { margin: 0; font-size: 14px; font-weight: 800; color: #1e293b; white-space: nowrap; }
       .ver-tag {
-        background: #ffd23f; color: #1e293b; border: 1.5px solid #1e293b;
-        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 900;
+        background: #efe6d2; color: #475569; border: 1px solid #d8c8aa;
+        border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 700;
       }
       .head-act { display: flex; gap: 4px; }
       .icon-btn {
@@ -249,11 +249,16 @@
         background: #f3ecd9; border: 1px dashed #c8b691; color: #334155;
       }
       .batch-banner.sim { background: #e6f3eb; border-color: #1f6640; color: #14432a; }
-      .batch-toolbar { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; }
+      .batch-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .batch-toolbar button {
-        border: 1px solid #1e293b; background: #fffdf7; color: #1e293b;
-        border-radius: 7px; padding: 3px 7px; font-size: .86em; font-weight: 700;
+        width: auto; border: 1px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 8px; padding: 5px 12px; min-height: 30px;
+        font-size: .88em; font-weight: 700; white-space: nowrap;
       }
+      .batch-toolbar button#btn-batch-load-live {
+        background: #eef8f1; border-color: #1f6640; color: #14532d;
+      }
+      .batch-toolbar button#btn-batch-load-live:hover:not(:disabled) { background: #ddf2e4; }
       .batch-toolbar button:hover:not(:disabled) { background: #f3ecd9; }
       .batch-table-wrap {
         max-height: 155px; overflow: auto;
@@ -297,9 +302,32 @@
       .batch-prog-bar {
         height: 100%; width: 0%; background: #1f6640; transition: width .2s ease;
       }
-      .batch-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-      .batch-actions .btn-pri, .batch-actions .btn-sec { margin-bottom: 0; padding: 6px 6px; font-size: .92em; }
-      .batch-actions .span-2 { grid-column: 1 / -1; }
+      .single-actions {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        padding-top: 2px;
+      }
+      .single-actions .btn-pri, .single-actions .btn-sec {
+        width: auto; margin-bottom: 0; border-radius: 8px;
+        min-height: 33px; white-space: nowrap;
+      }
+      .single-actions .btn-pri { padding: 6px 15px; font-size: .92em; }
+      .single-actions .btn-sec { padding: 6px 12px; font-size: .88em; }
+      .batch-actions {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        padding-top: 2px;
+      }
+      .batch-actions .btn-pri, .batch-actions .btn-sec {
+        width: auto; margin-bottom: 0; border-radius: 8px;
+        min-height: 32px; white-space: nowrap;
+      }
+      .batch-actions .btn-pri { padding: 6px 15px; font-size: .92em; }
+      .batch-actions .btn-sec { padding: 6px 12px; font-size: .88em; }
+      .batch-actions .btn-danger-ghost {
+        margin-left: auto; border-color: #d99b95; color: #991b1b; background: #fffdf7;
+      }
+      .batch-actions .btn-danger-ghost:hover:not(:disabled) {
+        background: #fdeceb; border-color: #b3261e;
+      }
       .batch-summary {
         max-height: 110px; overflow: auto; font-size: .84em; line-height: 1.45;
         padding: 6px 8px; border-radius: 7px; background: #faf5e8; border: 1px solid #d8c8aa;
@@ -312,7 +340,7 @@
     <div class="panel" id="panel" role="dialog" aria-label="專案管制申請與批次作業中心">
       <div class="head" id="drag-head" title="按住可拖曳面板位置">
         <div class="head-title">
-          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 公文清單小幫手'}</h2>
+          <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 公文小幫手'}</h2>
           <span class="ver-tag">${EXT_VER}</span>
         </div>
         <div class="head-act">
@@ -348,18 +376,18 @@
             <label class="f">常用申請原因範本
               <select id="ext-reason-sel"></select>
             </label>
-            <label class="f">申請原因／預定工作事項（同內容，可微調）
+            <label class="f">申請原因（同步帶入預定工作事項）
               <textarea id="ext-reason-text" placeholder="請輸入申請原因"></textarea>
             </label>
             <details class="param-fold">
               <summary>列管項目與事由設定<br><span id="plan-summary"></span></summary>
               <div class="param-body">
                 <div class="row2">
-                  <label class="f">擬修正列管項目關鍵字
+                  <label class="f">列管項目
                     <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
                   </label>
-                  <label class="f">自訂天數（0=依系統）
-                    <input type="number" id="ext-days" min="0" max="180" value="0">
+                  <label class="f">限辦天數
+                    <input type="number" id="ext-days" min="0" max="180" value="0" placeholder="0 依系統">
                   </label>
                 </div>
                 <label class="f">申請事由勾選
@@ -370,8 +398,10 @@
               </div>
             </details>
           </div>
-          <button type="button" class="btn-pri" id="btn-fill-ext">一鍵填入（停在「申請」前）</button>
-          <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製申請原因（備用）</button>
+          <div class="single-actions">
+            <button type="button" class="btn-pri" id="btn-fill-ext" title="自動填入並驗證表單，停在「申請」鈕前由承辦人親自送出">⚡ 填入申請表</button>
+            <button type="button" class="btn-sec" id="btn-copy-ext">📋 複製原因</button>
+          </div>
         </div>
 
         <div class="tab-sec" id="sec-batch" role="tabpanel">
@@ -464,11 +494,11 @@
           </div>
 
           <div class="batch-actions">
-            <button type="button" class="btn-pri span-2" id="btn-batch-start">▶ 開始批次</button>
-            <button type="button" class="btn-pri span-2" id="btn-batch-next" hidden>✓ 完成並下一筆</button>
-            <button type="button" class="btn-sec span-2" id="btn-batch-skip" hidden>⏭ 略過本筆（換下一筆）</button>
+            <button type="button" class="btn-pri" id="btn-batch-start">▶ 開始批次</button>
+            <button type="button" class="btn-pri" id="btn-batch-next" hidden>✓ 完成並下一筆</button>
+            <button type="button" class="btn-sec" id="btn-batch-skip" hidden title="略過目前這筆並自動接續下一筆">⏭ 略過本筆</button>
             <button type="button" class="btn-sec" id="btn-batch-pause" disabled>⏸ 暫停</button>
-            <button type="button" class="btn-sec" id="btn-batch-stop" disabled>⏹ 結束批次</button>
+            <button type="button" class="btn-sec btn-danger-ghost" id="btn-batch-stop" disabled>⏹ 結束批次</button>
           </div>
           <div class="batch-summary" id="batch-summary" aria-live="polite"></div>
         </div>
@@ -965,11 +995,12 @@
     store.ready.then(() => renderConfig(true));
     globalThis.addEventListener('gw-config-changed', () => renderConfig(false));
 
-    // ---------- 雙主分頁切換（單筆專案管制申請｜批次作業中心） ----------
+    // ---------- 雙主分頁切換（單筆專案管制申請｜批次作業中心，記住上次停留分頁） ----------
+    const MODE_TAB_KEY = 'gw_speed30_mode_tab_v1';
     const modeTabs = [...shadow.querySelectorAll('.mode-tab')];
     const secSingle = $('#sec-single');
     const secBatch = $('#sec-batch');
-    function switchModeTab(mode) {
+    function switchModeTab(mode, persist = true) {
       const isBatch = mode === 'batch';
       modeTabs.forEach((btn) => {
         const on = btn.dataset.mode === (isBatch ? 'batch' : 'single');
@@ -978,10 +1009,17 @@
       });
       if (secSingle) secSingle.classList.toggle('active', !isBatch);
       if (secBatch) secBatch.classList.toggle('active', isBatch);
+      if (persist) {
+        try { localStorage.setItem(MODE_TAB_KEY, isBatch ? 'batch' : 'single'); } catch (_) {}
+      }
     }
     modeTabs.forEach((btn) => {
-      btn.addEventListener('click', () => switchModeTab(btn.dataset.mode));
+      btn.addEventListener('click', () => switchModeTab(btn.dataset.mode, true));
     });
+    try {
+      const savedMode = localStorage.getItem(MODE_TAB_KEY);
+      if (savedMode === 'batch' || savedMode === 'single') switchModeTab(savedMode, false);
+    } catch (_) {}
 
     // ---------- 批次作業中心（共用排隊引擎 GW_BATCH） ----------
     const batchApi = globalThis.GW_BATCH;
@@ -1446,6 +1484,9 @@
           setStatus('請先結束或重設進行中的批次，再重新讀取清單。', true);
           return;
         }
+        const origLabel = btnLoadLive.textContent;
+        btnLoadLive.disabled = true;
+        btnLoadLive.textContent = '⏳ 讀取中…';
         try {
           const res = await callMain('GW_SPEED30_READ_GRID', {});
           if (!res || !res.ok) {
@@ -1462,6 +1503,10 @@
           });
           renderBatchState();
           const pickedCount = listItems.filter((it) => it.selected).length;
+          if (!listItems.length) {
+            setStatus('⚠ 目前讀取到 0 筆公文：若剛切換頁籤請等畫面表格載入完成，再按一次「讀取清單」。', true);
+            return;
+          }
           setStatus(
             pickedCount > 0
               ? `✓ 已讀取 ${listItems.length} 筆，並帶入您已勾選的 ${pickedCount} 筆。`
@@ -1470,6 +1515,9 @@
           );
         } catch (err) {
           setStatus(`⚠ ${formatExtError(err)}`, true);
+        } finally {
+          btnLoadLive.disabled = false;
+          btnLoadLive.textContent = origLabel;
         }
       }
 

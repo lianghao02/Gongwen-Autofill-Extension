@@ -2528,6 +2528,177 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(tdMemo29.clicks, 1, '新增便簽時必須精準點選便簽樣板列');
     assert.strictEqual(tdSign29.clicks, 0, '新增便簽時絕不可點到一般簽樣板列');
     assert.strictEqual(nfOk29.clicks, 1);
+
+    // 30. 快捷欄移至「速／密」左側（colgroup/thead/tbody 同步對齊）＋多 Grid 優先挑選可見公文清單
+    const makeDomNode = (tag, text = '', cls = '') => {
+      const node = {
+        tagName: tag.toUpperCase(),
+        textContent: text,
+        className: cls,
+        style: {},
+        dataset: {},
+        children: [],
+        attributes: {},
+        classList: {
+          contains(c) { return String(node.className || '').split(/\s+/).includes(c); },
+          add(c) { if (!this.contains(c)) node.className = (node.className ? `${node.className} ${c}` : c); },
+        },
+        setAttribute(k, v) { node.attributes[k] = String(v); },
+        getAttribute(k) { return node.attributes[k] || null; },
+        appendChild(ch) { ch.parentNode = node; node.children.push(ch); return ch; },
+        insertBefore(ch, ref) {
+          ch.parentNode = node;
+          const idx = ref ? node.children.indexOf(ref) : -1;
+          if (idx >= 0) node.children.splice(idx, 0, ch);
+          else node.children.push(ch);
+          return ch;
+        },
+        remove() {
+          if (node.parentNode) {
+            const idx = node.parentNode.children.indexOf(node);
+            if (idx >= 0) node.parentNode.children.splice(idx, 1);
+          }
+        },
+        addEventListener() {},
+        querySelector(sel) {
+          const all = node.querySelectorAll(sel);
+          return all[0] || null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const match = (el) => {
+            if (sel === 'colgroup') return el.tagName === 'COLGROUP';
+            if (sel === 'col.gw-helper-col') return el.tagName === 'COL' && el.classList.contains('gw-helper-col');
+            if (sel === 'thead tr') return el.tagName === 'TR' && el.parentNode && el.parentNode.tagName === 'THEAD';
+            if (sel === '.gw-helper-th') return el.classList.contains('gw-helper-th');
+            if (sel === '.gw-helper-td') return el.classList.contains('gw-helper-td');
+            if (sel.includes('tbody tr')) return el.tagName === 'TR' && el.parentNode && el.parentNode.tagName === 'TBODY' && Boolean(el.getAttribute('data-uid'));
+            if (sel === 'a[data-speed-id="docNumber"]') return el.tagName === 'A' && el.getAttribute('data-speed-id') === 'docNumber';
+            if (sel === 'a[data-speed-id="applyDocToProjectControl"]') return el.tagName === 'A' && el.getAttribute('data-speed-id') === 'applyDocToProjectControl';
+            if (sel === '.gw-helper-col, .gw-helper-th, .gw-helper-td') {
+              return el.classList.contains('gw-helper-col') || el.classList.contains('gw-helper-th') || el.classList.contains('gw-helper-td');
+            }
+            return false;
+          };
+          const walk = (cur) => {
+            for (const ch of cur.children) {
+              if (match(ch)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(node);
+          return out;
+        },
+      };
+      return node;
+    };
+
+    const hCols = makeDomNode('colgroup');
+    const cCols = makeDomNode('colgroup');
+    const hTr = makeDomNode('tr');
+    const bTr = makeDomNode('tr');
+    bTr.setAttribute('data-uid', 'u-30');
+    const headers30 = ['序', '選', '文', '速', '密', '公文文號'];
+    headers30.forEach((lbl) => {
+      hCols.appendChild(makeDomNode('col'));
+      cCols.appendChild(makeDomNode('col'));
+      hTr.appendChild(makeDomNode('th', lbl));
+      const cell = makeDomNode('td', lbl === '公文文號' ? '' : '');
+      if (lbl === '公文文號') {
+        const a = makeDomNode('a', '1150821796');
+        a.setAttribute('data-speed-id', 'docNumber');
+        cell.appendChild(a);
+      }
+      bTr.appendChild(cell);
+    });
+    const hTable = makeDomNode('table');
+    hTable.style.width = '1000px';
+    const thead30 = makeDomNode('thead');
+    thead30.appendChild(hTr);
+    hTable.appendChild(hCols);
+    hTable.appendChild(thead30);
+
+    const cTable = makeDomNode('table');
+    cTable.style.width = '1000px';
+    const tbody30 = makeDomNode('tbody');
+    tbody30.appendChild(bTr);
+    cTable.appendChild(cCols);
+    cTable.appendChild(tbody30);
+
+    const visibleGrid30 = {
+      id: 'AltActiveGrid',
+      className: 'k-grid',
+      getClientRects: () => [{ width: 1000, height: 300 }],
+      querySelector(sel) {
+        if (sel === '.k-grid-header-wrap table' || sel === '.k-grid-header table') return hTable;
+        if (sel === '.k-grid-content table') return cTable;
+        if (sel === 'a[data-speed-id="docNumber"]') return cTable.querySelector(sel);
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.gw-helper-col, .gw-helper-th, .gw-helper-td') {
+          return [...hTable.querySelectorAll(sel), ...cTable.querySelectorAll(sel)];
+        }
+        if (sel.includes('tbody tr')) return [bTr];
+        return [];
+      },
+    };
+    const hiddenOldGrid30 = {
+      id: 'ToDoGrid',
+      className: 'k-grid',
+      getClientRects: () => [],
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const modalPlanGrid30 = {
+      id: 'PlanWorkItemGrid',
+      className: 'k-grid',
+      getClientRects: () => [{ width: 500, height: 150 }],
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const archiveToolbarBtn30 = makeDomNode('a', '決行歸檔註記');
+    archiveToolbarBtn30.setAttribute('data-speed-id', 'DecisionArchiveNotes');
+    const doc30 = {
+      getElementById(id) { return id === 'ToDoGrid' ? hiddenOldGrid30 : null; },
+      querySelector(sel) {
+        if (sel === 'a[data-speed-id="DecisionArchiveNotes"]') return archiveToolbarBtn30;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '[data-role="grid"], .k-grid') return [hiddenOldGrid30, modalPlanGrid30, visibleGrid30];
+        return [];
+      },
+      createElement(tag) { return makeDomNode(tag); },
+    };
+    visibleGrid30.ownerDocument = doc30;
+
+    // 必須略過隱藏舊 #ToDoGrid 與彈窗 #PlanWorkItemGrid，挑中可見公文清單
+    assert.strictEqual(speed30.getToDoGridElement(doc30), visibleGrid30, '應優先挑選可見且含公文的 Kendo Grid');
+    const read30 = speed30.readToDoGridRows(doc30);
+    assert.strictEqual(read30.ok, true);
+    assert.strictEqual(read30.rows.length, 1);
+    assert.strictEqual(read30.rows[0].docNumber, '1150821796');
+
+    // 小幫手欄必須插在「速」（索引 3）之前，且四處（header col/th + content col/td）索引一致
+    const helperRes = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
+    assert.strictEqual(helperRes.ok, true);
+    assert.strictEqual(helperRes.insertIdx, 3, '快捷欄應插在「速」欄正前方（文與速之間）');
+    assert.strictEqual(helperRes.colWidth, 68, '僅有歸檔鈕時欄寬應精簡為 68px');
+    assert.strictEqual(hTr.children[3].textContent, '小幫手');
+    assert.strictEqual(hTr.children[4].textContent, '速');
+    assert.strictEqual(hCols.children[3].classList.contains('gw-helper-col'), true);
+    assert.strictEqual(cCols.children[3].classList.contains('gw-helper-col'), true);
+    assert.strictEqual(bTr.children[3].classList.contains('gw-helper-td'), true);
+    assert.strictEqual(hTable.style.width, '1068px', '表頭固定寬度應同步補上快捷欄寬');
+    assert.strictEqual(cTable.style.width, '1068px', '內容固定寬度應同步補上快捷欄寬');
+
+    // 重複呼叫必須冪等，不重複插入欄位或重複加寬
+    const helperRes2 = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
+    assert.strictEqual(helperRes2.insertIdx, 3);
+    assert.strictEqual(hTr.children.length, 7);
+    assert.strictEqual(bTr.children.length, 7);
+    assert.strictEqual(hTable.style.width, '1068px');
   }
 
   console.log('ALL docnet-core tests passed!');
