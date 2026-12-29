@@ -11,9 +11,14 @@
 ---
 
 ## 目前狀態
-已完成 GitHub 文件與 About 區塊翻新、清單「小幫手／歸檔」快捷欄移位至 `文` 與 `速／密` 之間、讀取清單多表防呆強化，以及全套 5 項 UI／UX 精簡收斂（按鈕並排、顏色語意統一、防手滑距離、文案去括號、函分頁低頻欄位折疊）。全套自動化單元測試（30 組核心測試＋批次＋側錄器）與 Playwright 本機 UI 實測皆已通過，正推送至 `origin/main`。
+已完成 `v2.5.0` 正式 GitHub Release 發布（含乾淨安裝包 `Gongwen-Autofill-v2.5.0.zip`、`點我安裝或更新.bat` 免權限安裝精靈、`CHANGELOG.md` 與 `README.md` 下載入口），以及先前之 GitHub 文件／About 翻新、清單「小幫手／歸檔」快捷欄移位、讀取清單防呆強化與 5 項 UI／UX 精簡收斂。全套單元測試、Playwright 本機 UI 實測、中文／空白路徑安裝精靈實測與版本一致性檢查皆已通過。
 
-## 本輪已完成（承接 `7bcb92d` → `fc6435d`）
+## 本輪已完成（承接 `4cac2e2`）
+1. **GitHub Release `v2.5.0` 打包與免管理員權限安裝精靈**
+   - 新增 `release/installer/點我安裝或更新.bat`（純 ASCII 薄啟動器）、`release/installer/install-helper.ps1`（UTF-8 BOM，相容 PS 5.1；原地複製／覆蓋至 `%LOCALAPPDATA%\Gongwen-Autofill-Extension\extension`、支援選 Edge／Chrome／兩者、自動複製路徑並開啟擴充管理頁）、`release/installer/安裝與更新說明.txt`。
+   - 新增 `release/build-github-release.ps1`（自動讀 `extension/manifest.json` 打包單一乾淨資料夾 `Gongwen-Autofill-v2.5.0.zip`，排除側錄器與測試檔）。
+   - 新增 `CHANGELOG.md`，並於 `README.md` 頂部補上 Releases 下載與安裝精靈流程。
+   - 建立 annotated tag `v2.5.0` 並發布 GitHub Release（附 `Gongwen-Autofill-v2.5.0.zip`）。
 1. **GitHub 內容與 About 區塊全面更新（`fc6435d`）**
    - 重寫 `README.md` 為白話導向並新增 3 張 GitHub 原生 Mermaid 流程圖（整體作業、一鍵智慧列印、批次作業防呆接力）。
    - 更新 `SECURITY.md`（修正版本號 `v2.5.0` 與實際網域 `https://edoc.tnpd.gov.tw/*`，補入 `🪲 複製LOG` 去識別化說明）、`recorder-extension/README.md` 與 `docs/V2.2-ROADMAP-AND-CAPTURE.md` 歸檔導引。
