@@ -192,9 +192,8 @@ async function run() {
     await el('#status.err').getByText(/整數/).waitFor();
     await el('#ext-days').fill('15');
     assert.equal(await el('#status').isVisible(), false);
-    await el('#ext-work-tpl').fill('測試');
     await el('.param-fold summary').click();
-    assert.match(await el('#plan-summary').innerText(), /15 天.*自訂工作事項/);
+    assert.match(await el('#plan-summary').innerText(), /15 天.*預定工作事項同申請原因/);
     await capture(el('#panel'), 'project');
     await el('[data-mode=batch]').click();
     await el('#btn-batch-load-sim').click();

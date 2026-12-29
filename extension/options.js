@@ -454,7 +454,6 @@
     $('ext-monitor').value = ext.monitorItemKeyword || '';
     $('ext-reason-code').value = ext.reasonCode || 'ReasonsZ';
     $('ext-days').value = String(ext.defaultDays != null ? ext.defaultDays : 0);
-    $('ext-work-tpl').value = ext.workItemTemplate || '{主旨}';
     $('ext-reasons').value = (ext.reasons || []).join('\n');
     const bp = draftConfig.batchPrefs || store.normalizeBatchPrefs(null);
     $('batch-exec-mode').value = bp.executionMode || 'semi-auto';
@@ -462,6 +461,13 @@
     $('batch-print-target').value = bp.defaultPrintTarget || '函稿';
     $('batch-auto-fill').checked = bp.autoFillDoc !== false;
     $('batch-confirm-print').checked = bp.confirmBeforeBatchPrint !== false;
+    $('batch-grid-helper').checked = bp.showGridHelperColumn !== false;
+    $('batch-archive-type').value = bp.archiveDecisionType || '';
+    $('batch-archive-store-note').value = bp.archiveStoreNote || '如擬';
+    $('batch-archive-unit').value = bp.archiveDecisionUnit || '';
+    $('batch-archive-user').value = bp.archiveDecisionUser || '';
+    $('batch-archive-qty').value = bp.archiveQuantity != null ? String(bp.archiveQuantity) : '1';
+    $('batch-archive-safe-kw').value = (bp.archiveSafeKeywords || []).join('\n');
     updateSamples();
     updateProfilePreview();
     renderTemplates();
@@ -489,7 +495,6 @@
         monitorItemKeyword: $('ext-monitor').value,
         reasonCode: $('ext-reason-code').value,
         defaultDays: Number($('ext-days').value),
-        workItemTemplate: $('ext-work-tpl').value,
         reasons: $('ext-reasons').value.split(/\r?\n/),
       },
       batchPrefs: {
@@ -499,6 +504,13 @@
         defaultPrintTarget: $('batch-print-target').value,
         autoFillDoc: $('batch-auto-fill').checked,
         confirmBeforeBatchPrint: $('batch-confirm-print').checked,
+        showGridHelperColumn: $('batch-grid-helper').checked,
+        archiveDecisionType: $('batch-archive-type').value,
+        archiveStoreNote: $('batch-archive-store-note').value,
+        archiveDecisionUnit: $('batch-archive-unit').value,
+        archiveDecisionUser: $('batch-archive-user').value,
+        archiveQuantity: $('batch-archive-qty').value.trim(),
+        archiveSafeKeywords: $('batch-archive-safe-kw').value.split(/[\r\n、，,]+/),
       },
     });
   }
@@ -533,7 +545,8 @@
   $('btn-guard-info').addEventListener('click', () => switchTab('profile'));
 
   // 靜態表單欄位變更偵測
-  ['prof-unit', 'prof-title', 'print-keyword', 'ext-monitor', 'ext-days', 'ext-work-tpl', 'ext-reasons'].forEach((id) => {
+  ['prof-unit', 'prof-title', 'print-keyword', 'ext-monitor', 'ext-days', 'ext-reasons',
+    'batch-archive-unit', 'batch-archive-user', 'batch-archive-qty', 'batch-archive-safe-kw'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('input', () => {
@@ -542,7 +555,8 @@
     });
   });
   ['print-duplex-mode', 'print-auto', 'ext-reason-code', 'panel-size', 'panel-width',
-    'batch-exec-mode', 'batch-on-error', 'batch-print-target', 'batch-auto-fill', 'batch-confirm-print'].forEach((id) => {
+    'batch-exec-mode', 'batch-on-error', 'batch-print-target', 'batch-auto-fill', 'batch-confirm-print',
+    'batch-grid-helper', 'batch-archive-type', 'batch-archive-store-note'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('change', () => { updateSamples(); markDirty(); });
   });
@@ -664,10 +678,14 @@
         panelPrefs: { 'panel-size': 'fontSize', 'panel-width': 'width' },
         profile: { 'prof-unit': 'unit', 'prof-title': 'title' },
         printPrefs: { 'print-keyword': 'printerKeyword', 'print-duplex-mode': 'duplexMode', 'print-auto': 'autoPrint' },
-        extensionPrefs: { 'ext-monitor': 'monitorItemKeyword', 'ext-days': 'defaultDays', 'ext-work-tpl': 'workItemTemplate',
+        extensionPrefs: { 'ext-monitor': 'monitorItemKeyword', 'ext-days': 'defaultDays',
           'ext-reasons': 'reasons', 'ext-reason-code': 'reasonCode' },
         batchPrefs: { 'batch-exec-mode': 'executionMode', 'batch-on-error': 'onError', 'batch-print-target': 'defaultPrintTarget',
-          'batch-auto-fill': 'autoFillDoc', 'batch-confirm-print': 'confirmBeforeBatchPrint' },
+          'batch-auto-fill': 'autoFillDoc', 'batch-confirm-print': 'confirmBeforeBatchPrint',
+          'batch-grid-helper': 'showGridHelperColumn', 'batch-archive-type': 'archiveDecisionType',
+          'batch-archive-store-note': 'archiveStoreNote', 'batch-archive-unit': 'archiveDecisionUnit',
+          'batch-archive-user': 'archiveDecisionUser', 'batch-archive-qty': 'archiveQuantity',
+          'batch-archive-safe-kw': 'archiveSafeKeywords' },
       };
       draftConfig[key] = defaults[key];
       for (const [id, field] of Object.entries(fields[key])) {

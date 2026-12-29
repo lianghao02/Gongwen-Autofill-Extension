@@ -1,5 +1,67 @@
 # HANDOFF
 
+## `v2.5.0` 機關實機驗收排雷完成（分支 `main`，已提交推送）
+
+- **Repository Full Name**：`lianghao02/Gongwen-Autofill-Extension`
+- **Branch**：`main`
+- **Skill Version**：`v1.0.0`
+- **Task Type**：FIX / IMPROVE
+- **本輪實機驗收修復重點**：
+  1. **清單頁大小寫與無結尾斜線網址掛載修復（`extension/manifest.json`、`odis.js`、`odis-main.js`、`edms.js`、`edms-main.js`）**：實機清單網址為 `https://edoc.tnpd.gov.tw/speed30`（小寫且無結尾 `/`），改為僅鎖定 `https://edoc.tnpd.gov.tw/*` 並於 4 支腳本內做不分大小寫路徑分流（`isSpeed30ListPath`／`isEdmsEditorPath`），同時強化 `isLoginLikePage()` 遇 `#ToDoGrid` 絕不隱藏。
+  2. **SPEED30 批次清單表格精簡與歸檔真批次化（`extension/odis.js`、`extension/odis-main.js`、`extension/batch-engine.js`、`extension/edition.js`、`extension/sign-templates.js`、`extension/options.html`、`extension/options.js`）**：
+     - 移除過長換行的「限辦日」欄，保留 `選｜文號｜主旨｜狀態` 單行不換行排版並放寬主旨寬度；批次面板精簡去噪（移除多餘連線提示條、`帶入清單已勾選`、`白名單快篩`、`模擬預演`、`略過本筆`，工具列僅留 `🔄 讀取清單`〔自動承接系統已勾選列〕與 `清除勾選／↺ 重設`，動作列僅留 `▶ 開始批次`〔待確認時切換 `✓ 完成並下一筆`〕、`⏸ 暫停`、`⏹ 結束批次`）。
+     - **補齊歸檔必填欄自動填入**：依實機側錄接通 `data-role="speeddropdownlist"` 之 `#DecisionDecisionUnitId`（決行單位）→ 非同步連動等待 `#DecisionUserId`（決行人員）與 `#Quantity`（數量，預設 `1` 頁解決系統預設 `0` 卡關）。
+     - **一鍵記憶與整批沿用**：歸檔面板與設定頁均支援設定與自動記憶決行單位／決行人員／數量，並提供 **`📌 抓目前視窗並記住`**；若第一筆原本未預填而於視窗內手動選好按確定，後續批次亦自動沿用。
+     - **半自動連貫（不自動送出）**：批次歸檔採半自動模式時，承辦人親自點擊紅框「確定」並經避坑 3 驗證成功後，自動開啟並填好下一筆（仍停在確定前，遇取消／驗證失敗／PIN 即停手）。
+  3. **側錄器浮動條支援跨 iframe 自由拖曳（`recorder-extension/content.js`）**：標題列 `⠿ 公文側錄中` 可拖曳避開左下角正／副本欄位，含跨框架遮罩、`localStorage` 記憶位置與「歸位」鍵。
+  4. **公文編輯頁面板與自動填入實機排雷（`extension/edms.js`、`extension/edms-main.js`）**：
+     - **發文字號自動抓取本案文號**：讀取 `EditorKeyInfo.DocNumber`（備援標題列 `文號:1150821797`），自動拆出年度 `115`＋保留前導零文號 `0821797`（單筆與批次皆生效；存範本不寫死自動帶入的案號，並附 `↙ 帶入本案文號`）。
+     - **發文日期自動帶入（預設當天）**：依側錄接通 `DocForm.htm` → `date.htm`＋內層 `calendarbean.htm`（`#selYear`／`#selMonth`／`#selDay` → `#elmOK`），於「函」分頁與「附件說明」並排顯示（留空預設今天，亦可手填或填 `-`/`略過`）。
+     - **正／副本受文者分離寫入**：偵測 `DocForm.htm` 獨立「正本：」「副本：」標籤分別開啟填寫，並修正 `findAccepterKindTab()` 優先命中內層可點控制項，避免副本誤寫入正本。
+     - **附件說明與內文主旨回歸修復**：`fillAttachment()` 改採 `waitFor` 並同時支援 `#elmTextarea` 與內嵌 `jdocs2/jdoc.htm`；`fillBody()` 移除 `g_sPara != null` 誤攔、修正 `w.xml2doc` 被 `TreeEditor` 遮蔽，並相容尾段為 `二、...`（`ORD` 屬性）的驗證，解決「主旨不見」退回剪貼簿問題。
+     - **面板狀態列收合與按鈕簡化**：底部長狀態收合為單行＋`詳情 ▾`；移除多餘「➕ 創簽稿・挑選樣板」，改為兩顆明確按鈕：`⚡ 寫入現有「函／簽」（覆蓋，無則新增）` 與 `➕ 新增一份「函／簽」並寫入（保留舊稿）`。
+     - **新增文稿防洗稿＋自動選取＋競態修復（本輪最後收尾，待實機複測）**：
+       - 修正 `DocTree`「公文資料(可點選新增)」非 hover 狀態搜尋，並設硬性護欄**有既有文稿時嚴禁點擊 `NewHdnProject()`**。
+       - 修正 `files_dlg_newfile.htm` `#elmTable` 帶列印用 `.hide` 類別與前置隱藏欄（`colIndex=2`）導致未自動選取「函／簽」的問題。
+       - 依除錯 LOG 查明 `prjdoclist_edit.htm` 在 `131ms` 剛開啟時 `#elmTable` 尚為 0 筆（`onload` 尚未載入原「簽」），已改為強制等 `readyState === 'complete'` 且原有列載入完成才按「新增一筆」（0 筆逾時直接中止絕不洗稿），新增後等資料列數確實增加再按確定，並自動點 `DocTree` 最後一筆新稿切進編輯頁。
+     - **預覽列印選單競態、防「函」誤印成「函稿」與編輯頁直接接力下一筆（`extension/edms-main.js`、`extension/edms.js`、`extension/odis.js`）**：
+       - 修正 `preparePrint()` 因靜態 `#ctlPageSelect` 提前通過 `waitFor`、導致尚未載入 `div.MenuVtxt` 就誤報「找不到文稿與格式選單」的競態；並於送印前若格式被 `preview.htm` 初始化拉回時自動補切一次複驗。
+       - 實作實機分流：**「簽」與「函稿（供核批）」**自動切妥文稿與格式後點一般「列印（`OnPrint()`）」；**「函（有受文者）」**切妥文稿「函」與格式「函」後改點**「特殊列印（`#ctlPrintExTR` / `UpdateDoc(OnPrintEx)` → `preview_printoption.htm`）」**，若格式複驗未過一律直接停在預覽視窗警告，絕不往下掉進一般列印印成函稿。
+       - 編輯頁批次進度條精簡為 3 鈕（`⚡ 執行本筆`、`✓ 下一筆`、`⏸ 暫停`）：點擊 **`✓ 下一筆`** 先安全持久化下一筆狀態，再透過同源 `window.opener` 直接觸發原清單頁開啟下一筆公文並自動接棒（無 opener／不在該頁時自動安全降級為暫停並提示切回清單頁；舊分頁防誤報文號不符）。
+     - **全線執行結束自動檢查（Post-Run Self-Check）與去識別化 `🪲 複製LOG`（`edms-main.js`、`edms.js`、`odis-main.js`、`odis.js`）**：
+       - 每次填文、列印、歸檔或專案管制執行結束後自動產出 `issues` 檢查清單與去識別化時間軸 `runLog`＋畫面狀態快照（嚴禁含公文文號、主旨、內文或人名）。
+       - 全部正常時保持介面乾淨不打擾；只要發生失敗、部分略過、內文退回剪貼簿、列印紅框停手，或歸檔必填欄（決行單位／人員／數量）未就定位，狀態列即自動列出異常項目並浮現 **`🪲 複製LOG`** 供一鍵複製排查。
+  5. **專案管制申請與預覽頁數複測排雷（`extension/odis-main.js`、`extension/odis.js`、`extension/options.html`、`extension/options.js`、`extension/edms-main.js`）**：
+     - **專案管制申請・預定工作事項修復**：排除表單中隱藏的 `PlanWorkDateTimeStart`／`PlanWorkDateTimeEnd` 誤判「欄位不齊」，支援目前彈窗優先尋找新增／儲存按鈕、空白列沿用防重複堆疊，以及 Kendo Grid `incell` 逐格填寫與 `dataItem` 補驗後自動點擊「儲存預定工作事項」；並將「申請原因」與「預定工作事項」合併為單一輸入框（面板與設定頁同步精簡）。
+     - **修正 `odis.js` `🪲 複製LOG` 覆蓋問題**：排除 `GW_SPEED30_INSPECT_LOG` 等唯讀查詢覆蓋前一次失敗動作的 `action`／`issues`，並補齊 `extModal` 結構快照與 `plan_*` 去識別化步驟紀錄。
+     - **預覽列印 2 頁誤判 1 頁單面修復**：升級 `detectPreviewPageCountDetail()` 為三來源交叉比對（工具列可見「共 N 頁」＋不限 ID 之「第 N 頁」下拉選單＋內嵌預覽框架頁尾與 `readyState`），拉長切換文稿／格式後頁數穩定等待至 `4.5s`、格式自動補切後重算頁數，並於進入 `printer.htm` 套用單／雙面前即時複驗最新頁數。
+- **本輪驗證狀態**：全部單元測試通過（`npm run check`、`test/docnet-core.js` 共 27 組回歸測試、`test/batch-engine.js`、`test/recorder-sanitizer.js`、`test/recorder-background.js`），已依使用者指示提交並推送至 `origin/main`。
+
+---
+
+## `v2.5.0` 實機接線完成（分支 `main`，未提交｜依據 `local-trace-v22.json` 266 筆實機側錄接通 `v2.2.1`～`v2.5.0`）
+
+- **Repository Full Name**：`lianghao02/Gongwen-Autofill-Extension`
+- **Branch**：`main`
+- **Commit SHA**：未提交（待機關測試環境實機驗證後再由使用者指示提交）
+- **Skill Version**：`v1.0.0`
+- **Task Type**：IMPROVE
+
+### 本輪完成重點（`v2.2.0` → `v2.5.0`）
+1. **`v2.2.1` 自動導航與創簽稿（`extension/edms-main.js`、`extension/edms.js`）**：
+   - 新增 `detectWorkspaceState()`（細分簽編輯／函編輯／預覽／來文／列印狀態與 `EditorKeyInfo.DocNumber`）與編輯頁頂部「📍 目前位置」狀態膠囊。
+   - 新增 `switchToDocKind()`：自動切回 `公文文稿編輯模式`，優先由 `DocTree.htm` 切換，次由 `prjdoclist_edit.htm` `#elmTable` 比對「簽／函（稿）」並以 `detectCurrentDocKind()` 二次驗證。
+   - 擴充 `openNewDocDialog()`：優先接通實機 `DocTree.htm` → `prjdoclist_edit.htm` → `#elmAddnew` → `files_dlg_newfile.htm`（僅簽／函兩類，紅框標示樣板列停手確認），保留 `files_dlg_newprj.htm` 備援；填完後一律紅框停在 `公文資料上傳`（不自動存檔或上傳）。
+2. **`v2.3.0` SPEED30 實機清單、單一／批次歸檔與專案管制申請（`extension/odis-main.js`、`odis.js`、`batch-engine.js`、`sign-templates.js`、`options.html`、`options.js`）**：
+   - 確認 `#ToDoGrid` 與彈窗皆位於頂層 `/SPEED30/`（免加 `all_frames: true`），實作 `readToDoGridRows()` 與最右側「小幫手」快捷欄（`grid.bind('dataBound')` + `tr[data-uid]`，避開 `.k-grouping-row` 與鎖定欄）。
+   - 單一／批次歸檔：勾選指定列 → 點 `a[data-speed-id="DecisionArchiveNotes"]` → 僅提供實機 2 種決行類別（`3=單發` 預設批示「發」、`6=單位檔案室(存查)` 預設批示「如擬」或切換「可」）→ 等分類號／案次號載入後**紅框停在 `a[data-speed-control="Confirmed"]` 前絕不自動送出**；按下一筆前執行 `verifyArchiveCompleted()`（避坑 3：檢查彈窗已無錯誤關閉＋`dataSource` 筆數減少或決行／結案狀態變更，查無狀態立即暫停）；新增去標點整句白名單 `evaluateArchiveOpinion()`，無意見或遇否定／條件字眼標黃且絕不自動勾選。
+   - 單一／批次專案管制申請：逐列點 `a[data-speed-id="applyDocToProjectControl"]` 複用 `fillExtensionModal()`，紅框停在 `#ApplyProjectControl` 前；清單一律預設不勾選，支援「帶入清單已勾選」。
+3. **`v2.4.0` 批次簽／函／簽＋函與 `v2.5.0` 批次列印與申請單 PDF（`extension/odis.js`、`extension/edms.js`、`extension/batch-engine.js`）**：
+   - 嚴格分離「批次填入公文」與「批次列印」，互不混雜。
+   - 採單筆具 User Activation 點擊 `a[data-speed-id="docNumber"]` 開啟單一 `/EIC` 分頁接力（避坑 1，防彈窗封鎖與 Session 衝突）；進 `/EIC` 後強制核對 `EditorKeyInfo.DocNumber` 不符即拒絕執行；由編輯頁按「✓ 本筆完成」後採 `pauseBeforeNext: true` 安全回到清單頁開啟下一筆。
+   - 批次列印（簽／函稿／函）預設 `confirmBeforeBatchPrint: true` 強制紅框停手；專案管制申請送出後自動跳轉 `/SPEED30/ReportViewer/PreviewReport/*` 時，自動顯示批次進度條並呼叫 `assistReportViewer()` 標示 PDF／列印（不自動送出）。
+4. **自動化驗證**：`npm test` 全數通過（含新增 `v2.2.1`～`v2.5.0` 單元測試）；`local-trace-v22.json` 維持未追蹤於 `.gitignore`。
+
 ## `v2.2.0` 交付版（分支 `main`，整合 `v2.1.2` `afde71c`＋批次作業共用架構）
 
 1. **已審查並整合 `v2.1.2`（`afde71c`）**：主擴充單筆 UI／UX 優化（案次號編輯、內文放大、設定頁搜尋／拖曳排序／變數預覽／字級寬度與單分類還原）＋側錄器 `v1.0.2`（預設僅匯出本次側錄、自動移除內部 `session` 鍵）。

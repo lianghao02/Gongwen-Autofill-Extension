@@ -6,6 +6,10 @@
  */
 (function () {
   'use strict';
+  const isTnpdHost = String((window.location && window.location.hostname) || '').toLowerCase() === 'edoc.tnpd.gov.tw';
+  const pathname = String((window.location && window.location.pathname) || '');
+  if (isTnpdHost && !/^\/speed30\/superdesk\/superdesk\/eic/i.test(pathname)) return;
+
   if (window.__gwDocnetUi) return;
   window.__gwDocnetUi = true;
 
@@ -178,6 +182,15 @@
       .btn-pri:hover:not(:disabled) { background: #175132; }
       .btn-pri:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
       .btn-pri:disabled { opacity: .6; cursor: wait; box-shadow: none; }
+      .btn-add {
+        width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 7px 10px;
+        background: #fef3c7; color: #78350f; font-weight: 800; font-size: 13px;
+        box-shadow: 0 2px 0 #1e293b; margin-bottom: 6px;
+        transition: transform .08s ease, box-shadow .08s ease;
+      }
+      .btn-add:hover:not(:disabled) { background: #fde68a; }
+      .btn-add:active:not(:disabled) { transform: translateY(1.5px); box-shadow: none; }
+      .btn-add:disabled { opacity: .6; cursor: wait; box-shadow: none; }
 
       .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
       .btn-sm {
@@ -185,7 +198,6 @@
         border-radius: 8px; padding: 5px 6px; font-size: 12px; font-weight: 700;
         box-shadow: 0 2px 0 #1e293b;
       }
-      [data-create] { width: 100%; margin-bottom: 6px; }
       .btn-sm:hover { background: #f3ecd9; }
       .btn-sm:active { transform: translateY(1.5px); box-shadow: none; }
 
@@ -214,12 +226,31 @@
       .print-toggle input { width: 15px; height: 15px; accent-color: #1f6640; cursor: pointer; }
 
       .status {
-        margin-top: 7px; padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+        margin-top: 7px; padding: 5px 8px; border-radius: 8px; font-size: 12px; font-weight: 700;
         background: #e6f3eb; border: 1.5px solid #1f6640; color: #14432a;
-        white-space: pre-wrap; display: none;
+        display: none;
       }
       .status.show { display: block; }
       .status.err { background: #fdeceb; border-color: #b3261e; color: #7f1d1d; }
+      .status-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+      .status-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .status.err .status-summary { white-space: normal; }
+      .status-toggle {
+        flex: none; border: 1px solid currentColor; background: rgba(255,255,255,.65);
+        color: inherit; border-radius: 6px; padding: 1px 7px; font-size: 11px; font-weight: 800;
+        cursor: pointer;
+      }
+      .status-detail {
+        margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(20, 67, 42, .3);
+        white-space: pre-wrap; max-height: 16vh; overflow: auto; font-weight: 600; line-height: 1.42;
+      }
+      .status.err .status-detail { border-top-color: rgba(127, 29, 29, .3); }
+      .docno-head-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+      .docno-sync-btn {
+        border: 1px solid #1e293b; background: #fffdf7; color: #1f6640;
+        border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 800; cursor: pointer;
+      }
+      .docno-sync-btn:hover { background: #e6f3eb; }
 
       .foot {
         margin-top: 7px; padding-top: 6px; border-top: 1.5px dashed #d8c8aa;
@@ -253,6 +284,16 @@
         border-radius: 6px; padding: 3px 7px; font-size: .88em; font-weight: 700;
       }
       .batch-bar-act button.pri { background: #1f6640; color: #fff; border-color: #1e293b; }
+      .loc-pill {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        margin-bottom: 7px; padding: 4px 8px; border-radius: 8px;
+        background: #efe6d2; border: 1px solid #d8c8aa; font-size: .88em; font-weight: 700; color: #334155;
+      }
+      .loc-pill.ok { background: #e6f3eb; border-color: #86efac; color: #14532d; }
+      .loc-pill button {
+        border: 1px solid #94a3b8; background: #fffdf7; color: #334155;
+        border-radius: 6px; padding: 1px 6px; font-size: .88em; font-weight: 700;
+      }
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
@@ -274,11 +315,17 @@
             <span id="batch-bar-title">📦 批次進行中</span>
             <span id="batch-bar-pct">0%</span>
           </div>
+          <div id="batch-bar-msg" style="font-size:.86em;line-height:1.35;"></div>
           <div class="batch-bar-act">
-            <button type="button" class="pri" id="btn-edms-batch-done">✓ 本筆完成</button>
-            <button type="button" id="btn-edms-batch-skip">⏭ 略過</button>
+            <button type="button" class="pri" id="btn-edms-batch-run">⚡ 執行本筆</button>
+            <button type="button" class="pri" id="btn-edms-batch-done">✓ 下一筆</button>
             <button type="button" id="btn-edms-batch-pause">⏸ 暫停</button>
           </div>
+        </div>
+
+        <div class="loc-pill" id="loc-pill" aria-live="polite">
+          <span id="loc-text">📍 目前位置：偵測中…</span>
+          <button type="button" id="btn-refresh-loc" title="重新偵測目前位置">↻ 更新</button>
         </div>
 
         <nav class="tabs" role="tablist" aria-label="功能導航">
@@ -309,8 +356,8 @@
               <textarea id="s-body" placeholder="輸入本件簽的內容；留空則不動原本內文"></textarea>
             </div>
           </div>
-          <button type="button" class="btn-sm" data-create="sign">創簽稿・搜尋樣板</button>
-          <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 一鍵寫入「簽」（不自動上傳）</button>
+          <button type="button" class="btn-pri" id="btn-fill-sign">⚡ 寫入現有「簽」（覆蓋，無則新增）</button>
+          <button type="button" class="btn-add" id="btn-new-fill-sign">➕ 新增一份「簽」並寫入（保留舊稿）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-sign">📋 複製簽內文</button>
             <button type="button" class="btn-sm" id="btn-clear-sign">🧹 清空欄位</button>
@@ -339,14 +386,21 @@
                 <label class="f">正本受文者（頓號隔）<input type="text" id="l-to" placeholder="例如：本局各分局"></label>
                 <label class="f">副本受文者<input type="text" id="l-cc" placeholder="選填"></label>
               </div>
-              <label class="f">附件說明<input type="text" id="l-att" placeholder="例如：如說明（留空略過）"></label>
+              <div class="row-2">
+                <label class="f">附件說明<input type="text" id="l-att" placeholder="例如：如說明（留空略過）"></label>
+                <label class="f">發文日期（留空預設今天）<input type="text" id="l-docDate" placeholder="預設今天（如 115/12/28）"></label>
+              </div>
               <details class="adv-box" id="docno">
                 <summary>發文字號（不自動取號）· <span id="docno-summary">選填</span></summary>
+                <div class="docno-head-row">
+                  <span style="font-size:11px;color:#475569;font-weight:700;">留空文號會自動抓取本案右上角文號</span>
+                  <button type="button" class="docno-sync-btn" id="btn-sync-docno" title="從本頁公文自動帶入年度與文號">↙ 帶入本案文號</button>
+                </div>
                 <label class="f">發文機關<input type="text" id="l-agency" placeholder="留空維持原值"></label>
                 <div class="row-4-docno">
                   <label class="f">發文字<input type="text" id="l-word" placeholder="選填"></label>
                   <label class="f">發文年度<input type="text" id="l-docYear" placeholder="${ROC_NOW}"></label>
-                  <label class="f">文號<input type="text" id="l-number" placeholder="選填"></label>
+                  <label class="f">文號<input type="text" id="l-number" placeholder="自動抓取"></label>
                   <label class="f">支號<input type="text" id="l-subNo" placeholder="選填"></label>
                 </div>
               </details>
@@ -357,8 +411,8 @@
               <textarea id="l-body" class="compact" placeholder="輸入本件函的內容；留空則不動原本內文"></textarea>
             </div>
           </div>
-          <button type="button" class="btn-sm" data-create="letter">創簽稿・搜尋樣板</button>
-          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 一鍵寫入「函」（不自動上傳）</button>
+          <button type="button" class="btn-pri" id="btn-fill-letter">⚡ 寫入現有「函」（覆蓋，無則新增）</button>
+          <button type="button" class="btn-add" id="btn-new-fill-letter">➕ 新增一份「函」並寫入（保留舊稿）</button>
           <div class="btn-row">
             <button type="button" class="btn-sm" id="btn-copy-letter">📋 複製函內文</button>
             <button type="button" class="btn-sm" id="btn-clear-letter">🧹 清空欄位</button>
@@ -381,11 +435,19 @@
           </div>
         </div>
 
-        <div class="status" id="status" role="status" aria-live="polite"></div>
+        <div class="status" id="status" role="status" aria-live="polite">
+          <div class="status-bar">
+            <span class="status-summary" id="status-summary"></span>
+            <button type="button" class="status-toggle" id="btn-status-debug" hidden title="複製去識別化步驟除錯 LOG（不含公文內容）">🪲 複製LOG</button>
+            <button type="button" class="status-toggle" id="btn-status-toggle" hidden aria-expanded="false">詳情 ▾</button>
+          </div>
+          <div class="status-detail" id="status-detail" hidden></div>
+        </div>
 
         <div class="foot">
           <details class="tools"><summary>進階工具</summary>
             <button type="button" class="icon-btn" id="btn-inspect">🔍 檢查畫面</button>
+            <button type="button" class="icon-btn" id="btn-copy-debug" title="複製最近一次執行的去識別化步驟除錯紀錄與畫面狀態（不含公文內容）">🪲 複製除錯LOG</button>
             <button type="button" class="icon-btn" id="btn-copy-trace" title="複製最近一次寫入的去識別化追蹤紀錄（不含公文內容）">📋 複製追蹤</button>
           </details>
           <span class="foot-guard">🔒 純本機・不自動上傳</span>
@@ -411,6 +473,71 @@
   const printInfo = $('#print-info');
   const chkAutoPrint = $('#chk-auto-print');
   const statusBox = $('#status');
+  const statusSummary = $('#status-summary');
+  const statusDetail = $('#status-detail');
+  const btnStatusToggle = $('#btn-status-toggle');
+  const btnStatusDebug = $('#btn-status-debug');
+  const btnSyncDocNo = $('#btn-sync-docno');
+  const locPill = $('#loc-pill');
+  const locText = $('#loc-text');
+  const btnRefreshLoc = $('#btn-refresh-loc');
+
+  let currentPageDocNumber = '';
+  let autoFilledDocNo = '';
+  let autoFilledDocYear = '';
+
+  function splitCaseDocNumber(raw) {
+    const digits = String(raw || '').replace(/\D+/g, '');
+    if (/^\d{10}$/.test(digits)) return { year: digits.slice(0, 3), number: digits.slice(3) };
+    if (/^\d{9}$/.test(digits)) return { year: digits.slice(0, 2), number: digits.slice(2) };
+    if (/^1\d{2}\d{5,8}$/.test(digits)) return { year: digits.slice(0, 3), number: digits.slice(3) };
+    return null;
+  }
+
+  function applyPageDocNumberToForm(rawDocNo, force = false) {
+    const parts = splitCaseDocNumber(rawDocNo);
+    if (!parts) return false;
+    let changed = false;
+    const curNum = letterFields.number.value.trim();
+    const curYear = letterFields.docYear.value.trim();
+    if (force || !curNum || curNum === autoFilledDocNo) {
+      letterFields.number.value = parts.number;
+      autoFilledDocNo = parts.number;
+      changed = true;
+    }
+    if (force || !curYear || curYear === autoFilledDocYear) {
+      letterFields.docYear.value = parts.year;
+      autoFilledDocYear = parts.year;
+      changed = true;
+    }
+    if (changed) updateDocNo();
+    return changed;
+  }
+
+  function updateLocationPill(info) {
+    if (!locPill || !locText) return;
+    const ws = info && info.workspaceState;
+    const label = (ws && ws.label) || (info && info.detectedKind ? `${info.detectedKind}編輯` : '未偵測到公文');
+    const pageDocNo = String((ws && ws.docNumber) || '').trim();
+    locText.textContent = pageDocNo ? `📍 ${label}｜${pageDocNo}` : `📍 目前位置：${label}`;
+    locPill.classList.toggle('ok', !!(ws && (ws.location === 'sign_edit' || ws.location === 'letter_edit')));
+    if (pageDocNo) {
+      currentPageDocNumber = pageDocNo;
+      applyPageDocNumberToForm(pageDocNo, false);
+    }
+  }
+
+  async function refreshWorkspaceLocation() {
+    try {
+      const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3500);
+      updateLocationPill(info);
+      return info;
+    } catch (e) {
+      if (locText) locText.textContent = '📍 目前位置：待頁面載入';
+      return null;
+    }
+  }
+  if (btnRefreshLoc) btnRefreshLoc.addEventListener('click', refreshWorkspaceLocation);
 
   const signFields = {
     year: $('#s-year'),
@@ -430,6 +557,7 @@
     to: $('#l-to'),
     cc: $('#l-cc'),
     att: $('#l-att'),
+    docDate: $('#l-docDate'),
     body: $('#l-body'),
     agency: $('#l-agency'),
     word: $('#l-word'),
@@ -451,13 +579,81 @@
     : null;
   if (!targetOrigin) return;
 
-  function setStatus(msg, isErr = false) {
-    statusBox.textContent = msg;
-    statusBox.scrollTop = 0;
-    statusBox.classList.toggle('wait', !isErr && /^(⏳|提示)/.test(msg));
-    statusBox.classList.toggle('err', !!isErr);
+  let lastRunDebug = { error: '', issues: [], runLog: [], snapshot: null };
+
+  function setStatus(msg, isErr = false, hasIssues = false) {
+    const full = String(msg || '').trim();
+    const lines = full.split('\n').map((s) => s.trim()).filter(Boolean);
+    const firstLine = lines[0] || full;
+    const isLong = lines.length > 1 || firstLine.length > 36;
+    let shortLine = firstLine;
+    if (!isErr && !hasIssues && isLong) {
+      if (firstLine.startsWith('✓ 已寫入')) {
+        shortLine = full.includes('剪貼簿')
+          ? '✓ 已寫入（內文已放剪貼簿，Ctrl+A→V）'
+          : '✓ 已寫入完成（紅框已標示公文資料上傳）';
+      } else if (firstLine.length > 36) {
+        shortLine = `${firstLine.slice(0, 34)}…`;
+      }
+    }
+    statusSummary.textContent = shortLine;
+    statusDetail.textContent = full;
+    const showExpandBtn = isLong;
+    btnStatusToggle.hidden = !showExpandBtn;
+    const showDebugBtn = Boolean((isErr || hasIssues) && lastRunDebug.runLog && lastRunDebug.runLog.length);
+    if (btnStatusDebug) btnStatusDebug.hidden = !showDebugBtn;
+    const autoOpen = Boolean((isErr || hasIssues) && isLong);
+    statusDetail.hidden = !autoOpen;
+    btnStatusToggle.textContent = autoOpen ? '收合 ▴' : '詳情 ▾';
+    btnStatusToggle.setAttribute('aria-expanded', String(autoOpen));
+    statusDetail.scrollTop = 0;
+    statusBox.classList.toggle('wait', !isErr && !hasIssues && /^(⏳|提示)/.test(full));
+    statusBox.classList.toggle('err', Boolean(isErr || hasIssues));
     statusBox.classList.add('show');
     if (panel.classList.contains('open')) statusBox.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function copyDebugLogToClipboard() {
+    let logData = lastRunDebug.runLog;
+    let snap = lastRunDebug.snapshot;
+    try {
+      const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 5000);
+      if (info) {
+        if ((!logData || !logData.length) && Array.isArray(info.lastRunLog)) logData = info.lastRunLog;
+        snap = info.docState || snap;
+      }
+    } catch (e) { /* ignore */ }
+    const report = {
+      ver: EXT_VER,
+      error: lastRunDebug.error || '',
+      issues: Array.isArray(lastRunDebug.issues) ? lastRunDebug.issues : [],
+      liveState: snap || null,
+      runLog: Array.isArray(logData) ? logData : [],
+    };
+    const text = `[GW_DEBUG_LOG ${EXT_VER}]\n${JSON.stringify(report, null, 2)}`;
+    const ok = await copyClipboardSafe(text);
+    setStatus(ok ? `🪲 已複製去識別化除錯 LOG（共 ${report.runLog.length} 步，不含公文內容），可直接貼給我查原因！` : '無法存取剪貼簿', !ok);
+  }
+  if (btnStatusDebug) btnStatusDebug.addEventListener('click', copyDebugLogToClipboard);
+  if ($('#btn-copy-debug')) $('#btn-copy-debug').addEventListener('click', copyDebugLogToClipboard);
+
+  btnStatusToggle.addEventListener('click', () => {
+    const opening = statusDetail.hidden;
+    statusDetail.hidden = !opening;
+    btnStatusToggle.textContent = opening ? '收合 ▴' : '詳情 ▾';
+    btnStatusToggle.setAttribute('aria-expanded', String(opening));
+  });
+
+  if (btnSyncDocNo) {
+    btnSyncDocNo.addEventListener('click', async () => {
+      const info = await refreshWorkspaceLocation();
+      const docNo = String((info && info.workspaceState && info.workspaceState.docNumber) || currentPageDocNumber || '').trim();
+      if (!docNo || !applyPageDocNumberToForm(docNo, true)) {
+        setStatus('⚠ 目前畫面尚未讀到公文文號，請確認公文已載入後再試。', true);
+        return;
+      }
+      setStatus(`✓ 已帶入本案文號：${letterFields.docYear.value} / ${letterFields.number.value}`, false);
+    });
   }
 
   function formatExtError(err) {
@@ -484,8 +680,10 @@
     const targets = [
       chkAutoPrint,
       $('#btn-fill-sign'),
+      $('#btn-new-fill-sign'),
       $('#btn-fill-letter'),
-      ...shadow.querySelectorAll('[data-print], [data-create]'),
+      $('#btn-new-fill-letter'),
+      ...shadow.querySelectorAll('[data-print]'),
     ];
     targets.forEach((btn) => { if (btn) btn.disabled = locked; });
   }
@@ -513,6 +711,14 @@
     if (!rec) return;
     pending.delete(ev.data.reqId);
     clearTimeout(rec.timer);
+    if (Array.isArray(ev.data.runLog) && ev.data.runLog.length) {
+      lastRunDebug = {
+        error: ev.data.ok ? '' : String(ev.data.error || '執行失敗'),
+        issues: Array.isArray(ev.data.data && ev.data.data.issues) ? ev.data.data.issues : [],
+        runLog: ev.data.runLog,
+        snapshot: (ev.data.data && ev.data.data.snapshot) || ev.data.snapshot || null,
+      };
+    }
     if (ev.data.ok) rec.resolve(ev.data.data);
     else rec.reject(new Error(ev.data.error || '執行失敗'));
   });
@@ -724,16 +930,27 @@
     letterFields.to.value = tpl.recipientsTo || '';
     letterFields.cc.value = tpl.recipientsCc || '';
     letterFields.att.value = store.renderTemplateText(tpl.attachmentDesc || '', cfg.profile);
+    letterFields.docDate.value = '';
     letterFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
     letterFields.agency.value = (tpl.docNo && tpl.docNo.agency) || '';
     letterFields.word.value = (tpl.docNo && tpl.docNo.word) || '';
     letterFields.docYear.value = (tpl.docNo && tpl.docNo.year) || '';
     letterFields.number.value = (tpl.docNo && tpl.docNo.number) || '';
     letterFields.subNo.value = (tpl.docNo && tpl.docNo.subNo) || '';
+    autoFilledDocNo = '';
+    autoFilledDocYear = '';
+    if (currentPageDocNumber) applyPageDocNumberToForm(currentPageDocNumber, false);
     updateDocNo();
     dirtyForm.letter = false;
     lastSelectedTplId.letter = tpl.id || '';
   }
+
+  letterFields.number.addEventListener('input', () => {
+    if (letterFields.number.value.trim() !== autoFilledDocNo) autoFilledDocNo = '';
+  });
+  letterFields.docYear.addEventListener('input', () => {
+    if (letterFields.docYear.value.trim() !== autoFilledDocYear) autoFilledDocYear = '';
+  });
 
   Object.values(signFields).forEach((el) => {
     el.addEventListener('input', () => { dirtyForm.sign = true; });
@@ -803,16 +1020,18 @@
     fab.setAttribute('aria-expanded', String(open));
     if (open) {
       applySavedPos();
-      // 僅於首次展開時自動偵測目前文稿並切分頁，後續保留使用者自行切換的分頁
-      if (!hasAutoDetected) {
-        hasAutoDetected = true;
-        try {
-          const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3000);
-          if (userSelectedTab) return;
-          if (info && info.detectedKind === '簽') switchTab('sign');
-          else if (info && info.detectedKind === '函') switchTab('letter');
-        } catch (e) { /* ignore */ }
-      }
+      // 首次展開自動偵測目前文稿並切換分頁，後續每次展開更新位置膠囊但不強搶分頁
+      try {
+        const info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 3000);
+        updateLocationPill(info);
+        if (!hasAutoDetected) {
+          hasAutoDetected = true;
+          if (!userSelectedTab) {
+            if (info && info.detectedKind === '簽') switchTab('sign');
+            else if (info && info.detectedKind === '函') switchTab('letter');
+          }
+        }
+      } catch (e) { /* ignore */ }
     }
   });
 
@@ -915,7 +1134,7 @@
             agency: letterFields.agency.value.trim(),
             word: letterFields.word.value.trim(),
             year: letterFields.docYear.value.trim(),
-            number: letterFields.number.value.trim(),
+            number: letterFields.number.value.trim() === autoFilledDocNo ? '' : letterFields.number.value.trim(),
             subNo: letterFields.subNo.value.trim(),
           },
           body: letterFields.body.value,
@@ -975,37 +1194,28 @@
     setStatus(ok ? '📋 已複製函內文（Ctrl+A 後 Ctrl+V 貼上）' : '無法存取剪貼簿', !ok);
   });
 
-  shadow.querySelectorAll('[data-create]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (actionBusy) return;
-      const sign = btn.dataset.create === 'sign';
-      const selected = sign ? signTplSel.value : letterTplSel.value;
-      const tpl = store.getConfig().templates.find((item) => item.id === selected);
-      const keyword = tpl?.newDocKeyword || tpl?.docKind || (sign ? '簽' : '函');
-      setActionLock(true);
-      try {
-        const res = await callMain('GW_DOCNET_REQ_FILL_FIELD', {
-          field: 'newDoc', job: { docKind: keyword },
-        }, 8000);
-        setStatus(res.summary, false);
-      } catch (err) {
-        setStatus(`✗ ${formatExtError(err)}`, true);
-      } finally {
-        setActionLock(false);
-      }
-    });
-  });
-
   let lastTraceList = [];
 
   async function executeFill(job) {
     if (actionBusy) return;
     setActionLock(true);
-    setStatus(`⏳ 正在寫入「${job.docKind === '簽' ? '簽' : '函'}」…`);
+    setStatus(`⏳ 正在定位並寫入「${job.docKind === '簽' ? '簽' : '函'}」…`);
     try {
-      const res = await callMain('GW_DOCNET_REQ_FILL_ALL', job, 45000);
+      const res = await callMain('GW_DOCNET_REQ_FILL_ALL', { autoNavigate: true, autoCreateOnMissing: true, ...job }, 45000);
+      if (res && res.openedNewDoc) {
+        setStatus(`📌 ${res.summary || '本案尚無此文稿，已開啟挑選樣板視窗，請親自挑選並確定後再按一次寫入。'}`, false);
+        return res;
+      }
       if (Array.isArray(res.trace)) lastTraceList = res.trace;
-      let msg = `✓ 已寫入：${(res.done || []).join('、') || '無'}`;
+      const issues = Array.isArray(res.issues) ? res.issues : [];
+      lastRunDebug.issues = issues;
+      if (res.snapshot) lastRunDebug.snapshot = res.snapshot;
+      let msg = issues.length
+        ? `⚠ 寫入完成但自動檢查發現 ${issues.length} 項異常（已寫入：${(res.done || []).join('、') || '無'}）`
+        : `✓ 已寫入：${(res.done || []).join('、') || '無'}`;
+      if (issues.length) {
+        msg += `\n🔎 異常項目：${issues.map((x) => `${x.field}（${x.reason}）`).join('；')}`;
+      }
       if (res.skipped && res.skipped.length) {
         msg += `\nℹ️ 略過：${res.skipped.join('、')}`;
       }
@@ -1013,20 +1223,26 @@
         const copied = await copyClipboardSafe(res.clipboardFallbackText);
         msg += copied ? '\n📋 內文已放進剪貼簿，請於編輯區 Ctrl+A 後 Ctrl+V。' : '';
       }
-      msg += '\n🔒 請核對草稿後再親自按「公文資料上傳」。';
-      setStatus(msg, false);
+      msg += '\n🔒 已紅框標示「公文資料上傳」，請核對無誤後親自點擊。';
+      setStatus(msg, false, issues.length > 0);
+      return res;
     } catch (err) {
       setStatus(`✗ ${formatExtError(err)}`, true);
+      return null;
     } finally {
       setActionLock(false);
+      refreshWorkspaceLocation();
     }
   }
 
-  $('#btn-fill-sign').addEventListener('click', () => {
+  function runSignFill(forceCreateNew = false) {
     if (!confirmCase('sign', signFields)) return;
     const cfg = store.getConfig();
+    const curTpl = getSignTemplates().find((t) => t.id === signTplSel.value);
     const job = {
       docKind: '簽',
+      forceCreateNew,
+      newDocKeyword: (curTpl && curTpl.newDocKeyword) || '',
       fileYear: signFields.year.value.trim(),
       fileClass: signFields.cls.value.trim(),
       caseNo: signFields.caseNo.value.trim(),
@@ -1035,15 +1251,20 @@
       body: store.renderTemplateText(signFields.body.value, cfg.profile),
     };
     const hasAny = job.fileYear || job.fileClass || job.caseNo || job.keepYears || job.level || job.body.trim();
-    if (!hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
+    if (!forceCreateNew && !hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
     executeFill(job);
-  });
+  }
+  $('#btn-fill-sign').addEventListener('click', () => runSignFill(false));
+  $('#btn-new-fill-sign').addEventListener('click', () => runSignFill(true));
 
-  $('#btn-fill-letter').addEventListener('click', () => {
+  function runLetterFill(forceCreateNew = false) {
     if (!confirmCase('letter', letterFields)) return;
     const cfg = store.getConfig();
+    const curTpl = getLetterTemplates().find((t) => t.id === letterTplSel.value);
     const job = {
       docKind: '函',
+      forceCreateNew,
+      newDocKeyword: (curTpl && curTpl.newDocKeyword) || '',
       fileYear: letterFields.year.value.trim(),
       fileClass: letterFields.cls.value.trim(),
       caseNo: letterFields.caseNo.value.trim(),
@@ -1053,6 +1274,7 @@
       recipientsTo: letterFields.to.value.trim(),
       recipientsCc: letterFields.cc.value.trim(),
       attachmentDesc: store.renderTemplateText(letterFields.att.value.trim(), cfg.profile),
+      docDate: letterFields.docDate.value.trim(),
       docNo: {
         agency: letterFields.agency.value.trim(),
         word: letterFields.word.value.trim(),
@@ -1065,9 +1287,11 @@
     const hasDocNo = Object.values(job.docNo).some(Boolean);
     const hasAny = job.fileYear || job.fileClass || job.caseNo || job.keepYears || job.delegation || job.level
       || job.recipientsTo || job.recipientsCc || job.attachmentDesc || hasDocNo || job.body.trim();
-    if (!hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
+    if (!forceCreateNew && !hasAny) { setStatus('請先選擇範本或填寫至少一個欄位再寫入。', true); return; }
     executeFill(job);
-  });
+  }
+  $('#btn-fill-letter').addEventListener('click', () => runLetterFill(false));
+  $('#btn-new-fill-letter').addEventListener('click', () => runLetterFill(true));
 
   if (chkAutoPrint) {
     chkAutoPrint.addEventListener('change', async () => {
@@ -1103,14 +1327,16 @@
       setStatus(isAuto ? `⏳ 正在套用「${targetKind}」列印格式並準備送印…` : `⏳ 準備列印「${targetKind}」…`);
       try {
         const res = await callMain('GW_DOCNET_REQ_PRINT', { targetKind, printPrefs: cfg.printPrefs }, 35000);
+        const printIssues = Array.isArray(res && res.issues) ? res.issues : [];
+        lastRunDebug.issues = printIssues;
         if (res && res.autoClickedOk) {
           setStatus(`✓ 已自動送印：${res.summary}`, false);
         } else if (res?.forcedStopReason) {
-          setStatus(`⚠ 請核對列印狀態\n${res.forcedStopReason}`, true);
+          setStatus(`⚠ 請核對列印狀態\n${res.forcedStopReason}`, true, true);
         } else if (res?.pausedAtConfirm) {
-          setStatus(`提示 · 等待手動操作\n${res.summary}\n請核對紅框標示後再送印。`);
+          setStatus(`提示 · 等待手動操作\n${res.summary}\n請核對紅框標示後再送印。`, false, printIssues.length > 0);
         } else {
-          setStatus('無法確認送印結果，請先檢查列印佇列。', true);
+          setStatus('無法確認送印結果，請先檢查列印佇列。', true, true);
         }
       } catch (err) {
         setStatus(`✗ ${formatExtError(err)}`, true);
@@ -1164,30 +1390,173 @@
     }
   });
 
-  // ---------- 跨分頁批次進度條（有進行中佇列時才顯示，不干擾日常單筆作業） ----------
+  // ---------- 跨分頁批次進度條與 v2.4.0／v2.5.0 實機接力（嚴格強制文號核對，填入與列印完全分離） ----------
   const batchApi = globalThis.GW_BATCH;
   const batchBar = $('#batch-bar');
   const batchBarTitle = $('#batch-bar-title');
   const batchBarPct = $('#batch-bar-pct');
+  const batchBarMsg = $('#batch-bar-msg');
+  const btnEdmsBatchRun = $('#btn-edms-batch-run');
   const btnEdmsBatchDone = $('#btn-edms-batch-done');
-  const btnEdmsBatchSkip = $('#btn-edms-batch-skip');
   const btnEdmsBatchPause = $('#btn-edms-batch-pause');
+
+  function buildJobFromTemplate(tpl, cfg) {
+    if (!tpl) return null;
+    if (tpl.docKind === '簽') {
+      return {
+        docKind: '簽',
+        newDocKeyword: tpl.newDocKeyword || '',
+        autoNavigate: true,
+        autoCreateOnMissing: true,
+        fileYear: tpl.fileYear || '',
+        fileClass: tpl.fileClass || '',
+        caseNo: tpl.caseNo || '',
+        keepYears: tpl.keepYears || '',
+        level: tpl.level || '',
+        body: store.renderTemplateText(tpl.body || '', cfg.profile),
+      };
+    }
+    return {
+      docKind: '函',
+      newDocKeyword: tpl.newDocKeyword || '',
+      autoNavigate: true,
+      autoCreateOnMissing: true,
+      fileYear: tpl.fileYear || '',
+      fileClass: tpl.fileClass || '',
+      caseNo: tpl.caseNo || '',
+      keepYears: tpl.keepYears || '',
+      delegation: tpl.delegation || '',
+      level: tpl.level || '',
+      recipientsTo: tpl.recipientsTo || '',
+      recipientsCc: tpl.recipientsCc || '',
+      attachmentDesc: store.renderTemplateText(tpl.attachmentDesc || '', cfg.profile),
+      docNo: { ...(tpl.docNo || {}) },
+      body: store.renderTemplateText(tpl.body || '', cfg.profile),
+    };
+  }
 
   let refreshBatchBar = async () => {};
   if (batchApi && batchBar) {
     const queueStore = batchApi.createQueueStore();
     let curSession = null;
+    let batchExecBusy = false;
+    let lastHandedOffDocNo = '';
 
-    const makeRunner = (mode) => batchApi.createRunner({
+    const makeRunner = (mode, customAdapter = null) => batchApi.createRunner({
       store: queueStore,
-      adapter: mode === 'simulation'
+      adapter: customAdapter || (mode === 'simulation'
         ? batchApi.createSimulationAdapter()
-        : batchApi.createPendingLiveAdapter(),
+        : batchApi.createPendingLiveAdapter()),
       onChange(sess) {
         curSession = sess;
         renderBatchBar(sess);
       },
     });
+
+    async function runLiveEdmsBatchItem(sess, isAuto = false) {
+      if (!sess || sess.mode !== 'live' || batchExecBusy || actionBusy) return;
+      if (!['sign', 'letter', 'sign_letter', 'print'].includes(sess.type)) return;
+      const curItem = sess.currentIndex >= 0 ? sess.items[sess.currentIndex] : null;
+      if (!curItem || sess.status === batchApi.SESSION_STATUS.PAUSED) return;
+
+      const onceKey = `gwBatchRan:${sess.id}:${curItem.docNumber}`;
+      if (isAuto) {
+        try { if (sessionStorage.getItem(onceKey) === '1') return; } catch (e) { /* ignore */ }
+      }
+
+      batchExecBusy = true;
+      setActionLock(true);
+      try {
+        let info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 6000);
+        if (isAuto) {
+          const deadline = Date.now() + 8000;
+          while (Date.now() < deadline) {
+            const ws = info && info.workspaceState;
+            const readyDocNo = String((ws && ws.docNumber) || '').trim();
+            if (readyDocNo && (ws.hasDocForm || ws.docKind || info.hasJdoc)) break;
+            await new Promise((r) => setTimeout(r, 500));
+            info = await callMain('GW_DOCNET_REQ_INSPECT', {}, 6000);
+          }
+        }
+        updateLocationPill(info);
+        const pageDocNo = String((info && info.workspaceState && info.workspaceState.docNumber) || '').trim();
+        if (!pageDocNo || pageDocNo !== curItem.docNumber) {
+          // 若剛由本分頁交棒開出下一筆新分頁，本舊分頁不要誤報紅色文號不符
+          if (isAuto && lastHandedOffDocNo && pageDocNo === lastHandedOffDocNo) {
+            if (batchBarMsg) batchBarMsg.textContent = `✓ 已交棒至下一筆（${curItem.docNumber}），此舊分頁可關閉。`;
+            return;
+          }
+          const errTxt = `⚠ 文號核對不符（本頁：${pageDocNo || '未讀到'}｜佇列目標：${curItem.docNumber}），已拒絕自動執行避免寫錯或誤印！`;
+          if (batchBarMsg) batchBarMsg.textContent = errTxt;
+          setStatus(errTxt, true);
+          return;
+        }
+
+        try { sessionStorage.setItem(onceKey, '1'); } catch (e) { /* ignore */ }
+        const cfg = store.getConfig();
+
+        // v2.5.0：批次列印（純列印、不改動公文內容，預設每筆紅框停在確定前）
+        if (sess.type === 'print') {
+          const targetKind = (sess.options && sess.options.printTarget) || '函稿';
+          if (targetKind === '申請單') {
+            setStatus('📌 本批次目標為「專案管制申請單」，請於 SPEED30 報表頁執行。', false);
+            return;
+          }
+          const confirmFirst = sess.prefs ? sess.prefs.confirmBeforeBatchPrint !== false : true;
+          const effPrintPrefs = {
+            ...(cfg.printPrefs || {}),
+            autoPrint: confirmFirst ? false : (cfg.printPrefs && cfg.printPrefs.autoPrint !== false),
+          };
+          setStatus(`⏳ [批次列印] 文號 ${pageDocNo} 核對相符，正在準備「${targetKind}」…`, false);
+          const res = await callMain('GW_DOCNET_REQ_PRINT', { targetKind, printPrefs: effPrintPrefs }, 35000);
+          if (res && res.autoClickedOk) {
+            setStatus(`✓ [批次列印] ${pageDocNo} 已自動送印：${res.summary}。確認後請按「✓ 本筆完成」。`, false);
+          } else if (res && res.forcedStopReason) {
+            setStatus(`⚠ [批次列印] ${pageDocNo} 請核對：${res.forcedStopReason}`, true, true);
+          } else {
+            const pIssues = Array.isArray(res && res.issues) ? res.issues : [];
+            setStatus(`🔒 [批次列印] ${pageDocNo} 已備妥「${targetKind}」（${(res && res.summary) || ''}），請核對紅框後親自送印，再按「✓ 本筆完成」。`, false, pIssues.length > 0);
+          }
+          return;
+        }
+
+        // v2.4.0：批次簽／批次函／批次簽＋函（只填入不自動上傳、不自動列印）
+        const steps = [];
+        if (sess.type === 'sign' || sess.type === 'sign_letter') {
+          const tpl = (cfg.templates || []).find((t) => t.id === (sess.options && sess.options.signTemplateId));
+          if (!tpl) throw new Error('找不到批次設定的「簽」範本。');
+          steps.push({ label: '簽', job: buildJobFromTemplate(tpl, cfg) });
+        }
+        if (sess.type === 'letter' || sess.type === 'sign_letter') {
+          const tpl = (cfg.templates || []).find((t) => t.id === (sess.options && sess.options.letterTemplateId));
+          if (!tpl) throw new Error('找不到批次設定的「函」範本。');
+          steps.push({ label: '函', job: buildJobFromTemplate(tpl, cfg) });
+        }
+
+        const summaries = [];
+        for (const st of steps) {
+          setStatus(`⏳ [批次填入] 文號 ${pageDocNo} 核對相符，正在切換並填入「${st.label}」…`, false);
+          const res = await callMain('GW_DOCNET_REQ_FILL_ALL', st.job, 45000);
+          if (res && res.openedNewDoc) {
+            setStatus(`📌 [${st.label}] ${res.summary || '本案尚無此文稿，請挑選樣板並確定後，再點「⚡ 執行本筆」續填。'}`, false);
+            try { sessionStorage.removeItem(onceKey); } catch (e) { /* ignore */ }
+            return;
+          }
+          summaries.push(`${st.label}（${((res && res.done) || []).join('、') || '完成'}）`);
+        }
+        setStatus(`✓ [批次填入] 文號 ${pageDocNo} 已完成：${summaries.join(' ＋ ')}\n🔒 請核對內容並親自按紅框「公文資料上傳」，完成後點「✓ 本筆完成」再回清單開下一筆。`, false);
+      } catch (err) {
+        const msg = formatExtError(err);
+        if (/PIN|憑證|HiPKI|密碼/.test(msg)) {
+          await makeRunner(sess.mode).stop(msg);
+        }
+        setStatus(`✗ ${msg}`, true);
+      } finally {
+        batchExecBusy = false;
+        setActionLock(false);
+        refreshWorkspaceLocation();
+      }
+    }
 
     function renderBatchBar(sess) {
       if (!sess || !batchApi.isSessionActive(sess)) {
@@ -1201,32 +1570,107 @@
       const modeTag = sess.mode === 'simulation' ? '模擬・' : '';
       batchBarTitle.textContent = `📦 ${modeTag}${spec.shortLabel}（${stats.processed + (curItem ? 1 : 0)}/${stats.total}${curNo}）`;
       batchBarPct.textContent = `${stats.percent}%`;
+      if (batchBarMsg) {
+        batchBarMsg.textContent = sess.type === 'print'
+          ? `目標格式：${(sess.options && sess.options.printTarget) || '函稿'}（純列印，不改公文內容）`
+          : '核對文號後自動填入，完成請核對再按「✓ 本筆完成」';
+      }
       const isPaused = sess.status === batchApi.SESSION_STATUS.PAUSED;
+      const canRunLive = sess.mode === 'live' && ['sign', 'letter', 'sign_letter', 'print'].includes(sess.type);
+      const hasNextPending = sess.currentIndex >= 0
+        && batchApi.findNextPendingIndex(sess, sess.currentIndex + 1) >= 0;
+      btnEdmsBatchRun.hidden = !canRunLive;
+      btnEdmsBatchRun.disabled = !curItem || isPaused || batchExecBusy;
       btnEdmsBatchPause.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
-      btnEdmsBatchDone.disabled = !curItem || isPaused;
+      btnEdmsBatchDone.textContent = hasNextPending ? '✓ 下一筆' : '✓ 完成最後一筆';
+      btnEdmsBatchDone.disabled = !curItem || isPaused || batchExecBusy;
       batchBar.classList.add('show');
     }
 
     refreshBatchBar = async () => {
       curSession = await queueStore.load();
       renderBatchBar(curSession);
+      if (curSession && curSession.mode === 'live' && curSession.status === batchApi.SESSION_STATUS.WAITING_USER) {
+        const shouldAuto = curSession.type === 'print'
+          ? true
+          : !(curSession.prefs && curSession.prefs.autoFillDoc === false);
+        if (shouldAuto && ['sign', 'letter', 'sign_letter', 'print'].includes(curSession.type)) {
+          if (!panel.classList.contains('open')) fab.click();
+          setTimeout(() => runLiveEdmsBatchItem(curSession, true), 900);
+        }
+      }
     };
 
-    btnEdmsBatchDone.addEventListener('click', async () => {
-      if (!curSession) return;
-      try {
-        const res = await makeRunner(curSession.mode).confirmCurrentAndNext();
-        setStatus(res.lastMessage || '已標記本筆完成。', false);
-      } catch (err) {
-        setStatus(`✗ ${formatExtError(err)}`, true);
-      }
+    btnEdmsBatchRun.addEventListener('click', () => {
+      if (curSession) runLiveEdmsBatchItem(curSession, false);
     });
 
-    btnEdmsBatchSkip.addEventListener('click', async () => {
-      if (!curSession) return;
+    btnEdmsBatchDone.addEventListener('click', async () => {
+      if (!curSession || batchExecBusy) return;
       try {
-        const res = await makeRunner(curSession.mode).skipCurrent('使用者於編輯頁略過');
-        setStatus(res.lastMessage || '已略過本筆。', false);
+        const curItem = curSession.currentIndex >= 0 ? curSession.items[curSession.currentIndex] : null;
+        const nextIdx = curSession.currentIndex >= 0
+          ? batchApi.findNextPendingIndex(curSession, curSession.currentIndex + 1)
+          : -1;
+        const nextItem = nextIdx >= 0 ? curSession.items[nextIdx] : null;
+
+        // 若為最後一筆、模擬模式、逐筆確認模式，或目標為申請單報表頁：照原本安全流程完成／暫停
+        const canDirectRelay = curSession.mode === 'live'
+          && Boolean(nextItem)
+          && !(curSession.prefs && curSession.prefs.executionMode === 'step')
+          && !(curSession.type === 'print' && curSession.options && curSession.options.printTarget === '申請單');
+
+        if (!canDirectRelay) {
+          const res = await makeRunner(curSession.mode).confirmCurrentAndNext({
+            pauseBeforeNext: curSession.mode === 'live',
+            message: '已於編輯頁完成並人工確認',
+          });
+          setStatus(res.lastMessage || '已標記本筆完成，請切回 SPEED30 清單頁開啟下一筆。', false);
+          return;
+        }
+
+        // 先將佇列安全持久化為「下一筆待處理（WAITING_USER）」，避免若公文系統重用同分頁立即跳轉導致寫入中斷
+        if (curItem && curItem.docNumber) lastHandedOffDocNo = curItem.docNumber;
+        const handoffAdapter = {
+          isLiveReady: true,
+          async checkPinGuard() { return ''; },
+          async verifyDocNumber(item) { return { ok: true, actualDocNumber: item.docNumber }; },
+          async processItem(item) {
+            return {
+              outcome: 'waiting_user',
+              message: `正在透過清單頁開啟下一筆文號 ${item.docNumber}，載入後將自動核對並執行。`,
+            };
+          },
+        };
+        const advanced = await makeRunner('live', handoffAdapter).confirmCurrentAndNext({
+          pauseBeforeNext: false,
+          message: '已於編輯頁完成並交棒下一筆',
+        });
+
+        // 緊接著在同一次使用者點擊手勢內，透過同源 window.opener 觸發清單頁開啟下一筆公文
+        const openRes = await callMain('GW_DOCNET_REQ_OPEN_NEXT_DOC', { docNumber: nextItem.docNumber }, 8000);
+        if (openRes && openRes.ok) {
+          setStatus(`✓ 已開啟下一筆（${nextItem.docNumber}），新頁面載入後將自動接續執行。`, false);
+          return;
+        }
+        if (openRes && openRes.pinGuard) {
+          await makeRunner('live').stop(openRes.error || '偵測到憑證 PIN 視窗，已停止整批。');
+          setStatus(`⚠ ${openRes.error || '偵測到憑證 PIN 視窗，已停止整批。'}`, true, true);
+          return;
+        }
+
+        // 安全降級：若 opener 已關閉或下一筆不在清單當前頁，將下一筆退回 PENDING＋PAUSED 供切回清單按「▶ 繼續」
+        const latest = await queueStore.load();
+        if (latest && latest.id === advanced.id && latest.items[nextIdx]) {
+          latest.items[nextIdx].state = batchApi.ITEM_STATE.PENDING;
+          latest.items[nextIdx].message = (openRes && openRes.reason) || '請切回清單頁按「▶ 繼續」開啟下一筆';
+          latest.status = batchApi.SESSION_STATUS.PAUSED;
+          latest.currentIndex = nextIdx;
+          latest.lastMessage = `文號 ${curItem ? curItem.docNumber : ''} 已完成；${(openRes && openRes.reason) || '請切回 SPEED30 清單頁按「▶ 繼續」開啟下一筆。'}`;
+          curSession = await queueStore.save(latest);
+          renderBatchBar(curSession);
+        }
+        setStatus(`📌 ${(openRes && openRes.reason) || '無法直接從編輯頁開啟下一筆，請切回 SPEED30 清單頁按「▶ 繼續」。'}`, false);
       } catch (err) {
         setStatus(`✗ ${formatExtError(err)}`, true);
       }

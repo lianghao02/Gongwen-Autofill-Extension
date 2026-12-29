@@ -253,6 +253,91 @@ async function run() {
     assert.match(res.lastMessage, /local-trace-v22\.json/);
   }
 
+  // 7. v2.3.0 歸檔批示去標點整句白名單與危險詞攔截＋預設批示文字對應
+  {
+    assert.strictEqual(batch.evaluateArchiveOpinion('如擬。').safe, true);
+    assert.strictEqual(batch.evaluateArchiveOpinion('可！').safe, true);
+    assert.strictEqual(batch.evaluateArchiveOpinion('發').safe, true);
+    assert.strictEqual(batch.evaluateArchiveOpinion('').status, 'unknown');
+    assert.strictEqual(batch.evaluateArchiveOpinion('').safe, false);
+    const danger1 = batch.evaluateArchiveOpinion('不同意，退回重擬');
+    assert.strictEqual(danger1.status, 'warning');
+    assert.strictEqual(danger1.safe, false);
+    const danger2 = batch.evaluateArchiveOpinion('如擬，但請先補正附件說明');
+    assert.strictEqual(danger2.status, 'warning');
+    assert.strictEqual(danger2.safe, false);
+    assert.strictEqual(batch.resolveArchiveNote('3'), '發');
+    assert.strictEqual(batch.resolveArchiveNote('6'), '如擬');
+    assert.strictEqual(batch.resolveArchiveNote('6', '', { archiveStoreNote: '可' }), '可');
+
+    // batchPrefs 歸檔偏好檢核：禁止非法的決行代碼（如 5 取消決行）並維持鎖定護欄，同時檢核決行單位／人員／數量
+    const normArch = store.normalizeBatchPrefs({
+      archiveDecisionType: '5',
+      archiveStoreNote: '可',
+      archiveDecisionUnit: '偵查隊',
+      archiveDecisionUser: '王隊長',
+      archiveQuantity: '2',
+      autoSubmitArchive: true,
+    });
+    assert.strictEqual(normArch.archiveDecisionType, '');
+    assert.strictEqual(normArch.archiveStoreNote, '可');
+    assert.strictEqual(normArch.archiveDecisionUnit, '偵查隊');
+    assert.strictEqual(normArch.archiveDecisionUser, '王隊長');
+    assert.strictEqual(normArch.archiveQuantity, '2');
+    assert.strictEqual(normArch.autoSubmitArchive, false);
+
+    // 數量允許空白（代表不修改），但 0 或非正整數自動回退預設 '1'
+    assert.strictEqual(store.normalizeBatchPrefs({ archiveQuantity: '' }).archiveQuantity, '');
+    assert.strictEqual(store.normalizeBatchPrefs({ archiveQuantity: '0' }).archiveQuantity, '1');
+    assert.strictEqual(store.normalizeBatchPrefs({ archiveQuantity: 'abc' }).archiveQuantity, '1');
+
+    // createSession 歸檔佇列正確帶入決行單位／人員／數量（含從 batchPrefs 繼承）
+    const archSamples = batch.getSampleSimulationItems().slice(0, 1);
+    archSamples[0].selected = true;
+    const archSess = batch.createSession({
+      type: 'archive',
+      items: archSamples,
+      mode: 'simulation',
+      batchPrefs: normArch,
+      options: { archiveDecisionType: '3' },
+    });
+    assert.strictEqual(archSess.options.archiveDecisionUnit, '偵查隊');
+    assert.strictEqual(archSess.options.archiveDecisionUser, '王隊長');
+    assert.strictEqual(archSess.options.archiveQuantity, '2');
+    assert.strictEqual(archSess.options.archiveOpinionText, '發');
+  }
+
+  // 8. v2.4.0／v2.5.0 跨分頁接力（pauseBeforeNext 避免背景 window.open 遭瀏覽器封鎖）
+  {
+    const qStore = batch.createQueueStore(makeMemStorage());
+    const samples = batch.getSampleSimulationItems().slice(0, 2);
+    samples.forEach((it) => { it.selected = true; });
+    let processCount = 0;
+    const runner = batch.createRunner({
+      store: qStore,
+      adapter: batch.createSimulationAdapter({
+        async processItem() {
+          processCount += 1;
+          return { outcome: 'waiting_user', message: '已開啟編輯頁' };
+        },
+      }),
+    });
+    const sess = batch.createSession({
+      type: 'sign',
+      items: samples,
+      mode: 'simulation',
+      options: { signTemplateId: 'tpl-sign-general', signTemplateLabel: '一般簽辦' },
+    });
+    await runner.start(sess);
+    assert.strictEqual(processCount, 1);
+    const afterEdmsDone = await runner.confirmCurrentAndNext({ pauseBeforeNext: true });
+    assert.strictEqual(processCount, 1, '由編輯頁標記完成不可在背景自動開啟下一筆分頁');
+    assert.strictEqual(afterEdmsDone.status, 'paused');
+    assert.strictEqual(afterEdmsDone.currentIndex, 1);
+    assert.strictEqual(afterEdmsDone.items[0].state, 'completed');
+    assert.strictEqual(afterEdmsDone.items[1].state, 'pending');
+  }
+
   console.log('ALL batch-engine tests passed!');
 }
 

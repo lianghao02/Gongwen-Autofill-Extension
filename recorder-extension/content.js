@@ -38,8 +38,10 @@
   let state = { recording: false, allowlist: [], activeTag: FLOW_TAGS[0] };
   let active = false;
   let barEl = null;
+  let dragShieldEl = null;
   let lastClickKey = '';
   let lastClickAt = 0;
+  const REC_BAR_POS_KEY = 'gwRecBarPos';
 
   const isTop = (() => {
     try { return window === window.top; } catch (e) { return false; }
@@ -268,7 +270,7 @@
 
   function resolveTargetElement(rawTarget) {
     if (!rawTarget || rawTarget.nodeType !== 1) return null;
-    if (rawTarget.closest && rawTarget.closest('#gw-rec-floating-bar')) return null;
+    if (rawTarget.closest && rawTarget.closest('#gw-rec-floating-bar, #gw-rec-drag-shield')) return null;
 
     let cur = rawTarget;
     for (let i = 0; i < 4 && cur && cur.nodeType === 1; i++) {
@@ -553,6 +555,42 @@
 
   let guideCollapsed = false;
 
+  function clampBarPosition(left, top, el) {
+    const w = (el && el.offsetWidth) || 332;
+    const h = (el && el.offsetHeight) || 120;
+    const maxL = Math.max(8, window.innerWidth - w - 8);
+    const maxT = Math.max(8, window.innerHeight - h - 8);
+    return {
+      left: Math.min(Math.max(8, left), maxL),
+      top: Math.min(Math.max(8, top), maxT),
+    };
+  }
+
+  function applySavedBarPosition() {
+    if (!barEl) return;
+    try {
+      const raw = localStorage.getItem(REC_BAR_POS_KEY);
+      if (!raw) return;
+      const pos = JSON.parse(raw);
+      if (typeof pos.left === 'number' && typeof pos.top === 'number') {
+        const c = clampBarPosition(pos.left, pos.top, barEl);
+        barEl.style.left = `${c.left}px`;
+        barEl.style.top = `${c.top}px`;
+        barEl.style.right = 'auto';
+        barEl.style.bottom = 'auto';
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function resetBarPosition() {
+    if (!barEl) return;
+    barEl.style.left = '12px';
+    barEl.style.bottom = '12px';
+    barEl.style.top = 'auto';
+    barEl.style.right = 'auto';
+    try { localStorage.removeItem(REC_BAR_POS_KEY); } catch (e) { /* ignore */ }
+  }
+
   function renderFloatingBar() {
     if (!isTop) return;
     if (!active) {
@@ -560,13 +598,21 @@
         barEl.remove();
         barEl = null;
       }
+      if (dragShieldEl) {
+        dragShieldEl.remove();
+        dragShieldEl = null;
+      }
       return;
     }
 
     if (!barEl) {
+      dragShieldEl = document.createElement('div');
+      dragShieldEl.id = 'gw-rec-drag-shield';
+      dragShieldEl.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483646;cursor:move;background:transparent;';
+
       barEl = document.createElement('div');
       barEl.id = 'gw-rec-floating-bar';
-      // 固定於左下角，避免與主擴充功能（右下角 FAB）重疊
+      // 預設左下角避免與主擴充功能（右下角 FAB）重疊，標題列支援自由拖曳避開表單欄位
       barEl.style.cssText = [
         'position:fixed', 'left:12px', 'bottom:12px', 'z-index:2147483647',
         'background:#1e1e24', 'color:#fff', 'border:2px solid #d93025',
@@ -575,11 +621,13 @@
       ].join(';');
 
       barEl.innerHTML = `
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-          <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4d4f;"></span>
-          <strong style="font-size:12px;">公文側錄中</strong>
+        <div data-el="drag-head" title="按住標題列可拖曳移動，雙擊歸位" style="display:flex;align-items:center;gap:5px;margin-bottom:6px;cursor:move;user-select:none;touch-action:none;">
+          <span style="opacity:.75;font-size:12px;line-height:1;">⠿</span>
+          <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4d4f;flex:none;"></span>
+          <strong style="font-size:12px;white-space:nowrap;">公文側錄中</strong>
           <span data-el="prog" style="font-size:11px;padding:1px 6px;border-radius:999px;background:#2d2f36;color:#93c5fd;font-weight:700;">0/7</span>
-          <button type="button" data-act="snap" style="margin-left:auto;background:#1a73e8;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">📸 掃描畫面</button>
+          <button type="button" data-act="reset-pos" title="回到左下角預設位置" style="margin-left:auto;background:transparent;color:#d1d5db;border:1px solid #4b5563;border-radius:5px;padding:2px 5px;cursor:pointer;font-size:10.5px;">歸位</button>
+          <button type="button" data-act="snap" style="background:#1a73e8;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">📸 掃描畫面</button>
           <button type="button" data-act="stop" style="background:#5f6368;color:#fff;border:none;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;">⏹ 停止</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
@@ -679,7 +727,64 @@
       barEl.querySelector('button[data-act="toggle-guide"]').addEventListener('click', () => {
         guideCollapsed = !guideCollapsed;
         renderFloatingBar();
+        requestAnimationFrame(() => applySavedBarPosition());
       });
+      barEl.querySelector('button[data-act="reset-pos"]').addEventListener('click', () => {
+        resetBarPosition();
+      });
+
+      // 跨 iframe 安全拖曳（PointerCapture + 全螢幕透明遮罩，避免拖進公文框架卡死）
+      const dragHead = barEl.querySelector('[data-el="drag-head"]');
+      if (dragHead) {
+        let dragging = null;
+        const releaseDrag = () => {
+          if (!dragging) return;
+          const pid = dragging.pointerId;
+          dragging = null;
+          if (dragShieldEl) dragShieldEl.style.display = 'none';
+          try { dragHead.releasePointerCapture(pid); } catch (e) { /* ignore */ }
+        };
+        dragHead.addEventListener('dblclick', (e) => {
+          if (e.target.closest('button')) return;
+          resetBarPosition();
+        });
+        dragHead.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.target.closest('button')) return;
+          const rect = barEl.getBoundingClientRect();
+          dragging = {
+            pointerId: e.pointerId,
+            dx: e.clientX - rect.left,
+            dy: e.clientY - rect.top,
+          };
+          if (dragShieldEl) dragShieldEl.style.display = 'block';
+          try { dragHead.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+          e.preventDefault();
+        });
+        dragHead.addEventListener('pointermove', (e) => {
+          if (!dragging || e.pointerId !== dragging.pointerId) return;
+          const c = clampBarPosition(e.clientX - dragging.dx, e.clientY - dragging.dy, barEl);
+          barEl.style.left = `${c.left}px`;
+          barEl.style.top = `${c.top}px`;
+          barEl.style.right = 'auto';
+          barEl.style.bottom = 'auto';
+        });
+        const finishDrag = (e) => {
+          if (!dragging || (e && e.pointerId != null && e.pointerId !== dragging.pointerId)) return;
+          releaseDrag();
+          const rect = barEl.getBoundingClientRect();
+          try {
+            localStorage.setItem(REC_BAR_POS_KEY, JSON.stringify({
+              left: Math.round(rect.left),
+              top: Math.round(rect.top),
+            }));
+          } catch (err) { /* ignore */ }
+        };
+        dragHead.addEventListener('pointerup', finishDrag);
+        dragHead.addEventListener('pointercancel', releaseDrag);
+        dragHead.addEventListener('lostpointercapture', releaseDrag);
+        window.addEventListener('blur', releaseDrag);
+      }
+
       barEl.querySelector('button[data-act="snap"]').addEventListener('click', () => {
         const failure = '掃描失敗，請重新整理公文分頁後再試。';
         try {
@@ -694,7 +799,10 @@
         });
       });
 
-      (document.body || document.documentElement).appendChild(barEl);
+      const rootParent = document.body || document.documentElement;
+      rootParent.appendChild(dragShieldEl);
+      rootParent.appendChild(barEl);
+      requestAnimationFrame(() => applySavedBarPosition());
     }
 
     const sel = barEl.querySelector('select[data-act="tag"]');

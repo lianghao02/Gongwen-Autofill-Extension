@@ -82,6 +82,14 @@
     confirmBeforeBatchPrint: true,
     onError: 'pause', // 'pause' | 'stop'
     defaultPrintTarget: '函稿', // '簽' | '函稿' | '函' | '申請單'
+    archiveDecisionType: '', // ''（每次自選）| '6'（單位檔案室(存查)）| '3'（單發）
+    archiveStoreNote: '如擬', // '如擬' | '可'
+    archiveSingleSendNote: '發',
+    archiveDecisionUnit: '',
+    archiveDecisionUser: '',
+    archiveQuantity: '1',
+    archiveSafeKeywords: ['如擬', '可', '同意', '存查', '文陳閱後存查', '閱後存查', '發', '照辦'],
+    showGridHelperColumn: true,
     // 以下為鎖定安全護欄（不可透過設定解開）
     defaultSelectAll: false,
     verifyDocNumber: true,

@@ -409,6 +409,11 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
   .grid-ext-top {
     display: grid;
     grid-template-columns: minmax(180px, 1.5fr) minmax(180px, 1.5fr) 136px;
@@ -609,7 +614,7 @@
     #save-msg { max-width: none; text-align: left; }
   }
   @media (max-width: 720px) {
-    .grid-2 { grid-template-columns: 1fr; }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
   }
   .tpl-search { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   .tpl-search input { max-width: 300px; }
@@ -790,19 +795,9 @@
           </label>
         </div>
 
-        <label class="f">
-          <span class="f-head">
-            <span>預定工作事項預設文字</span>
-            <span class="var-chips">
-              <button type="button" class="var-chip" data-insert-target="ext-work-tpl" data-token="{主旨}">＋ {主旨}</button>
-            </span>
-          </span>
-          <input type="text" id="ext-work-tpl" placeholder="{主旨}">
-          <small><code>{主旨}</code> 會自動帶入該筆公文主旨（無主旨時自動改帶申請原因）；起日帶今日、迄日帶變更後限辦日。</small>
-        </label>
-
-        <label class="f">常用申請原因（每行一組，供快速切換）
-          <textarea id="ext-reasons" class="compact-ta" placeholder="每行輸入一則常用申請原因"></textarea>
+        <label class="f">常用申請原因／預定工作事項（每行一組，供快速切換）
+          <textarea id="ext-reasons" class="compact-ta" placeholder="每行輸入一則常用申請原因（填入時將同步寫入預定工作事項）"></textarea>
+          <small>填入時「申請原因」與「預定工作事項」會自動寫入相同內容；預定作業時間起日帶今日、迄日帶變更後限辦日。</small>
         </label>
       </div>
     </section>
@@ -867,8 +862,51 @@
               <input type="checkbox" id="batch-confirm-print">
               <span>批次列印每筆送印前先紅框停手核對（推薦）</span>
             </label>
+            <label class="toggle-card">
+              <input type="checkbox" id="batch-grid-helper">
+              <span>在公文清單最右側顯示「小幫手」快捷鈕（專案管制／歸檔）</span>
+            </label>
           </div>
         </div>
+      </div>
+
+      <div class="sub-section" style="display:grid;gap:12px;">
+        <h3>3. 歸檔作業預設偏好（僅提供實機常用 2 種決行類別）</h3>
+        <div class="grid-2">
+          <label class="f">預設歸檔決行類別
+            <select id="batch-archive-type">
+              <option value="">每次於歸檔面板自行選擇（不預選）</option>
+              <option value="6">單位檔案室(存查)（代碼 6）</option>
+              <option value="3">單發（代碼 3）</option>
+            </select>
+            <small>點「單發」時預設批示填入「發」；點「存查」時依右側預設填入「如擬」或「可」。</small>
+          </label>
+          <label class="f">存查預設批示文字（單位檔案室）
+            <select id="batch-archive-store-note">
+              <option value="如擬">如擬</option>
+              <option value="可">可</option>
+            </select>
+            <small>開啟歸檔彈窗填入後一律紅框停在「確定」前，絕不自動送出。</small>
+          </label>
+        </div>
+        <div class="grid-3">
+          <label class="f">預設決行單位（關鍵字）
+            <input type="text" id="batch-archive-unit" placeholder="例：偵查隊、分局長室">
+            <small>自動比對「決行單位」下拉清單；留空則不自動選取。</small>
+          </label>
+          <label class="f">預設決行人員（關鍵字）
+            <input type="text" id="batch-archive-user" placeholder="例：王○○、隊長">
+            <small>選完單位後會等待人員清單載入再自動選取。</small>
+          </label>
+          <label class="f">預設數量（頁）
+            <input type="number" id="batch-archive-qty" min="1" max="9999" step="1" placeholder="1">
+            <small>解決系統預設 0 必填卡關；留空代表不自動修改數量。</small>
+          </label>
+        </div>
+        <label class="f">批示安全同意詞白名單（每行一個詞，採去標點整句比對）
+          <textarea id="batch-archive-safe-kw" rows="3" placeholder="如擬&#10;可&#10;存查&#10;發"></textarea>
+          <small>僅當主清單已載入簽辦意見且完全命中白名單才允許快篩勾選；無意見或含否定／帶條件字眼一律標黃且絕不自動勾選。</small>
+        </label>
       </div>
     </section>
 

@@ -17,10 +17,63 @@
   'use strict';
 
   const IS_BROWSER = typeof window !== 'undefined' && typeof document !== 'undefined';
+  function isSpeed30ListPath(pathname) {
+    const p = String(pathname || '');
+    return /^\/speed30(?:\/|$)/i.test(p) && !/^\/speed30\/superdesk\/superdesk\/eic/i.test(p);
+  }
+  const IS_TNPD_HOST = IS_BROWSER && String((window.location && window.location.hostname) || '').toLowerCase() === 'edoc.tnpd.gov.tw';
+  if (IS_BROWSER && IS_TNPD_HOST && !isSpeed30ListPath(window.location && window.location.pathname)) return;
   if (IS_BROWSER && window.__gwSpeed30Main) return;
   if (IS_BROWSER) window.__gwSpeed30Main = true;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ---------- 去識別化執行追蹤 LOG（僅記步驟、毫秒耗時、元件狀態與選項數，絕不記文號、主旨或人名） ----------
+  let lastRunLog = [];
+  let runLogT0 = 0;
+  function resetRunLog(action, meta = {}) {
+    runLogT0 = Date.now();
+    lastRunLog = [{ ms: 0, step: `start:${action}`, ...meta }];
+  }
+  function logRunStep(step, meta = {}) {
+    if (lastRunLog.length >= 80) return;
+    lastRunLog.push({ ms: runLogT0 ? (Date.now() - runLogT0) : 0, step, ...meta });
+  }
+  function snapshotSpeed30StateSafe(doc) {
+    if (!doc) return { hasDoc: false };
+    const gridEl = getToDoGridElement(doc);
+    const grid = getKendoGridInstance(doc, gridEl);
+    const dsTotal = (grid && grid.dataSource && typeof grid.dataSource.total === 'function')
+      ? Number(grid.dataSource.total() || 0)
+      : null;
+    const decSel = doc.getElementById('DecisionType');
+    const decWrap = decSel && (decSel.closest?.('.k-window, .modal, .form-box') || decSel);
+    const hasArchiveModal = Boolean(decSel && isVisible(decWrap));
+    const unitSel = doc.getElementById('DecisionDecisionUnitId');
+    const userSel = doc.getElementById('DecisionUserId');
+    const qtyEl = doc.getElementById('Quantity');
+    const clsSel = doc.getElementById('ClassificationNumberIdentityList');
+    const fldSel = doc.getElementById('FolderNumber');
+    const qtyNum = Number(cleanCellText(qtyEl && qtyEl.value));
+    const hasExtModal = Boolean(doc.getElementById('ApplyMonitorItem') || doc.getElementById('ApplyProjectControl'));
+    return {
+      path: String((doc.location && doc.location.pathname) || ''),
+      hasGrid: Boolean(gridEl),
+      gridTotal: dsTotal,
+      hasArchiveModal,
+      decisionTypeVal: hasArchiveModal ? String((getKendoDropDownWidget(doc, decSel)?.value?.() ?? decSel.value) || '').trim() : '',
+      unitOptCount: hasArchiveModal && unitSel ? listDropDownEntries(doc, unitSel).length : 0,
+      unitSelected: hasArchiveModal && unitSel ? Boolean(readDropDownSelectedText(doc, unitSel)) : false,
+      userOptCount: hasArchiveModal && userSel ? listDropDownEntries(doc, userSel).length : 0,
+      userSelected: hasArchiveModal && userSel ? Boolean(readDropDownSelectedText(doc, userSel)) : false,
+      quantityValid: hasArchiveModal && qtyEl ? (Number.isInteger(qtyNum) && qtyNum >= 1) : false,
+      classOptCount: hasArchiveModal && clsSel && clsSel.options ? clsSel.options.length : 0,
+      folderOptCount: hasArchiveModal && fldSel && fldSel.options ? fldSel.options.length : 0,
+      hasExtModal,
+      extModal: hasExtModal ? inspectExtModalSafe(doc) : null,
+      hasPin: Boolean(hasPinGuard(doc)),
+    };
+  }
 
   function formatRocSlash(dateObj) {
     const rocY = dateObj.getFullYear() - 1911;
@@ -258,25 +311,373 @@
     return true;
   }
 
-  async function waitForPlanInputs(doc, timeoutMs = 1500, opts = null) {
+  function getExtModalRoot(doc) {
+    if (!doc) return null;
+    const anchor = doc.getElementById('ApplyProjectControl')
+      || doc.getElementById('ApplyMonitorItem')
+      || doc.getElementById('ApplyDescription');
+    if (!anchor) return doc;
+    try {
+      if (typeof anchor.closest === 'function') {
+        const rootEl = anchor.closest('.k-window, .modal-dialog, .modal, .k-window-content, form');
+        if (rootEl) return rootEl;
+      }
+    } catch (e) { /* ignore */ }
+    return doc;
+  }
+
+  function findPlanActionButton(doc, modalRoot, labelRe, legacySelector) {
+    const scope = (modalRoot && typeof modalRoot.querySelectorAll === 'function') ? modalRoot : doc;
+    const matchText = (el) => {
+      if (!el) return false;
+      const txt = String(el.textContent || el.value || '').replace(/\s+/g, '');
+      return labelRe.test(txt);
+    };
+    const pickVisibleFrom = (rootNode) => {
+      if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return null;
+      const list = [...rootNode.querySelectorAll('a, button, input[type="button"], input[type="submit"]')];
+      return list.find((el) => isVisible(el) && matchText(el)) || null;
+    };
+
+    if (scope && scope !== doc) {
+      const inModal = pickVisibleFrom(scope);
+      if (inModal) return { el: inModal, via: 'modal_text' };
+    }
+    const legacyEl = doc.querySelector ? doc.querySelector(legacySelector) : null;
+    if (legacyEl && isVisible(legacyEl)) return { el: legacyEl, via: 'legacy_sel' };
+    const legacyList = doc.querySelectorAll ? [...doc.querySelectorAll('#todo-PasswordPeriod a, #todo-PasswordPeriod button')] : [];
+    const legacyText = legacyList.find((el) => isVisible(el) && matchText(el));
+    if (legacyText) return { el: legacyText, via: 'legacy_text' };
+    const inDoc = pickVisibleFrom(doc);
+    if (inDoc) return { el: inDoc, via: 'doc_text' };
+    if (legacyEl) return { el: legacyEl, via: 'legacy_fallback' };
+    const anyLegacy = legacyList.find((el) => matchText(el));
+    if (anyLegacy) return { el: anyLegacy, via: 'legacy_text_fallback' };
+    return { el: null, via: 'none' };
+  }
+
+  function findPlanGridElement(doc, modalRoot) {
+    const pickGrid = (rootNode) => {
+      if (!rootNode) return null;
+      if (typeof rootNode.querySelectorAll === 'function') {
+        const byId = [...rootNode.querySelectorAll('#PlanWorkItemGrid')];
+        const visId = byId.find((el) => isVisible(el));
+        if (visId) return visId;
+        const grids = [...rootNode.querySelectorAll('[data-role="grid"], .k-grid')];
+        const byHeader = grids.find((g) => {
+          if (!isVisible(g)) return false;
+          const ths = g.querySelectorAll ? [...g.querySelectorAll('th')] : [];
+          return ths.some((th) => /預定工作事項/.test(String(th.textContent || '')));
+        });
+        if (byHeader) return byHeader;
+      }
+      return null;
+    };
+    if (modalRoot && modalRoot !== doc) {
+      const inModal = pickGrid(modalRoot);
+      if (inModal) return inModal;
+    }
+    return pickGrid(doc) || (doc.getElementById ? doc.getElementById('PlanWorkItemGrid') : null);
+  }
+
+  function isEditableVisiblePlanInput(el) {
+    if (!el) return false;
+    const t = String(el.type || '').toLowerCase();
+    if (t === 'hidden' || t === 'button' || t === 'submit') return false;
+    return isVisible(el);
+  }
+
+  function findPlanInputs(doc, modalRoot) {
+    const pick = (selList, idFallback) => {
+      const scopes = (modalRoot && modalRoot !== doc && typeof modalRoot.querySelectorAll === 'function')
+        ? [modalRoot, doc]
+        : [doc];
+      for (const sc of scopes) {
+        if (typeof sc.querySelectorAll === 'function') {
+          for (const sel of selList) {
+            const list = [...sc.querySelectorAll(sel)];
+            const vis = list.find((el) => isEditableVisiblePlanInput(el));
+            if (vis) return vis;
+          }
+        }
+      }
+      if (idFallback && typeof doc.getElementById === 'function') {
+        const byId = doc.getElementById(idFallback);
+        if (isEditableVisiblePlanInput(byId)) return byId;
+      }
+      for (const sel of selList) {
+        if (typeof doc.querySelector === 'function') {
+          const el = doc.querySelector(sel);
+          if (isEditableVisiblePlanInput(el)) return el;
+        }
+      }
+      return null;
+    };
+    return {
+      descInp: pick(['#PlanWorkItemDesc', 'input[name="PlanWorkItemDesc"]', 'textarea[name="PlanWorkItemDesc"]'], 'PlanWorkItemDesc'),
+      startInp: pick(['input[name="PlanWorkDateTimeStart"]', '#PlanWorkDateTimeStart'], 'PlanWorkDateTimeStart'),
+      endInp: pick(['input[name="PlanWorkDateTimeEnd"]', '#PlanWorkDateTimeEnd'], 'PlanWorkDateTimeEnd'),
+    };
+  }
+
+  function inspectExtModalSafe(doc) {
+    if (!doc) return null;
+    const modalRoot = getExtModalRoot(doc);
+    const addFound = findPlanActionButton(doc, modalRoot, /新增預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-default');
+    const saveFound = findPlanActionButton(doc, modalRoot, /儲存預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-primary');
+    const gridEl = findPlanGridElement(doc, modalRoot);
+    const grid = getKendoGridInstance(doc, gridEl);
+    const inputs = findPlanInputs(doc, modalRoot);
+    const countHidden = (sel) => {
+      if (!doc.querySelectorAll) return 0;
+      return [...doc.querySelectorAll(sel)].filter((el) => !isEditableVisiblePlanInput(el)).length;
+    };
+    const ds = grid && grid.dataSource;
+    const fields = (ds && ds.options && ds.options.schema && ds.options.schema.model && ds.options.schema.model.fields) || {};
+    const tbodyRows = (gridEl && typeof gridEl.querySelectorAll === 'function')
+      ? (gridEl.querySelectorAll('.k-grid-content tbody tr:not(.k-grouping-row)').length
+        || gridEl.querySelectorAll('tbody tr:not(.k-grouping-row)').length)
+      : 0;
+    const editableRaw = grid && grid.options ? grid.options.editable : undefined;
+    const editableMode = typeof editableRaw === 'object' && editableRaw
+      ? String(editableRaw.mode || 'object')
+      : String(editableRaw == null ? '' : editableRaw);
+    const candidateGrids = (modalRoot && typeof modalRoot.querySelectorAll === 'function')
+      ? [...modalRoot.querySelectorAll('[data-role="grid"], .k-grid')].map((g) => String(g.id || '(no-id)')).slice(0, 5)
+      : [];
+    return {
+      addBtn: {
+        found: Boolean(addFound.el),
+        via: addFound.via,
+        tag: addFound.el ? String(addFound.el.tagName || '') : '',
+        id: addFound.el ? String(addFound.el.id || '') : '',
+        parentId: (addFound.el && addFound.el.parentElement) ? String(addFound.el.parentElement.id || '') : '',
+        visible: Boolean(addFound.el && isVisible(addFound.el)),
+        disabled: Boolean(addFound.el && (addFound.el.disabled || (addFound.el.classList && addFound.el.classList.contains('k-state-disabled')))),
+      },
+      saveBtn: {
+        found: Boolean(saveFound.el),
+        via: saveFound.via,
+        visible: Boolean(saveFound.el && isVisible(saveFound.el)),
+      },
+      grid: {
+        found: Boolean(gridEl),
+        id: gridEl ? String(gridEl.id || '') : '',
+        hasKendoGrid: Boolean(grid),
+        editable: editableMode,
+        dsCount: (ds && typeof ds.data === 'function') ? ds.data().length : null,
+        tbodyRows,
+        schemaFields: Object.keys(fields).slice(0, 8),
+      },
+      inputs: {
+        desc: Boolean(inputs.descInp),
+        start: Boolean(inputs.startInp),
+        end: Boolean(inputs.endInp),
+      },
+      hiddenInputs: {
+        desc: countHidden('#PlanWorkItemDesc, input[name="PlanWorkItemDesc"], textarea[name="PlanWorkItemDesc"]'),
+        start: countHidden('input[name="PlanWorkDateTimeStart"], #PlanWorkDateTimeStart'),
+        end: countHidden('input[name="PlanWorkDateTimeEnd"], #PlanWorkDateTimeEnd'),
+      },
+      candidateGrids,
+    };
+  }
+
+  function findPlanRowBlankDescCell(gridEl) {
+    if (!gridEl || typeof gridEl.querySelectorAll !== 'function') return null;
+    const ths = [...gridEl.querySelectorAll('thead th')];
+    let descColIdx = ths.findIndex((th) => /預定工作事項/.test(String(th.textContent || '')));
+    const contentTrs = [...gridEl.querySelectorAll('.k-grid-content tbody tr:not(.k-grouping-row)')];
+    const trs = contentTrs.length ? contentTrs : [...gridEl.querySelectorAll('tbody tr:not(.k-grouping-row)')];
+    for (let i = trs.length - 1; i >= 0; i--) {
+      const tr = trs[i];
+      const tds = [...tr.querySelectorAll('td')];
+      if (!tds.length) continue;
+      const idx = (descColIdx >= 0 && descColIdx < tds.length) ? descColIdx : (tds.length >= 5 ? 2 : -1);
+      if (idx < 0 || idx + 2 >= tds.length) continue;
+      const dTxt = String(tds[idx].textContent || '').trim();
+      const sTxt = String(tds[idx + 1].textContent || '').trim();
+      const eTxt = String(tds[idx + 2].textContent || '').trim();
+      if (!dTxt && !sTxt && !eTxt) {
+        return { tr, descTd: tds[idx], startTd: tds[idx + 1], endTd: tds[idx + 2], cellIdx: idx, rowCount: trs.length };
+      }
+    }
+    return null;
+  }
+
+  async function waitForCellInput(doc, td, specificSelectors, timeoutMs = 700, opts = null) {
     const start = Date.now();
-    const findAll = () => {
-      const descInp = doc.getElementById('PlanWorkItemDesc')
-        || doc.querySelector('input[name="PlanWorkItemDesc"], textarea[name="PlanWorkItemDesc"]');
-      const startInp = doc.querySelector('input[name="PlanWorkDateTimeStart"]') || doc.getElementById('PlanWorkDateTimeStart');
-      const endInp = doc.querySelector('input[name="PlanWorkDateTimeEnd"]') || doc.getElementById('PlanWorkDateTimeEnd');
-      return { descInp, startInp, endInp };
+    const pick = () => {
+      if (td && typeof td.querySelectorAll === 'function') {
+        const insideList = [...td.querySelectorAll('input, textarea')];
+        const insideVis = insideList.find((el) => isEditableVisiblePlanInput(el));
+        if (insideVis) return insideVis;
+      } else if (td && typeof td.querySelector === 'function') {
+        const inside = td.querySelector('input:not([type="hidden"]):not([type="button"]):not([type="submit"]), textarea');
+        if (isEditableVisiblePlanInput(inside)) return inside;
+      }
+      for (const sel of specificSelectors) {
+        if (typeof doc.querySelectorAll === 'function') {
+          const vis = [...doc.querySelectorAll(sel)].find((el) => isEditableVisiblePlanInput(el));
+          if (vis) return vis;
+        } else if (typeof doc.querySelector === 'function') {
+          const el = doc.querySelector(sel);
+          if (isEditableVisiblePlanInput(el)) return el;
+        }
+      }
+      return null;
     };
     while (Date.now() - start <= timeoutMs) {
       assertNotAborted(opts);
-      const found = findAll();
+      const found = pick();
+      if (found) return found;
+      await sleep(70);
+    }
+    return pick();
+  }
+
+  async function openGridCellForEdit(grid, td, $) {
+    if (!td) return;
+    if (grid && typeof grid.editCell === 'function') {
+      try {
+        grid.editCell($ ? $(td) : td);
+      } catch (e) { /* ignore */ }
+    }
+    await sleep(60);
+    const hasInp = td.querySelector && td.querySelector('input:not([type="hidden"]):not([type="button"]), textarea');
+    if (!hasInp && typeof td.click === 'function') {
+      try { td.click(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  async function waitForPlanInputs(doc, timeoutMs = 1500, opts = null, modalRoot = null) {
+    const start = Date.now();
+    let firstInCellSeenAt = 0;
+    let blankRowSeenAt = 0;
+    while (Date.now() - start <= timeoutMs) {
+      assertNotAborted(opts);
+      const found = findPlanInputs(doc, modalRoot);
       if (found.descInp && found.startInp && found.endInp) return found;
+      // Kendo Grid incell 模式點新增後只展開單一儲存格（#PlanWorkItemDesc），短暫確認非 inline 後即返回進入逐格填寫
+      const descTd = found.descInp && typeof found.descInp.closest === 'function' ? found.descInp.closest('td') : null;
+      const descTr = descTd && typeof descTd.closest === 'function' ? descTd.closest('tr') : null;
+      if (found.descInp && descTr && !found.startInp && !found.endInp) {
+        if (!firstInCellSeenAt) firstInCellSeenAt = Date.now();
+        else if (Date.now() - firstInCellSeenAt >= 240) return found;
+      } else if (!found.descInp && !found.startInp && !found.endInp) {
+        const g = findPlanGridElement(doc, modalRoot);
+        if (findPlanRowBlankDescCell(g)) {
+          if (!blankRowSeenAt) blankRowSeenAt = Date.now();
+          else if (Date.now() - blankRowSeenAt >= 320) return found;
+        }
+      }
       await sleep(100);
     }
-    return findAll();
+    return findPlanInputs(doc, modalRoot);
   }
 
   class IncompletePlanError extends Error {}
+
+  async function fillPlanInCellRow(doc, grid, rowTr, descTd, descInp, descText, startRoc, startDate, endRoc, endDate, $, opts) {
+    if (!rowTr || !descTd || !descInp) return false;
+    const tds = typeof rowTr.querySelectorAll === 'function' ? [...rowTr.querySelectorAll('td')] : [];
+    const descIdx = tds.indexOf(descTd);
+    const startTd = descIdx >= 0 ? tds[descIdx + 1] : null;
+    const endTd = descIdx >= 0 ? tds[descIdx + 2] : null;
+    if (!startTd || !endTd) return false;
+    if (descInp.disabled || String(descInp.type || '').toLowerCase() === 'password') {
+      throw new IncompletePlanError();
+    }
+
+    const getRowItem = () => {
+      try { return (grid && typeof grid.dataItem === 'function') ? grid.dataItem(rowTr) : null; } catch (e) { return null; }
+    };
+    const fields = (grid && grid.dataSource && grid.dataSource.options && grid.dataSource.options.schema && grid.dataSource.options.schema.model && grid.dataSource.options.schema.model.fields) || {};
+    const startVal = fields.PlanWorkDateTimeStart?.type === 'date' ? startDate : startRoc;
+    const endVal = fields.PlanWorkDateTimeEnd?.type === 'date' ? endDate : endRoc;
+
+    // 1. 預定工作事項儲存格
+    setFieldValue(descInp, descText);
+    if (grid && typeof grid.closeCell === 'function') {
+      try { grid.closeCell(); } catch (e) { /* ignore */ }
+    }
+    await sleep(90);
+    assertNotAborted(opts);
+    const pin1 = hasPinGuard(doc);
+    if (pin1) throw new Error(pin1);
+
+    // 2. 預定作業時間起儲存格
+    await openGridCellForEdit(grid, startTd, $);
+    const startInp = await waitForCellInput(doc, startTd, ['input[name="PlanWorkDateTimeStart"]', '#PlanWorkDateTimeStart'], 700, opts);
+    if (startInp && !startInp.disabled && String(startInp.type || '').toLowerCase() !== 'password') {
+      logRunStep('plan_incell_start', {
+        opened: true,
+        id: String(startInp.id || ''),
+        name: String(startInp.name || ''),
+      });
+      setDatePickerValue(startInp, startRoc, startDate, $);
+      if (grid && typeof grid.closeCell === 'function') {
+        try { grid.closeCell(); } catch (e) { /* ignore */ }
+      }
+    } else {
+      const item = getRowItem();
+      if (!startInp && item && typeof item.set === 'function') {
+        item.set('PlanWorkDateTimeStart', startVal);
+        logRunStep('plan_incell_start', { opened: false, usedDataItem: true });
+      } else {
+        logRunStep('plan_incell_start', { opened: Boolean(startInp), blocked: true });
+        throw new IncompletePlanError();
+      }
+    }
+    await sleep(90);
+    assertNotAborted(opts);
+    const pin2 = hasPinGuard(doc);
+    if (pin2) throw new Error(pin2);
+
+    // 3. 預定作業時間迄儲存格
+    await openGridCellForEdit(grid, endTd, $);
+    const endInp = await waitForCellInput(doc, endTd, ['input[name="PlanWorkDateTimeEnd"]', '#PlanWorkDateTimeEnd'], 700, opts);
+    if (endInp && !endInp.disabled && String(endInp.type || '').toLowerCase() !== 'password') {
+      logRunStep('plan_incell_end', {
+        opened: true,
+        id: String(endInp.id || ''),
+        name: String(endInp.name || ''),
+      });
+      setDatePickerValue(endInp, endRoc, endDate, $);
+      if (grid && typeof grid.closeCell === 'function') {
+        try { grid.closeCell(); } catch (e) { /* ignore */ }
+      }
+    } else {
+      const item = getRowItem();
+      if (!endInp && item && typeof item.set === 'function') {
+        item.set('PlanWorkDateTimeEnd', endVal);
+        logRunStep('plan_incell_end', { opened: false, usedDataItem: true });
+      } else {
+        logRunStep('plan_incell_end', { opened: Boolean(endInp), blocked: true });
+        throw new IncompletePlanError();
+      }
+    }
+    await sleep(90);
+
+    // 4. 若 Kendo DataItem 可存取且部分欄位未成功寫回模型，補齊該筆 dataItem（維持民國／Date 型別一致）
+    const item = getRowItem();
+    if (item) {
+      try {
+        if (typeof item.set === 'function') {
+          if (!String(item.PlanWorkItemDesc || '').trim()) item.set('PlanWorkItemDesc', descText);
+          if (!item.PlanWorkDateTimeStart) item.set('PlanWorkDateTimeStart', startVal);
+          if (!item.PlanWorkDateTimeEnd) item.set('PlanWorkDateTimeEnd', endVal);
+        }
+        logRunStep('plan_incell_verify', {
+          hasItem: true,
+          hasDesc: Boolean(item.PlanWorkItemDesc),
+          hasStart: Boolean(item.PlanWorkDateTimeStart),
+          hasEnd: Boolean(item.PlanWorkDateTimeEnd),
+        });
+      } catch (e) { /* ignore */ }
+    }
+    return true;
+  }
 
   async function fillPlanWorkItem(doc, descText, startRoc, endRoc, opts = null) {
     assertNotAborted(opts);
@@ -289,54 +690,138 @@
     const endDate = parseRocSlashToDate(endRoc);
     if (!descText.trim() || !startDate || !endDate) throw new IncompletePlanError();
 
-    const addBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-default')
-      || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /新增預定工作事項/.test(a.textContent || ''));
-    if (addBtn) {
+    const modalRoot = getExtModalRoot(doc);
+    let gridEl = findPlanGridElement(doc, modalRoot);
+    let grid = getKendoGridInstance(doc, gridEl);
+    const existingBlankBeforeAdd = findPlanRowBlankDescCell(gridEl);
+    const addFound = findPlanActionButton(doc, modalRoot, /新增預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-default');
+    const addBtn = addFound.el;
+    logRunStep('plan_add_btn', {
+      found: Boolean(addBtn),
+      via: addFound.via,
+      tag: addBtn ? String(addBtn.tagName || '') : '',
+      id: addBtn ? String(addBtn.id || '') : '',
+      parentId: (addBtn && addBtn.parentElement) ? String(addBtn.parentElement.id || '') : '',
+      visible: Boolean(addBtn && isVisible(addBtn)),
+      reusedBlankRow: Boolean(existingBlankBeforeAdd),
+    });
+
+    if (addBtn && !existingBlankBeforeAdd) {
+      try { addBtn.scrollIntoView && addBtn.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { /* ignore */ }
       addBtn.click();
       await sleep(180);
     }
 
-    const { descInp, startInp, endInp } = await waitForPlanInputs(doc, addBtn ? 1500 : 120, opts);
+    const { descInp, startInp, endInp } = await waitForPlanInputs(doc, (addBtn && !existingBlankBeforeAdd) ? 1500 : 120, opts, modalRoot);
     assertNotAborted(opts);
     const pinErr2 = hasPinGuard(doc);
     if (pinErr2) throw new Error(pinErr2);
 
-    if (descInp || startInp || endInp) {
-      // 部分渲染時不能再新增 Grid 資料列，避免重複或儲存半筆。
+    gridEl = findPlanGridElement(doc, modalRoot);
+    grid = getKendoGridInstance(doc, gridEl);
+    const descTd = descInp && typeof descInp.closest === 'function' ? descInp.closest('td') : null;
+    const descTr = descTd && typeof descTd.closest === 'function' ? descTd.closest('tr') : null;
+    logRunStep('plan_inputs_wait', {
+      hasDesc: Boolean(descInp),
+      hasStart: Boolean(startInp),
+      hasEnd: Boolean(endInp),
+      descInTd: Boolean(descTd && descTr),
+      gridId: gridEl ? String(gridEl.id || '') : '',
+      hasKendoGrid: Boolean(grid),
+    });
+
+    if (descInp && startInp && endInp) {
       if (![descInp, startInp, endInp].every(el => el && !el.disabled && el.type !== 'password')) {
         throw new IncompletePlanError();
       }
       setFieldValue(descInp, descText);
       setDatePickerValue(startInp, startRoc, startDate, $);
       setDatePickerValue(endInp, endRoc, endDate, $);
+    } else if (descInp && descTd && descTr && !startInp && !endInp) {
+      // Kendo Grid incell 模式：逐格開啟並填寫「預定工作事項 → 起日 → 迄日」
+      const okInCell = await fillPlanInCellRow(doc, grid, descTr, descTd, descInp, descText, startRoc, startDate, endRoc, endDate, $, opts);
+      if (!okInCell) throw new IncompletePlanError();
+    } else if (descInp || startInp || endInp) {
+      // 非 Grid 逐格情境之部分渲染時不可新增 Grid 列，避免重複或儲存半筆。
+      throw new IncompletePlanError();
     } else {
-      const gridEl = doc.getElementById('PlanWorkItemGrid');
-      const source = gridEl && $ && $(gridEl)?.data?.('kendoGrid')?.dataSource;
-      if (typeof source?.add !== 'function') throw new IncompletePlanError();
-      const fields = source.options?.schema?.model?.fields || {};
-      source.add({
-        PlanWorkItemDesc: descText,
-        PlanWorkDateTimeStart: fields.PlanWorkDateTimeStart?.type === 'date' ? startDate : startRoc,
-        PlanWorkDateTimeEnd: fields.PlanWorkDateTimeEnd?.type === 'date' ? endDate : endRoc,
-      });
+      // 無已展開輸入欄：先檢查是否已有空白資料列可點擊進入 incell 編輯
+      let handledViaCell = false;
+      const blankRow = findPlanRowBlankDescCell(gridEl);
+      if (blankRow) {
+        await openGridCellForEdit(grid, blankRow.descTd, $);
+        const openedDesc = await waitForCellInput(doc, blankRow.descTd, ['#PlanWorkItemDesc', 'input[name="PlanWorkItemDesc"]', 'textarea[name="PlanWorkItemDesc"]'], 600, opts);
+        logRunStep('plan_open_blank_cell', {
+          opened: Boolean(openedDesc),
+          cellIdx: blankRow.cellIdx,
+          rowCount: blankRow.rowCount,
+        });
+        if (openedDesc) {
+          handledViaCell = await fillPlanInCellRow(doc, grid, blankRow.tr, blankRow.descTd, openedDesc, descText, startRoc, startDate, endRoc, endDate, $, opts);
+        }
+      }
+      if (!handledViaCell) {
+        const source = grid && grid.dataSource;
+        const dsData = (source && typeof source.data === 'function') ? source.data() : [];
+        const fields = source?.options?.schema?.model?.fields || {};
+        const startVal = fields.PlanWorkDateTimeStart?.type === 'date' ? startDate : startRoc;
+        const endVal = fields.PlanWorkDateTimeEnd?.type === 'date' ? endDate : endRoc;
+        const blankItem = Array.isArray(dsData) || (dsData && typeof dsData.length === 'number')
+          ? [...dsData].find((it) => it && typeof it.set === 'function' && !String(it.PlanWorkItemDesc || '').trim())
+          : null;
+        if (blankItem) {
+          blankItem.set('PlanWorkItemDesc', descText);
+          blankItem.set('PlanWorkDateTimeStart', startVal);
+          blankItem.set('PlanWorkDateTimeEnd', endVal);
+          logRunStep('plan_grid_fallback', { mode: 'update_blank', dsCount: dsData.length, schemaFields: Object.keys(fields).slice(0, 8) });
+        } else if (typeof source?.add === 'function') {
+          source.add({
+            PlanWorkItemDesc: descText,
+            PlanWorkDateTimeStart: startVal,
+            PlanWorkDateTimeEnd: endVal,
+          });
+          logRunStep('plan_grid_fallback', { mode: 'add', dsCount: dsData.length, schemaFields: Object.keys(fields).slice(0, 8) });
+        } else {
+          logRunStep('plan_grid_fallback', { mode: 'none', hasGridEl: Boolean(gridEl), hasKendoGrid: Boolean(grid) });
+          throw new IncompletePlanError();
+        }
+      }
     }
 
     await sleep(160);
     assertNotAborted(opts);
     const guard = hasPinGuard(doc);
     if (guard) throw new Error(guard);
-    const saveBtn = doc.querySelector('#todo-PasswordPeriod > a.btn.btn-primary')
-      || [...doc.querySelectorAll('#todo-PasswordPeriod a')].find((a) => /儲存預定工作事項/.test(a.textContent || ''));
-    if (saveBtn) saveBtn.click();
+    const saveFound = findPlanActionButton(doc, modalRoot, /儲存預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-primary');
+    logRunStep('plan_save_btn', { found: Boolean(saveFound.el), via: saveFound.via });
+    if (saveFound.el) {
+      saveFound.el.click();
+      await sleep(160);
+    }
+    const postGrid = getKendoGridInstance(doc, findPlanGridElement(doc, modalRoot));
+    const postDs = (postGrid && postGrid.dataSource && typeof postGrid.dataSource.data === 'function')
+      ? Array.from(postGrid.dataSource.data())
+      : [];
+    const lastRow = postDs.length ? postDs[postDs.length - 1] : null;
+    logRunStep('plan_after_save', {
+      dsCount: postDs.length,
+      hasDesc: Boolean(lastRow && String(lastRow.PlanWorkItemDesc || '').trim()),
+      hasStart: Boolean(lastRow && lastRow.PlanWorkDateTimeStart),
+      hasEnd: Boolean(lastRow && lastRow.PlanWorkDateTimeEnd),
+    });
   }
 
   const VALID_REASON_RE = /^Reasons([1-6]|Z)$/;
 
   async function fillExtensionModal(payload = {}, doc = (IS_BROWSER ? document : null), opts = null) {
-    if (!doc) return { ok: false, error: '找不到文件環境' };
+    resetRunLog('EXT_FILL', { hasMonitorKw: Boolean(payload && payload.monitorItemKeyword), days: Number((payload && payload.days) || 0) });
+    if (!doc) return { ok: false, error: '找不到文件環境', runLog: lastRunLog };
     assertNotAborted(opts);
     const pinErr = hasPinGuard(doc);
-    if (pinErr) return { ok: false, error: pinErr };
+    if (pinErr) {
+      logRunStep('ext_pin_guard');
+      return { ok: false, error: pinErr, pinGuard: true, runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+    }
 
     // 確認專案管制申請表單已開啟（使用側錄實證之精確 ID）
     const monitorSel = doc.getElementById('ApplyMonitorItem');
@@ -420,10 +905,11 @@
       filled.push('申請原因');
     }
 
-    // 6. 預定工作事項（優先帶入 #Subject 主旨，找不到時退回申請原因，起日為今日、迄日為 #ApplicationDeadline）
+    // 6. 預定工作事項（有指定 workItemTemplate 依其內容，否則同步採用申請原因；皆空時退回 #Subject 主旨；起日為今日、迄日為 #ApplicationDeadline）
     const subjNode = doc.getElementById('Subject');
     const subjectVal = String((subjNode && (subjNode.value || subjNode.textContent)) || '').trim();
-    const workTpl = String(payload.workItemTemplate || '{主旨}').trim();
+    const hasExplicitWorkTpl = payload.workItemTemplate != null && String(payload.workItemTemplate).trim() !== '';
+    const workTpl = hasExplicitWorkTpl ? String(payload.workItemTemplate).trim() : (reasonText || '{主旨}');
     const workDesc = workTpl.replace(/\{主旨\}/g, subjectVal || reasonText || '辦理本案相關作業');
     const endRoc = String((deadlineEl && deadlineEl.value) || '').trim() || computeTargetDate(customDays || 30, now).rocSlash;
 
@@ -448,6 +934,14 @@
       );
     }
 
+    const extIssues = [];
+    if (warning) extIssues.push({ field: '預定工作事項', reason: warning });
+    if (payload.monitorItemKeyword && !filled.some((s) => s.startsWith('列管項目'))) {
+      extIssues.push({ field: '列管項目', reason: `未命中關鍵字「${payload.monitorItemKeyword}」` });
+    }
+    const extSnap = snapshotSpeed30StateSafe(doc);
+    logRunStep('ext_self_check', { filledCount: filled.length, issueCount: extIssues.length });
+
     return {
       ok: filled.length > 0,
       pausedAtConfirm: true,
@@ -455,6 +949,9 @@
       endRoc,
       filled,
       warning,
+      issues: extIssues,
+      runLog: lastRunLog,
+      snapshot: extSnap,
       error: filled.length ? '' : (warning || '未找到可寫入的專案管制申請欄位'),
     };
   }
@@ -488,6 +985,912 @@
     return { ok: true, pausedAtConfirm: true, autoClicked: false, summary: '已標示「儲存至檔案」按鈕' };
   }
 
+  // ---------- SPEED30 主辦／待辦清單（#ToDoGrid）實機讀取、快捷欄、單筆／批次歸檔與專案管制 ----------
+  function getToDoGridElement(doc) {
+    if (!doc) return null;
+    return doc.getElementById('ToDoGrid')
+      || doc.querySelector('[data-role="grid"], .k-grid');
+  }
+
+  function getKendoGridInstance(doc, gridEl) {
+    if (!gridEl) return null;
+    const win = doc && (doc.defaultView || (IS_BROWSER ? window : null));
+    const $ = win && (win.jQuery || win.$);
+    if (!$ || typeof $(gridEl).data !== 'function') return null;
+    try {
+      return $(gridEl).data('kendoGrid') || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function cleanCellText(v) {
+    return String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  }
+
+  function getUnlockedGridTables(gridEl) {
+    if (!gridEl || !gridEl.querySelector) return { headerTable: null, contentTable: null };
+    const headerTable = gridEl.querySelector('.k-grid-header-wrap table')
+      || gridEl.querySelector('.k-grid-header table')
+      || gridEl.querySelector('thead')?.closest('table')
+      || null;
+    const contentTable = gridEl.querySelector('.k-grid-content table')
+      || gridEl.querySelector('tbody')?.closest('table')
+      || null;
+    return { headerTable, contentTable };
+  }
+
+  function findRowByDocNumber(doc, docNumber) {
+    const target = cleanCellText(docNumber);
+    if (!doc || !target) return null;
+    const gridEl = getToDoGridElement(doc);
+    if (!gridEl) return null;
+    const grid = getKendoGridInstance(doc, gridEl);
+    const { contentTable } = getUnlockedGridTables(gridEl);
+    const scope = contentTable || gridEl;
+    const rows = [...scope.querySelectorAll('tbody tr[data-uid], tbody tr.k-master-row, tbody tr')];
+    for (const tr of rows) {
+      if (tr.classList && (tr.classList.contains('k-grouping-row') || tr.classList.contains('k-detail-row'))) continue;
+      let rowDocNo = '';
+      if (grid && typeof grid.dataItem === 'function') {
+        try {
+          const di = grid.dataItem(tr);
+          if (di && di.DocNumber != null) rowDocNo = cleanCellText(di.DocNumber);
+        } catch (e) { /* ignore */ }
+      }
+      if (!rowDocNo) {
+        const link = tr.querySelector && tr.querySelector('a[data-speed-id="docNumber"]');
+        if (link) rowDocNo = cleanCellText(link.textContent);
+      }
+      if (rowDocNo === target) {
+        return { tr, gridEl, grid, docNumber: rowDocNo };
+      }
+    }
+    return null;
+  }
+
+  function readToDoGridRows(doc = (IS_BROWSER ? document : null)) {
+    if (!doc) return { ok: false, error: '找不到頁面環境', rows: [], totalCount: 0 };
+    const pinErr = hasPinGuard(doc);
+    if (pinErr) return { ok: false, pinGuard: true, error: pinErr, rows: [], totalCount: 0 };
+
+    const gridEl = getToDoGridElement(doc);
+    if (!gridEl) {
+      return { ok: false, error: '目前畫面找不到公文清單（#ToDoGrid），請切換至「待辦理／主辦公文清單」後再讀取。', rows: [], totalCount: 0 };
+    }
+    const grid = getKendoGridInstance(doc, gridEl);
+    const { contentTable } = getUnlockedGridTables(gridEl);
+    const scope = contentTable || gridEl;
+    const trList = [...scope.querySelectorAll('tbody tr[data-uid], tbody tr.k-master-row, tbody tr')].filter((tr) => {
+      if (tr.classList && (tr.classList.contains('k-grouping-row') || tr.classList.contains('k-detail-row'))) return false;
+      return true;
+    });
+
+    const rows = [];
+    const seen = new Set();
+    for (const tr of trList) {
+      let item = null;
+      if (grid && typeof grid.dataItem === 'function') {
+        try { item = grid.dataItem(tr); } catch (e) { item = null; }
+      }
+      const docLink = tr.querySelector && tr.querySelector('a[data-speed-id="docNumber"]');
+      const docNumber = cleanCellText((item && item.DocNumber) || (docLink && docLink.textContent));
+      if (!docNumber || seen.has(docNumber)) continue;
+      seen.add(docNumber);
+
+      const chk = tr.querySelector && tr.querySelector('input[type="checkbox"]');
+      const subject = cleanCellText(
+        (item && (item.SubjectDisplay || item.Subject))
+        || (tr.querySelector && (tr.querySelector('a.page-slide-click') || tr.querySelector('td[data-field="SubjectDisplay"]'))?.textContent)
+      );
+      const dueDate = cleanCellText(item && item.Deadline);
+      const decisionDate = cleanCellText(item && item.DecisionDate);
+      const closeoutDate = cleanCellText(item && item.CloseoutDate);
+      const docStatus = closeoutDate ? '已結' : (decisionDate ? '已決行' : '待辦');
+      const uid = cleanCellText((item && item.uid) || (tr.getAttribute && tr.getAttribute('data-uid')));
+
+      rows.push({
+        id: uid || `row-${docNumber}`,
+        uid,
+        docNumber,
+        subject,
+        dueDate,
+        decisionDate,
+        closeoutDate,
+        docStatus,
+        opinionText: '',
+        checkedInGrid: Boolean(chk && chk.checked),
+        hasProjectControlBtn: Boolean(tr.querySelector && tr.querySelector('a[data-speed-id="applyDocToProjectControl"]')),
+      });
+    }
+
+    const totalCount = (grid && grid.dataSource && typeof grid.dataSource.total === 'function')
+      ? Number(grid.dataSource.total() || rows.length)
+      : rows.length;
+
+    return { ok: true, totalCount, rows };
+  }
+
+  function snapshotGridState(doc, docNumber) {
+    const gridEl = getToDoGridElement(doc);
+    const grid = getKendoGridInstance(doc, gridEl);
+    const ds = grid && grid.dataSource;
+    const total = (ds && typeof ds.total === 'function') ? Number(ds.total() || 0) : null;
+    const dataArr = (ds && typeof ds.data === 'function') ? Array.prototype.slice.call(ds.data() || []) : [];
+    const target = cleanCellText(docNumber);
+    const matched = dataArr.find((x) => x && cleanCellText(x.DocNumber) === target) || null;
+    return {
+      total,
+      hasDataSource: Boolean(ds && typeof ds.data === 'function'),
+      presentInDataSource: Boolean(matched),
+      decisionDate: cleanCellText(matched && matched.DecisionDate),
+      closeoutDate: cleanCellText(matched && matched.CloseoutDate),
+      presentInDom: Boolean(findRowByDocNumber(doc, target)),
+    };
+  }
+
+  function selectOnlyRowCheckbox(doc, docNumber) {
+    const gridEl = getToDoGridElement(doc);
+    if (!gridEl) return { ok: false, error: '找不到公文清單（#ToDoGrid）' };
+    const found = findRowByDocNumber(doc, docNumber);
+    if (!found) return { ok: false, error: `目前清單頁找不到文號「${docNumber}」，請確認頁碼或篩選條件。` };
+
+    // 先取消其他列勾選，避免誤對他案執行歸檔或專案管制
+    const checkAll = gridEl.querySelector('input[data-speed-id="checkall"]');
+    if (checkAll && checkAll.checked) {
+      checkAll.click();
+    }
+    const allChecks = [...gridEl.querySelectorAll('tbody tr input[type="checkbox"]')];
+    const targetChk = found.tr.querySelector('input[type="checkbox"]');
+    for (const c of allChecks) {
+      if (c !== targetChk && c.checked) {
+        c.click();
+      }
+    }
+    if (!targetChk) return { ok: false, error: `文號「${docNumber}」該列找不到勾選方塊` };
+    if (!targetChk.checked) targetChk.click();
+    if (!targetChk.checked) {
+      targetChk.checked = true;
+      const win = doc.defaultView || (IS_BROWSER ? window : null);
+      const Ev = (win && win.Event) || Event;
+      targetChk.dispatchEvent(new Ev('change', { bubbles: true }));
+    }
+    return { ok: true, row: found };
+  }
+
+  function getKendoDropDownWidget(doc, selEl) {
+    if (!selEl) return null;
+    const win = (doc && doc.defaultView) || (IS_BROWSER ? window : null);
+    const $ = win && (win.jQuery || win.$);
+    if (!$ || typeof $(selEl).data !== 'function') return null;
+    const $el = $(selEl);
+    try {
+      if (win && win.kendo && typeof win.kendo.widgetInstance === 'function') {
+        const inst = win.kendo.widgetInstance($el);
+        if (inst && typeof inst.value === 'function') return inst;
+      }
+    } catch (e) { /* ignore */ }
+    const direct = $el.data('kendoSpeedDropDownList') || $el.data('kendoDropDownList');
+    if (direct && typeof direct.value === 'function') return direct;
+    try {
+      const allData = $el.data() || {};
+      for (const [k, v] of Object.entries(allData)) {
+        if (/dropdownlist/i.test(k) && v && typeof v.value === 'function') return v;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function isPlaceholderOptionText(txt) {
+    const s = cleanCellText(txt);
+    return !s || /^請選擇/.test(s);
+  }
+
+  function listDropDownEntries(doc, selEl) {
+    if (!selEl) return [];
+    const ddl = getKendoDropDownWidget(doc, selEl);
+    const entries = [];
+    if (ddl && ddl.dataSource && typeof ddl.dataSource.data === 'function') {
+      let raw = [];
+      try { raw = Array.prototype.slice.call(ddl.dataSource.data() || []); } catch (e) { raw = []; }
+      const txtField = (ddl.options && ddl.options.dataTextField) || 'Text';
+      const valField = (ddl.options && ddl.options.dataValueField) || 'Value';
+      for (let i = 0; i < raw.length; i++) {
+        const it = raw[i];
+        let text = '';
+        let val = '';
+        if (it && typeof it === 'object') {
+          text = cleanCellText(it[txtField] ?? it.Text ?? it.text ?? it.Name ?? it.name ?? it.Label ?? '');
+          const rawV = it[valField] !== undefined ? it[valField] : (it.Value !== undefined ? it.Value : (it.value !== undefined ? it.value : it.Id));
+          val = rawV == null ? '' : String(rawV).trim();
+        } else {
+          text = cleanCellText(it);
+          val = text;
+        }
+        if (isPlaceholderOptionText(text) && !val) continue;
+        if (isPlaceholderOptionText(text)) continue;
+        entries.push({ idx: i, text, val, source: 'kendo' });
+      }
+      if (entries.length) return entries;
+    }
+    if (selEl.options && selEl.options.length) {
+      for (let i = 0; i < selEl.options.length; i++) {
+        const opt = selEl.options[i];
+        const text = cleanCellText(opt.textContent);
+        const val = String(opt.value || '').trim();
+        if (isPlaceholderOptionText(text)) continue;
+        entries.push({ idx: i, text, val, source: 'native' });
+      }
+    }
+    return entries;
+  }
+
+  function readDropDownSelectedText(doc, selEl) {
+    if (!selEl) return '';
+    const ddl = getKendoDropDownWidget(doc, selEl);
+    if (ddl) {
+      const val = typeof ddl.value === 'function' ? String(ddl.value() ?? '').trim() : '';
+      const txt = typeof ddl.text === 'function' ? cleanCellText(ddl.text()) : '';
+      if (txt && !isPlaceholderOptionText(txt) && val !== '') return txt;
+      if (txt && !isPlaceholderOptionText(txt)) return txt;
+    }
+    if (selEl.options && selEl.selectedIndex >= 0 && selEl.options[selEl.selectedIndex]) {
+      const opt = selEl.options[selEl.selectedIndex];
+      const txt = cleanCellText(opt.textContent);
+      if (txt && !isPlaceholderOptionText(txt)) return txt;
+    }
+    try {
+      const wrap = selEl.closest && selEl.closest('.k-dropdown, .k-widget');
+      const kInp = wrap && wrap.querySelector && wrap.querySelector('.k-input');
+      const txt = cleanCellText(kInp && kInp.textContent);
+      if (txt && !isPlaceholderOptionText(txt)) return txt;
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  async function selectKendoDropdownByValue(doc, selEl, value, opts = null) {
+    if (!selEl) return '';
+    const targetVal = String(value || '').trim();
+    const win = doc.defaultView || (IS_BROWSER ? window : null);
+    const $ = win && (win.jQuery || win.$);
+    const ddl = getKendoDropDownWidget(doc, selEl);
+    if (ddl && typeof ddl.value === 'function') {
+      assertNotAborted(opts);
+      const guard = hasPinGuard(doc);
+      if (guard) throw new Error(guard);
+      ddl.value(targetVal);
+      if (typeof ddl.trigger === 'function') ddl.trigger('change');
+      if ($ && typeof $(selEl).trigger === 'function') $(selEl).trigger('change');
+      try {
+        const Ev = (win && win.Event) || Event;
+        selEl.dispatchEvent(new Ev('change', { bubbles: true }));
+      } catch (e) { /* ignore */ }
+      const txt = typeof ddl.text === 'function' ? cleanCellText(ddl.text()) : targetVal;
+      return txt || targetVal;
+    }
+    if (selEl.options && selEl.options.length) {
+      for (let i = 0; i < selEl.options.length; i++) {
+        if (String(selEl.options[i].value || '').trim() === targetVal) {
+          selEl.selectedIndex = i;
+          selEl.value = selEl.options[i].value;
+          const Ev = (win && win.Event) || Event;
+          selEl.dispatchEvent(new Ev('change', { bubbles: true }));
+          return cleanCellText(selEl.options[i].textContent) || targetVal;
+        }
+      }
+    }
+    return '';
+  }
+
+  async function selectKendoDropdownByMatch(doc, selEl, keyword, opts = null) {
+    const kw = cleanCellText(keyword);
+    if (!selEl || !kw) return { ok: false, skipped: true, text: '' };
+    assertNotAborted(opts);
+    const guard = hasPinGuard(doc);
+    if (guard) throw new Error(guard);
+
+    const entries = listDropDownEntries(doc, selEl);
+    const match = entries.find((e) => e.val && e.val === kw)
+      || entries.find((e) => e.text === kw)
+      || entries.find((e) => e.text.includes(kw));
+
+    const win = (doc && doc.defaultView) || (IS_BROWSER ? window : null);
+    const $ = win && (win.jQuery || win.$);
+    const ddl = getKendoDropDownWidget(doc, selEl);
+
+    if (match) {
+      if (ddl && match.source === 'kendo') {
+        let applied = false;
+        if (match.val !== '' && typeof ddl.value === 'function') {
+          ddl.value(match.val);
+          const curVal = String(ddl.value() ?? '').trim();
+          if (curVal === match.val) applied = true;
+        }
+        if (!applied && typeof ddl.select === 'function') {
+          const hasOptLabel = Boolean(ddl.options && ddl.options.optionLabel);
+          ddl.select(hasOptLabel ? match.idx + 1 : match.idx);
+        }
+        if (typeof ddl.trigger === 'function') ddl.trigger('change');
+        if ($ && typeof $(selEl).trigger === 'function') $(selEl).trigger('change');
+        try {
+          const Ev = (win && win.Event) || Event;
+          selEl.dispatchEvent(new Ev('change', { bubbles: true }));
+        } catch (e) { /* ignore */ }
+        return { ok: true, text: match.text, value: match.val };
+      }
+      if (selEl.options && selEl.options[match.idx]) {
+        selEl.selectedIndex = match.idx;
+        selEl.value = selEl.options[match.idx].value;
+        if (ddl && typeof ddl.value === 'function' && match.val !== '') {
+          try { ddl.value(match.val); } catch (e) { /* ignore */ }
+          if (typeof ddl.trigger === 'function') {
+            try { ddl.trigger('change'); } catch (e) { /* ignore */ }
+          }
+        }
+        if ($ && typeof $(selEl).trigger === 'function') $(selEl).trigger('change');
+        const Ev = (win && win.Event) || Event;
+        selEl.dispatchEvent(new Ev('change', { bubbles: true }));
+        return { ok: true, text: match.text, value: match.val };
+      }
+    }
+
+    // 最後備援：直接比對 Kendo listbox DOM（#<id>_listbox li）
+    if (selEl.id && doc.getElementById) {
+      const lb = doc.getElementById(`${selEl.id}_listbox`);
+      if (lb && lb.querySelectorAll) {
+        const lis = [...lb.querySelectorAll('li')].filter((li) => !isPlaceholderOptionText(li.textContent));
+        const hitLi = lis.find((li) => cleanCellText(li.textContent) === kw)
+          || lis.find((li) => cleanCellText(li.textContent).includes(kw));
+        if (hitLi) {
+          if (ddl && typeof ddl.select === 'function') {
+            try {
+              ddl.select($ ? $(hitLi) : hitLi);
+              if (typeof ddl.trigger === 'function') ddl.trigger('change');
+            } catch (e) { hitLi.click && hitLi.click(); }
+          } else if (hitLi.click) {
+            hitLi.click();
+          }
+          if ($ && typeof $(selEl).trigger === 'function') $(selEl).trigger('change');
+          return { ok: true, text: cleanCellText(hitLi.textContent), value: '' };
+        }
+      }
+    }
+    return { ok: false, notFound: true, text: '' };
+  }
+
+  function readArchiveModalState(doc) {
+    if (!doc) return { ok: false, error: '找不到文件環境' };
+    const decisionSel = doc.getElementById('DecisionType');
+    const modalWrap = decisionSel && (decisionSel.closest?.('.k-window, .modal, .form-box') || decisionSel);
+    if (!decisionSel || !isVisible(modalWrap)) {
+      return { ok: false, error: '目前畫面尚未開啟「決行歸檔註記」視窗，請先打開任一筆歸檔視窗並選好決行單位／人員／數量後再抓。' };
+    }
+    const decDdl = getKendoDropDownWidget(doc, decisionSel);
+    const rawDecVal = decDdl && typeof decDdl.value === 'function'
+      ? String(decDdl.value() ?? '').trim()
+      : String(decisionSel.value || '').trim();
+    const decisionType = ['3', '6'].includes(rawDecVal) ? rawDecVal : '';
+    const unitSel = doc.getElementById('DecisionDecisionUnitId');
+    const userSel = doc.getElementById('DecisionUserId');
+    const descEl = doc.getElementById('DecisionDescription');
+    const qtyEl = doc.getElementById('Quantity');
+    const rawQty = cleanCellText(qtyEl && qtyEl.value);
+    const qtyNum = Number(rawQty);
+    const quantity = (rawQty && Number.isInteger(qtyNum) && qtyNum >= 1 && qtyNum <= 9999) ? String(qtyNum) : '';
+    return {
+      ok: true,
+      decisionType,
+      opinionText: cleanCellText(descEl && descEl.value),
+      decisionUnit: readDropDownSelectedText(doc, unitSel),
+      decisionUser: readDropDownSelectedText(doc, userSel),
+      quantity,
+    };
+  }
+
+  let activeArchiveWatcherCleanup = null;
+  function stopArchiveConfirmWatcher() {
+    if (typeof activeArchiveWatcherCleanup === 'function') {
+      try { activeArchiveWatcherCleanup(); } catch (e) { /* ignore */ }
+    }
+    activeArchiveWatcherCleanup = null;
+  }
+
+  function attachArchiveConfirmWatcher(doc, confirmBtn, docNumber, beforeSnapshot, origin) {
+    stopArchiveConfirmWatcher();
+    if (!doc || !confirmBtn || !origin || !IS_BROWSER) return;
+    let active = true;
+    let checking = false;
+
+    const onConfirmClick = () => {
+      if (!active || checking) return;
+      checking = true;
+      // 在視窗關閉前先讀取承辦人本次選擇的決行單位／人員／數量（若前面空白可供後續批次沿用）
+      const snapState = readArchiveModalState(doc);
+      const capturedFields = snapState && snapState.ok
+        ? {
+            decisionUnit: snapState.decisionUnit || '',
+            decisionUser: snapState.decisionUser || '',
+            quantity: snapState.quantity || '',
+          }
+        : null;
+
+      (async () => {
+        try {
+          // 1. 等歸檔彈窗確實關閉（若驗證失敗未關閉則不動作，允許承辦人修正後再按確定）
+          const closeEnd = Date.now() + 6000;
+          let closed = false;
+          while (active && Date.now() < closeEnd) {
+            await sleep(180);
+            if (!active) return;
+            const pinErr = hasPinGuard(doc);
+            if (pinErr) {
+              stopArchiveConfirmWatcher();
+              window.postMessage({
+                type: 'GW_SPEED30_ARCHIVE_CONFIRMED',
+                docNumber: cleanCellText(docNumber),
+                verified: false,
+                pinGuard: true,
+                error: pinErr,
+              }, origin);
+              return;
+            }
+            const decEl = doc.getElementById('DecisionType');
+            const wrap = decEl && (decEl.closest?.('.k-window, .modal, .form-box') || decEl);
+            if (!decEl || !isVisible(wrap)) {
+              closed = true;
+              break;
+            }
+          }
+          if (!active || !closed) {
+            checking = false;
+            return;
+          }
+
+          // 2. 等候清單 dataSource 重新載入後執行避坑 3 驗證（至多 3 秒）
+          await sleep(420);
+          const verifyEnd = Date.now() + 2600;
+          let lastVer = null;
+          while (active && Date.now() < verifyEnd) {
+            lastVer = verifyArchiveCompleted(doc, docNumber, beforeSnapshot);
+            if (lastVer.ok || lastVer.pinGuard || lastVer.hasError) break;
+            await sleep(260);
+          }
+          if (!active) return;
+          stopArchiveConfirmWatcher();
+          window.postMessage({
+            type: 'GW_SPEED30_ARCHIVE_CONFIRMED',
+            docNumber: cleanCellText(docNumber),
+            verified: Boolean(lastVer && lastVer.ok),
+            pinGuard: Boolean(lastVer && lastVer.pinGuard),
+            summary: (lastVer && lastVer.summary) || '',
+            error: (lastVer && lastVer.error) || '',
+            capturedFields,
+          }, origin);
+        } catch (err) {
+          checking = false;
+        }
+      })();
+    };
+
+    confirmBtn.addEventListener('click', onConfirmClick, true);
+    activeArchiveWatcherCleanup = () => {
+      active = false;
+      try { confirmBtn.removeEventListener('click', onConfirmClick, true); } catch (e) { /* ignore */ }
+    };
+  }
+
+  async function waitForElement(doc, finder, timeoutMs = 5000, opts = null) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() <= end) {
+      assertNotAborted(opts);
+      const pinErr = hasPinGuard(doc);
+      if (pinErr) throw new Error(pinErr);
+      let el = null;
+      try { el = finder(); } catch (e) { el = null; }
+      if (el) return el;
+      await sleep(120);
+    }
+    return null;
+  }
+
+  async function openAndFillArchiveModal(doc, docNumber, archiveOpts = {}, opts = null) {
+    resetRunLog('ARCHIVE_FILL', {
+      decisionType: String((archiveOpts && archiveOpts.decisionType) || '').trim(),
+      hasUnitKw: Boolean(archiveOpts && archiveOpts.decisionUnit),
+      hasUserKw: Boolean(archiveOpts && archiveOpts.decisionUser),
+      hasQty: Boolean(archiveOpts && archiveOpts.quantity),
+      watchConfirm: Boolean(archiveOpts && archiveOpts.watchConfirm),
+    });
+    if (!doc) return { ok: false, error: '找不到文件環境', runLog: lastRunLog };
+    assertNotAborted(opts);
+    const pinErr = hasPinGuard(doc);
+    if (pinErr) {
+      logRunStep('archive_pin_guard');
+      return { ok: false, pinGuard: true, error: pinErr, runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+    }
+
+    const decisionType = String(archiveOpts.decisionType || '').trim();
+    if (!['3', '6'].includes(decisionType)) {
+      logRunStep('archive_invalid_type');
+      return { ok: false, error: '請先選擇歸檔決行類別：「單發（3）」或「單位檔案室(存查)（6）」。', runLog: lastRunLog };
+    }
+    const opinionText = cleanCellText(archiveOpts.opinionText || (decisionType === '3' ? '發' : '如擬'));
+
+    const beforeSnapshot = snapshotGridState(doc, docNumber);
+
+    // 若歸檔彈窗尚未開啟，則勾選指定文號列並點工具列「決行歸檔註記」
+    let decisionSel = doc.getElementById('DecisionType');
+    if (!decisionSel || !isVisible(decisionSel.closest?.('.k-window, .modal, .form-box') || decisionSel)) {
+      const picked = selectOnlyRowCheckbox(doc, docNumber);
+      logRunStep('archive_select_row', { ok: picked.ok });
+      if (!picked.ok) return { ok: false, error: picked.error, runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+
+      const archiveBtn = doc.querySelector('a[data-speed-id="DecisionArchiveNotes"]');
+      if (!archiveBtn || !isVisible(archiveBtn)) {
+        logRunStep('archive_trigger_missing');
+        return { ok: false, error: '找不到工具列「決行歸檔註記」按鈕，請確認目前位於待辦／待歸檔清單頁。', runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+      }
+      await sleep(120);
+      assertNotAborted(opts);
+      const pinBeforeClick = hasPinGuard(doc);
+      if (pinBeforeClick) return { ok: false, pinGuard: true, error: pinBeforeClick, runLog: lastRunLog };
+      archiveBtn.click();
+
+      decisionSel = await waitForElement(doc, () => doc.getElementById('DecisionType'), 5000, opts);
+      logRunStep('archive_modal_wait', { opened: Boolean(decisionSel) });
+      if (!decisionSel) {
+        return { ok: false, error: '點擊「決行歸檔註記」後未偵測到歸檔彈窗（#DecisionType），請檢查系統是否有提示訊息。', runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+      }
+    } else {
+      logRunStep('archive_modal_already_open');
+    }
+
+    assertNotAborted(opts);
+    const pinMid = hasPinGuard(doc);
+    if (pinMid) return { ok: false, pinGuard: true, error: pinMid };
+
+    const pickedLabel = await selectKendoDropdownByValue(doc, decisionSel, decisionType, opts);
+    if (!pickedLabel) {
+      return { ok: false, error: `無法設定決行類別代碼「${decisionType}」，請人工核對歸檔表單。` };
+    }
+
+    // 等待分類號／案次號連動載入穩定（至多 1.6 秒）
+    const folderSel = doc.getElementById('FolderNumber');
+    const classSel = doc.getElementById('ClassificationNumberIdentityList');
+    const waitEnd = Date.now() + 1600;
+    while (Date.now() < waitEnd) {
+      assertNotAborted(opts);
+      const hasClass = classSel && classSel.options && classSel.options.length > 0;
+      const hasFolder = folderSel && folderSel.options && folderSel.options.length > 0;
+      if (hasClass || hasFolder) break;
+      await sleep(140);
+    }
+    await sleep(160);
+
+    const descEl = doc.getElementById('DecisionDescription');
+    if (descEl && opinionText) {
+      setFieldValue(descEl, opinionText);
+    }
+
+    const filledParts = [pickedLabel, opinionText ? `批示「${opinionText}」` : ''].filter(Boolean);
+    const warnings = [];
+    const decisionUnitKw = cleanCellText(archiveOpts.decisionUnit);
+    const decisionUserKw = cleanCellText(archiveOpts.decisionUser);
+    const rawQty = cleanCellText(archiveOpts.quantity);
+    const qtyNum = Number(rawQty);
+    const quantityStr = (rawQty && Number.isInteger(qtyNum) && qtyNum >= 1 && qtyNum <= 9999) ? String(qtyNum) : '';
+
+    // 決行單位（#DecisionDecisionUnitId，data-role="speeddropdownlist"）→ 連動等待決行人員載入
+    const unitSel = doc.getElementById('DecisionDecisionUnitId');
+    const userSel = doc.getElementById('DecisionUserId');
+    let pickedUnitText = '';
+    if (decisionUnitKw && unitSel) {
+      // 等待單位清單載入完成（至多 1.5 秒）
+      const unitWaitEnd = Date.now() + 1500;
+      while (Date.now() < unitWaitEnd && listDropDownEntries(doc, unitSel).length === 0) {
+        assertNotAborted(opts);
+        await sleep(120);
+      }
+      const unitRes = await selectKendoDropdownByMatch(doc, unitSel, decisionUnitKw, opts);
+      logRunStep('archive_set_unit', {
+        optCount: listDropDownEntries(doc, unitSel).length,
+        hasWidget: Boolean(getKendoDropDownWidget(doc, unitSel)),
+        matched: unitRes.ok,
+      });
+      if (unitRes.ok) {
+        pickedUnitText = unitRes.text;
+        filledParts.push(`單位「${pickedUnitText}」`);
+        // 選完決行單位後等待連動之「決行人員」清單載入（至多 2.5 秒）
+        if (userSel) {
+          const userWaitEnd = Date.now() + 2500;
+          while (Date.now() < userWaitEnd) {
+            assertNotAborted(opts);
+            const userEntries = listDropDownEntries(doc, userSel);
+            if (userEntries.length > 0 && (!decisionUserKw || userEntries.some((e) => e.val === decisionUserKw || e.text === decisionUserKw || e.text.includes(decisionUserKw)))) {
+              break;
+            }
+            await sleep(140);
+          }
+          await sleep(120);
+          logRunStep('archive_wait_users', { optCount: listDropDownEntries(doc, userSel).length });
+        }
+      } else {
+        warnings.push(`決行單位未命中「${decisionUnitKw}」`);
+      }
+    }
+
+    // 決行人員（#DecisionUserId，data-role="speeddropdownlist"）
+    let pickedUserText = '';
+    if (decisionUserKw && userSel) {
+      const userRes = await selectKendoDropdownByMatch(doc, userSel, decisionUserKw, opts);
+      logRunStep('archive_set_user', {
+        optCount: listDropDownEntries(doc, userSel).length,
+        hasWidget: Boolean(getKendoDropDownWidget(doc, userSel)),
+        matched: userRes.ok,
+      });
+      if (userRes.ok) {
+        pickedUserText = userRes.text;
+        filledParts.push(`人員「${pickedUserText}」`);
+      } else {
+        warnings.push(`決行人員未命中「${decisionUserKw}」`);
+      }
+    }
+
+    // 數量（#Quantity，預設 0 屬必填欄）
+    const qtyEl = doc.getElementById('Quantity');
+    let filledQty = '';
+    if (quantityStr && qtyEl && !qtyEl.disabled) {
+      setFieldValue(qtyEl, quantityStr);
+      const win = doc.defaultView || (IS_BROWSER ? window : null);
+      const $ = win && (win.jQuery || win.$);
+      if ($ && typeof $(qtyEl).trigger === 'function') {
+        try { $(qtyEl).trigger('change'); } catch (e) { /* ignore */ }
+      }
+      filledQty = quantityStr;
+      filledParts.push(`數量 ${quantityStr} 頁`);
+      logRunStep('archive_set_qty', { applied: true });
+    }
+
+    // 執行結束自動檢查：核對必填欄（決行單位、決行人員、數量）是否確實就定位
+    const archiveIssues = warnings.map((w) => ({ field: '歸檔欄位', reason: w }));
+    if (unitSel && !readDropDownSelectedText(doc, unitSel) && !warnings.some((w) => w.includes('決行單位'))) {
+      archiveIssues.push({ field: '決行單位', reason: '尚未選取（可先在視窗選一次再按「📌 抓視窗」記住）' });
+    }
+    if (userSel && !readDropDownSelectedText(doc, userSel) && !warnings.some((w) => w.includes('決行人員'))) {
+      archiveIssues.push({ field: '決行人員', reason: '尚未選取' });
+    }
+    if (qtyEl) {
+      const curQtyNum = Number(cleanCellText(qtyEl.value));
+      if (!Number.isInteger(curQtyNum) || curQtyNum < 1) {
+        archiveIssues.push({ field: '數量', reason: '目前為 0（屬必填欄，請填入頁數）' });
+      }
+    }
+
+    const pinFinal = hasPinGuard(doc);
+    if (pinFinal) return { ok: false, pinGuard: true, error: pinFinal, runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(doc) };
+
+    const archiveSnap = snapshotSpeed30StateSafe(doc);
+    logRunStep('archive_self_check', { issueCount: archiveIssues.length, unitSelected: archiveSnap.unitSelected, userSelected: archiveSnap.userSelected, quantityValid: archiveSnap.quantityValid });
+
+    // 🔒 安全護欄：絕不自動點擊確定送出！改以紅框標示 a[data-speed-control="Confirmed"]
+    const confirmBtn = doc.querySelector('a[data-speed-control="Confirmed"]')
+      || [...doc.querySelectorAll('.form-footer a.btn-primary, .k-window a.btn-primary')].find((a) => isVisible(a) && /確定/.test(a.textContent || ''));
+    const warnSuffix = warnings.length ? `（⚠ ${warnings.join('、')}，請人工補選）` : '';
+    const autoNextHint = archiveOpts.watchConfirm ? '，送出成功後將自動開啟下一筆' : '';
+    if (confirmBtn) {
+      highlightGuard(
+        doc,
+        confirmBtn,
+        `🔒 已備妥：${filledParts.join('／')}${warnSuffix}。請核對無誤後親自點擊紅框「確定」${autoNextHint}。`
+      );
+      if (archiveOpts.watchConfirm && opts && opts.origin) {
+        attachArchiveConfirmWatcher(doc, confirmBtn, docNumber, beforeSnapshot, opts.origin);
+      } else {
+        stopArchiveConfirmWatcher();
+      }
+    }
+
+    return {
+      ok: true,
+      pausedAtConfirm: true,
+      autoSubmitted: false,
+      docNumber: cleanCellText(docNumber),
+      decisionType,
+      decisionLabel: pickedLabel,
+      opinionText,
+      decisionUnit: pickedUnitText,
+      decisionUser: pickedUserText,
+      quantity: filledQty,
+      warnings,
+      issues: archiveIssues,
+      runLog: lastRunLog,
+      snapshot: archiveSnap,
+      beforeSnapshot,
+      summary: `已備妥歸檔：${filledParts.join('／')}${warnSuffix}（停在確定前，不自動送出）`,
+    };
+  }
+
+  function verifyArchiveCompleted(doc, docNumber, beforeSnapshot = null) {
+    if (!doc) return { ok: false, error: '找不到頁面環境' };
+    const pinErr = hasPinGuard(doc);
+    if (pinErr) return { ok: false, pinGuard: true, error: pinErr };
+
+    // 1. 檢查歸檔彈窗是否仍開啟
+    const decisionSel = doc.getElementById('DecisionType');
+    const modalWrap = decisionSel && (decisionSel.closest?.('.k-window, .modal, .form-box') || decisionSel);
+    if (modalWrap && isVisible(modalWrap)) {
+      return { ok: false, stillOpen: true, error: `文號 ${docNumber} 的歸檔彈窗尚未關閉，請先完成送出或取消後再繼續。` };
+    }
+
+    // 2. 檢查是否有可見錯誤訊息
+    const errNodes = [...doc.querySelectorAll('.k-notification-error, .alert-danger, .validation-summary-errors, .field-validation-error')];
+    const visibleErr = errNodes.find((el) => isVisible(el) && cleanCellText(el.textContent));
+    if (visibleErr) {
+      return { ok: false, hasError: true, error: `偵測到系統錯誤提示（${cleanCellText(visibleErr.textContent).slice(0, 60)}），已暫停請人工核對。` };
+    }
+
+    // 3. 避坑 3：不得單憑 DOM 找不到就判成功，須驗證 dataSource 確無該文號且筆數減少，或該筆決行／結案狀態已更新
+    const after = snapshotGridState(doc, docNumber);
+    if (!after.hasDataSource) {
+      return { ok: false, uncertain: true, error: `無法讀取清單資料源（dataSource）以核對文號 ${docNumber} 歸檔狀態，已安全暫停請人工確認。` };
+    }
+
+    const prevTotal = beforeSnapshot && typeof beforeSnapshot.total === 'number' ? beforeSnapshot.total : null;
+    if (!after.presentInDataSource) {
+      if (prevTotal == null || (typeof after.total === 'number' && after.total < prevTotal)) {
+        return { ok: true, verified: true, summary: `文號 ${docNumber} 已確認從清單移除（總筆數 ${prevTotal ?? '—'} → ${after.total}）。` };
+      }
+      return {
+        ok: false,
+        uncertain: true,
+        error: `目前頁資料源未見文號 ${docNumber}，但清單總筆數未減少（仍為 ${after.total}，可能位於其他分頁），已安全暫停請人工核對。`,
+      };
+    }
+
+    const prevDec = cleanCellText(beforeSnapshot && beforeSnapshot.decisionDate);
+    const prevClose = cleanCellText(beforeSnapshot && beforeSnapshot.closeoutDate);
+    if ((!prevDec && after.decisionDate) || (!prevClose && after.closeoutDate)) {
+      return { ok: true, verified: true, summary: `文號 ${docNumber} 決行／結案註記狀態已更新。` };
+    }
+
+    return {
+      ok: false,
+      uncertain: true,
+      error: `文號 ${docNumber} 仍存在於清單且決行／結案狀態未變化，無法確認歸檔是否成功，已安全暫停請人工確認。`,
+    };
+  }
+
+  async function openProjectControlForDoc(doc, docNumber, payload = {}, opts = null) {
+    if (!doc) return { ok: false, error: '找不到頁面環境' };
+    assertNotAborted(opts);
+    const pinErr = hasPinGuard(doc);
+    if (pinErr) return { ok: false, pinGuard: true, error: pinErr };
+
+    const found = findRowByDocNumber(doc, docNumber);
+    if (!found) {
+      return { ok: false, error: `目前清單找不到文號「${docNumber}」，請先切至對應頁面後重試。` };
+    }
+    const triggerBtn = found.tr.querySelector('a[data-speed-id="applyDocToProjectControl"]');
+    if (!triggerBtn) {
+      return {
+        ok: false,
+        error: `文號「${docNumber}」該列未顯示「專案管制申請」按鈕（applyDocToProjectControl），請先切換至「表單作業 → 專案管制案件申請」清單再操作。`,
+      };
+    }
+    triggerBtn.click();
+
+    const opened = await waitForElement(
+      doc,
+      () => doc.getElementById('ApplyMonitorItem') || doc.getElementById('ApplyDescription') || doc.getElementById('ApplyProjectControl'),
+      5500,
+      opts
+    );
+    if (!opened) {
+      return { ok: false, error: `點擊文號「${docNumber}」專案管制申請鈕後表單未載入，請檢查系統提示。` };
+    }
+    await sleep(160);
+    return fillExtensionModal(payload, doc, opts);
+  }
+
+  function openDocFromGrid(doc, docNumber) {
+    if (!doc) return { ok: false, error: '找不到頁面環境' };
+    const pinErr = hasPinGuard(doc);
+    if (pinErr) return { ok: false, pinGuard: true, error: pinErr };
+    const found = findRowByDocNumber(doc, docNumber);
+    if (!found) {
+      return { ok: false, error: `目前清單頁面找不到文號「${docNumber}」，請翻至該文號所在分頁後再試。` };
+    }
+    const link = found.tr.querySelector('a[data-speed-id="docNumber"]');
+    if (!link) {
+      return { ok: false, error: `文號「${docNumber}」該列找不到開文連結（a[data-speed-id="docNumber"]）。` };
+    }
+    link.click();
+    return { ok: true, docNumber: cleanCellText(docNumber), summary: `已開啟公文 ${docNumber}` };
+  }
+
+  // ---------- Kendo Grid 最右側「小幫手」快捷欄（掛鉤 dataBound + tr[data-uid]，避開分組列與鎖定欄） ----------
+  let helperColEnabled = true;
+
+  function renderGridHelperColumn(doc, origin) {
+    if (!doc || !IS_BROWSER) return;
+    const gridEl = getToDoGridElement(doc);
+    if (!gridEl) return;
+    const grid = getKendoGridInstance(doc, gridEl);
+    const { headerTable, contentTable } = getUnlockedGridTables(gridEl);
+    if (!contentTable) return;
+
+    if (!helperColEnabled) {
+      gridEl.querySelectorAll('.gw-helper-th, .gw-helper-td').forEach((n) => { try { n.remove(); } catch (e) {} });
+      return;
+    }
+
+    if (headerTable) {
+      const hRow = headerTable.querySelector('thead tr');
+      if (hRow && !hRow.querySelector('.gw-helper-th')) {
+        const th = doc.createElement('th');
+        th.className = 'k-header gw-helper-th';
+        th.textContent = '小幫手';
+        th.style.cssText = 'width:118px;text-align:center;font-weight:800;color:#14532d;background:#eef8f1;';
+        hRow.appendChild(th);
+      }
+    }
+
+    const trs = [...contentTable.querySelectorAll('tbody tr[data-uid]')];
+    for (const tr of trs) {
+      if (tr.classList && (tr.classList.contains('k-grouping-row') || tr.classList.contains('k-detail-row'))) continue;
+      if (tr.closest && tr.closest('.k-grid-content-locked')) continue;
+      if (tr.querySelector('.gw-helper-td')) continue;
+
+      let docNo = '';
+      if (grid && typeof grid.dataItem === 'function') {
+        try {
+          const di = grid.dataItem(tr);
+          if (di && di.DocNumber != null) docNo = cleanCellText(di.DocNumber);
+        } catch (e) { /* ignore */ }
+      }
+      if (!docNo) {
+        const a = tr.querySelector('a[data-speed-id="docNumber"]');
+        if (a) docNo = cleanCellText(a.textContent);
+      }
+      if (!docNo) continue;
+
+      const td = doc.createElement('td');
+      td.className = 'gw-helper-td';
+      td.style.cssText = 'white-space:nowrap;text-align:center;padding:2px 4px;';
+
+      const makeBtn = (txt, action, title) => {
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.textContent = txt;
+        b.title = title;
+        b.style.cssText = 'margin:0 2px;padding:2px 5px;border:1px solid #1f6640;border-radius:5px;background:#f4fbf6;color:#14532d;font:700 11px/1.3 "Microsoft JhengHei",sans-serif;cursor:pointer;';
+        b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (origin) {
+            window.postMessage({ type: 'GW_SPEED30_ROW_ACTION', docNumber: docNo, action }, origin);
+          }
+        });
+        return b;
+      };
+
+      if (tr.querySelector('a[data-speed-id="applyDocToProjectControl"]')) {
+        td.appendChild(makeBtn('📋 專案', 'project_control', `一鍵開啟並填入 ${docNo} 專案管制申請（不自動送出）`));
+      }
+      if (doc.querySelector('a[data-speed-id="DecisionArchiveNotes"]')) {
+        td.appendChild(makeBtn('📁 歸檔', 'archive', `一鍵開啟並填入 ${docNo} 決行歸檔註記（不自動送出）`));
+      }
+      tr.appendChild(td);
+    }
+
+    if (grid && !grid.__gwHelperBound && typeof grid.bind === 'function') {
+      grid.__gwHelperBound = true;
+      grid.bind('dataBound', () => {
+        setTimeout(() => renderGridHelperColumn(doc, origin), 60);
+      });
+    }
+  }
+
   if (IS_BROWSER) {
     let busy = false;
     let activeReqId = '';
@@ -503,14 +1906,77 @@
           if (!reqId || reqId === activeReqId) currentRunToken += 1;
           return;
         }
-        if (type !== 'GW_SPEED30_EXT_FILL' && type !== 'GW_SPEED30_REPORT_ASSIST') return;
+        const VALID_TYPES = new Set([
+          'GW_SPEED30_EXT_FILL',
+          'GW_SPEED30_REPORT_ASSIST',
+          'GW_SPEED30_READ_GRID',
+          'GW_SPEED30_OPEN_PROJECT_CONTROL',
+          'GW_SPEED30_OPEN_ARCHIVE',
+          'GW_SPEED30_READ_ARCHIVE_MODAL',
+          'GW_SPEED30_STOP_ARCHIVE_WATCH',
+          'GW_SPEED30_INSPECT_LOG',
+          'GW_SPEED30_VERIFY_ARCHIVE',
+          'GW_SPEED30_OPEN_DOC',
+          'GW_SPEED30_TOGGLE_HELPER_COL',
+        ]);
+        if (!VALID_TYPES.has(type)) return;
 
         const reply = (res) => {
           window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
         };
 
+        if (type === 'GW_SPEED30_READ_GRID') {
+          try {
+            renderGridHelperColumn(document, targetOrigin);
+            reply(readToDoGridRows(document));
+          } catch (err) {
+            reply({ ok: false, error: String((err && err.message) || err) });
+          }
+          return;
+        }
+        if (type === 'GW_SPEED30_TOGGLE_HELPER_COL') {
+          helperColEnabled = !(payload && payload.enabled === false);
+          renderGridHelperColumn(document, targetOrigin);
+          reply({ ok: true, enabled: helperColEnabled });
+          return;
+        }
+        if (type === 'GW_SPEED30_VERIFY_ARCHIVE') {
+          try {
+            stopArchiveConfirmWatcher();
+            reply(verifyArchiveCompleted(document, payload && payload.docNumber, payload && payload.beforeSnapshot));
+          } catch (err) {
+            reply({ ok: false, error: String((err && err.message) || err) });
+          }
+          return;
+        }
+        if (type === 'GW_SPEED30_READ_ARCHIVE_MODAL') {
+          try {
+            reply(readArchiveModalState(document));
+          } catch (err) {
+            reply({ ok: false, error: String((err && err.message) || err) });
+          }
+          return;
+        }
+        if (type === 'GW_SPEED30_STOP_ARCHIVE_WATCH') {
+          stopArchiveConfirmWatcher();
+          reply({ ok: true });
+          return;
+        }
+        if (type === 'GW_SPEED30_INSPECT_LOG') {
+          reply({ ok: true, runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(document) });
+          return;
+        }
+        if (type === 'GW_SPEED30_OPEN_DOC') {
+          try {
+            reply(openDocFromGrid(document, payload && payload.docNumber));
+          } catch (err) {
+            reply({ ok: false, error: String((err && err.message) || err) });
+          }
+          return;
+        }
+
         if (busy) {
-          reply({ ok: false, error: '目前已有專案管制申請或報表作業執行中，請稍候再試。' });
+          reply({ ok: false, error: '目前已有專案管制申請或歸檔作業執行中，請稍候再試。' });
           return;
         }
 
@@ -518,27 +1984,58 @@
         activeReqId = String(reqId || '');
         const runToken = ++currentRunToken;
         try {
-          const res = type === 'GW_SPEED30_EXT_FILL'
-            ? await fillExtensionModal(payload || {}, document, { runToken })
-            : await assistReportViewer((payload && payload.mode) || ev.data.mode || 'pdf', document);
-          reply(res);
+          let res;
+          if (type === 'GW_SPEED30_EXT_FILL') {
+            res = await fillExtensionModal(payload || {}, document, { runToken });
+          } else if (type === 'GW_SPEED30_REPORT_ASSIST') {
+            res = await assistReportViewer((payload && payload.mode) || ev.data.mode || 'pdf', document);
+          } else if (type === 'GW_SPEED30_OPEN_PROJECT_CONTROL') {
+            res = await openProjectControlForDoc(document, payload && payload.docNumber, (payload && payload.extPayload) || {}, { runToken });
+          } else if (type === 'GW_SPEED30_OPEN_ARCHIVE') {
+            res = await openAndFillArchiveModal(document, payload && payload.docNumber, (payload && payload.archiveOpts) || {}, { runToken, origin: targetOrigin });
+          }
+          reply(res || { ok: false, error: '未收到執行結果' });
         } catch (err) {
-          reply({ ok: false, error: String(err && err.message || err) });
+          logRunStep('error', { errType: String((err && err.name) || 'Error') });
+          reply({ ok: false, error: String(err && err.message || err), runLog: lastRunLog, snapshot: snapshotSpeed30StateSafe(document) });
         } finally {
           busy = false;
           activeReqId = '';
         }
       });
+
+      // 清單載入後自動嘗試掛載最右側「小幫手」欄（每 1.5 秒試探至多 8 次，不影響頁面效能）
+      let gridBindTries = 0;
+      const tryBindHelper = () => {
+        gridBindTries += 1;
+        const gEl = getToDoGridElement(document);
+        if (gEl && getKendoGridInstance(document, gEl)) {
+          renderGridHelperColumn(document, targetOrigin);
+          return;
+        }
+        if (gridBindTries < 8) setTimeout(tryBindHelper, 1500);
+      };
+      setTimeout(tryBindHelper, 900);
     }
   }
 
   const exported = {
+    isSpeed30ListPath,
     formatRocSlash,
     parseRocSlashToDate,
     computeTargetDate,
     selectMonitorItem,
     fillExtensionModal,
     assistReportViewer,
+    readToDoGridRows,
+    getKendoDropDownWidget,
+    selectKendoDropdownByMatch,
+    readArchiveModalState,
+    snapshotSpeed30StateSafe,
+    openAndFillArchiveModal,
+    verifyArchiveCompleted,
+    openProjectControlForDoc,
+    openDocFromGrid,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exported;

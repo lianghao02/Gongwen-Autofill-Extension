@@ -205,6 +205,8 @@
   const VALID_BATCH_MODES = ['semi-auto', 'step'];
   const VALID_BATCH_ERRORS = ['pause', 'stop'];
   const VALID_BATCH_PRINT_TARGETS = ['簽', '函稿', '函', '申請單'];
+  const VALID_ARCHIVE_DECISION_TYPES = ['', '6', '3'];
+  const DEFAULT_ARCHIVE_SAFE_KEYWORDS = ['如擬', '可', '同意', '存查', '文陳閱後存查', '閱後存查', '發', '照辦'];
 
   function normalizeBatchPrefs(b) {
     const src = isPlainObject(b) ? b : {};
@@ -218,6 +220,30 @@
     const defaultPrintTarget = VALID_BATCH_PRINT_TARGETS.includes(src.defaultPrintTarget)
       ? src.defaultPrintTarget
       : (VALID_BATCH_PRINT_TARGETS.includes(defBatch.defaultPrintTarget) ? defBatch.defaultPrintTarget : '函稿');
+    const archiveDecisionType = VALID_ARCHIVE_DECISION_TYPES.includes(src.archiveDecisionType)
+      ? src.archiveDecisionType
+      : (VALID_ARCHIVE_DECISION_TYPES.includes(defBatch.archiveDecisionType) ? defBatch.archiveDecisionType : '');
+    const archiveStoreNote = ['如擬', '可'].includes(cleanStr(src.archiveStoreNote, 20))
+      ? cleanStr(src.archiveStoreNote, 20)
+      : (cleanStr(defBatch.archiveStoreNote, 20) || '如擬');
+    const archiveSingleSendNote = cleanStr(src.archiveSingleSendNote, 20) || cleanStr(defBatch.archiveSingleSendNote, 20) || '發';
+    const archiveDecisionUnit = cleanStr(src.archiveDecisionUnit != null ? src.archiveDecisionUnit : defBatch.archiveDecisionUnit, 60);
+    const archiveDecisionUser = cleanStr(src.archiveDecisionUser != null ? src.archiveDecisionUser : defBatch.archiveDecisionUser, 60);
+    const rawQty = src.archiveQuantity !== undefined ? src.archiveQuantity : defBatch.archiveQuantity;
+    const rawQtyStr = cleanStr(rawQty, 10);
+    const qtyNum = Number(rawQtyStr);
+    const archiveQuantity = rawQtyStr === ''
+      ? ''
+      : (Number.isInteger(qtyNum) && qtyNum >= 1 && qtyNum <= 9999 ? String(qtyNum) : '1');
+    const rawSafeKw = Array.isArray(src.archiveSafeKeywords)
+      ? src.archiveSafeKeywords
+      : (typeof src.archiveSafeKeywords === 'string' ? src.archiveSafeKeywords.split(/[\r\n、，,]+/) : null);
+    const cleanedSafeKw = rawSafeKw
+      ? [...new Set(rawSafeKw.map((w) => cleanStr(w, 30)).filter(Boolean))].slice(0, 30)
+      : null;
+    const defSafeKw = Array.isArray(defBatch.archiveSafeKeywords) && defBatch.archiveSafeKeywords.length
+      ? defBatch.archiveSafeKeywords.slice()
+      : DEFAULT_ARCHIVE_SAFE_KEYWORDS.slice();
     return {
       executionMode,
       autoFillDoc: typeof src.autoFillDoc === 'boolean' ? src.autoFillDoc : (defBatch.autoFillDoc !== false),
@@ -226,6 +252,16 @@
         : (defBatch.confirmBeforeBatchPrint !== false),
       onError,
       defaultPrintTarget,
+      archiveDecisionType,
+      archiveStoreNote,
+      archiveSingleSendNote,
+      archiveDecisionUnit,
+      archiveDecisionUser,
+      archiveQuantity,
+      archiveSafeKeywords: cleanedSafeKw && cleanedSafeKw.length ? cleanedSafeKw : defSafeKw,
+      showGridHelperColumn: typeof src.showGridHelperColumn === 'boolean'
+        ? src.showGridHelperColumn
+        : (defBatch.showGridHelperColumn !== false),
       // 強制鎖定之安全護欄，任何匯入或修改皆不可覆寫
       defaultSelectAll: false,
       verifyDocNumber: true,

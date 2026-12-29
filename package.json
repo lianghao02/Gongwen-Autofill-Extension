@@ -1,6 +1,6 @@
 {
   "name": "gongwen-autofill-extension",
-  "version": "2.2.0",
+  "version": "2.5.0",
   "private": true,
   "description": "SPEED30／DocNet 公文系統純本機輔助擴充功能（簽／函範本填入、智慧頁數單雙面一鍵列印、專案管制申請輔助與批次作業中心排隊架構）",
   "scripts": {

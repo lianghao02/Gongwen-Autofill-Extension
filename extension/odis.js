@@ -9,13 +9,17 @@
  */
 (function () {
   'use strict';
+  const isTnpdHost = String((window.location && window.location.hostname) || '').toLowerCase() === 'edoc.tnpd.gov.tw';
+  const pathname = String((window.location && window.location.pathname) || '');
+  if (isTnpdHost && (!/^\/speed30(?:\/|$)/i.test(pathname) || /^\/speed30\/superdesk\/superdesk\/eic/i.test(pathname))) return;
+
   if (window.__gwSpeed30Ui) return;
   window.__gwSpeed30Ui = true;
 
   const store = globalThis.GW_STORE;
   if (!store) return;
 
-  // 若目前頁面為登入頁（含可見密碼輸入框且非報表／申請畫面），不掛載浮動按鈕避免干擾
+  // 若目前頁面為登入頁（含可見密碼輸入框且非報表／申請／清單畫面），不掛載浮動按鈕避免干擾
   function isLoginLikePage() {
     try {
       const pws = [...document.querySelectorAll('input[type="password"]')];
@@ -23,7 +27,7 @@
         const rect = pw.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       });
-      return hasVisiblePw && !document.getElementById('ApplyMonitorItem');
+      return hasVisiblePw && !document.getElementById('ApplyMonitorItem') && !document.getElementById('ToDoGrid');
     } catch (e) {
       return false;
     }
@@ -180,10 +184,15 @@
       .status {
         margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
         background: #e6f3eb; border: 1.5px solid #1f6640; color: #14432a;
-        white-space: pre-wrap; display: none;
+        white-space: pre-wrap; display: none; gap: 6px;
       }
-      .status.show { display: block; }
+      .status.show { display: grid; }
       .status.err { background: #fdeceb; border-color: #b3261e; color: #7f1d1d; }
+      .status-dbg-btn {
+        justify-self: end; border: 1px solid #b3261e; background: #fffdf7; color: #7f1d1d;
+        border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 800;
+      }
+      .status-dbg-btn:hover { background: #fee2e2; }
 
       .foot {
         margin-top: 6px; padding-top: 6px; border-top: 1.5px dashed #d8c8aa;
@@ -239,7 +248,7 @@
         background: #f3ecd9; border: 1px dashed #c8b691; color: #334155;
       }
       .batch-banner.sim { background: #e6f3eb; border-color: #1f6640; color: #14432a; }
-      .batch-toolbar { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+      .batch-toolbar { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; }
       .batch-toolbar button {
         border: 1px solid #1e293b; background: #fffdf7; color: #1e293b;
         border-radius: 7px; padding: 3px 7px; font-size: .86em; font-weight: 700;
@@ -253,13 +262,31 @@
       .batch-table th, .batch-table td {
         padding: 4px 5px; border-bottom: 1px solid #efe6d2; text-align: left; vertical-align: middle;
       }
-      .batch-table th { background: #f5f0e2; color: #475569; font-weight: 800; position: sticky; top: 0; }
+      .batch-table th { background: #f5f0e2; color: #475569; font-weight: 800; position: sticky; top: 0; white-space: nowrap; }
       .batch-table tr.is-active td { background: #fef9c3; }
       .batch-table tr.is-done td { background: #eef8f1; }
       .batch-table tr.is-fail td { background: #fdeceb; }
       .batch-table tr.is-skip td { background: #f1f5f9; color: #64748b; }
+      .batch-table tr.is-warn td { background: #fef3c7; color: #92400e; }
+      .rv-batch-box {
+        display: none; padding: 7px 9px; border-radius: 8px;
+        background: #fef9c3; border: 1.5px solid #ca8a04; color: #713f12;
+        font-size: .9em; gap: 6px; margin-bottom: 6px;
+      }
+      .rv-batch-box.show { display: grid; }
+      .archive-top-row { display: grid; grid-template-columns: 1fr 78px; gap: 5px; align-items: end; }
+      .archive-note-row { display: grid; grid-template-columns: 1fr auto auto; gap: 5px; align-items: end; }
+      .archive-person-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 5px; align-items: end; }
+      .archive-note-row button, .archive-person-row button {
+        border: 1px solid #1e293b; background: #fffdf7; color: #1e293b;
+        border-radius: 7px; padding: 5px 8px; font-size: .86em; font-weight: 700; white-space: nowrap;
+      }
+      .archive-note-row button.active { background: #1f6640; color: #fff; }
+      .archive-person-row button { background: #eef8f1; border-color: #1f6640; color: #14532d; padding: 5px 7px; }
+      .archive-person-row button:hover:not(:disabled) { background: #ddf2e4; }
       .batch-docno { font-family: ui-monospace, monospace; font-size: .92em; white-space: nowrap; }
-      .batch-subj { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .batch-subj { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .batch-state { white-space: nowrap; }
       .batch-stats {
         display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap;
         font-size: .86em; font-weight: 700; color: #334155;
@@ -297,6 +324,10 @@
       </div>
 
       ${IS_REPORT_VIEWER ? `
+        <div class="rv-batch-box" id="rv-batch-box" role="region" aria-label="批次申請單進度">
+          <div id="rv-batch-title" style="font-weight:800;">📦 批次作業進行中</div>
+          <button type="button" class="btn-pri" id="btn-rv-batch-done" style="margin-bottom:0;padding:5px 8px;font-size:.92em;">✓ 本筆申請單已完成（標記完成）</button>
+        </div>
         <div class="card-box">
           <div class="tip-box">
             ${IS_EDGE
@@ -318,11 +349,11 @@
             <label class="f">常用申請原因範本
               <select id="ext-reason-sel"></select>
             </label>
-            <label class="f">申請原因內容（可微調）
-              <textarea id="ext-reason-text" placeholder="請輸入本次專案管制申請原因"></textarea>
+            <label class="f">申請原因／預定工作事項（同內容，可微調）
+              <textarea id="ext-reason-text" placeholder="請輸入本次專案管制申請原因（將同步寫入預定工作事項）"></textarea>
             </label>
             <details class="param-fold">
-              <summary>列管項目與工作事項<br><span id="plan-summary"></span></summary>
+              <summary>列管項目與事由設定<br><span id="plan-summary"></span></summary>
               <div class="param-body">
                 <div class="row2">
                   <label class="f">擬修正列管項目關鍵字
@@ -336,9 +367,6 @@
                   <select id="ext-reason-code">
                     ${REASON_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
                   </select>
-                </label>
-                <label class="f">預定工作事項（{主旨} 自動帶入本案主旨或原因）
-                  <input type="text" id="ext-work-tpl" value="{主旨}">
                 </label>
               </div>
             </details>
@@ -369,7 +397,7 @@
               </label>
             </div>
             <div id="batch-opt-print" hidden>
-              <label class="f">批次列印目標格式
+              <label class="f">批次列印目標格式（與批次填入分離，先核對文稿再列印）
                 <select id="batch-print-target">
                   <option value="簽">簽</option>
                   <option value="函稿">函稿（供核批）</option>
@@ -378,16 +406,41 @@
                 </select>
               </label>
             </div>
+            <div id="batch-opt-archive" hidden style="display:grid;gap:6px;">
+              <div class="archive-top-row">
+                <label class="f">決行類別
+                  <select id="batch-archive-type">
+                    <option value="">請選擇…</option>
+                    <option value="6">單位檔案室(存查)</option>
+                    <option value="3">單發</option>
+                  </select>
+                </label>
+                <label class="f">數量（頁）
+                  <input type="number" id="batch-archive-qty" min="1" max="9999" step="1" placeholder="1">
+                </label>
+              </div>
+              <div class="archive-note-row">
+                <label class="f">批示
+                  <input type="text" id="batch-archive-note" placeholder="單發→發；存查→如擬／可">
+                </label>
+                <button type="button" id="btn-note-runi" title="套用「如擬」">如擬</button>
+                <button type="button" id="btn-note-ke" title="套用「可」">可</button>
+              </div>
+              <div class="archive-person-row">
+                <label class="f">決行單位
+                  <input type="text" id="batch-archive-unit" placeholder="例：偵查隊">
+                </label>
+                <label class="f">決行人員
+                  <input type="text" id="batch-archive-user" placeholder="例：王○○">
+                </label>
+                <button type="button" id="btn-archive-grab" title="從目前已開啟的歸檔視窗抓出決行單位、決行人員與數量並記住，後續整批自動套用">📌 抓視窗</button>
+              </div>
+            </div>
             <div id="batch-opt-note" class="batch-banner" hidden></div>
 
-            <div class="batch-banner" id="batch-source-banner">
-              🔌 警局實機清單待側錄接線（v2.2.1～v2.5.0）。可先載入模擬案件預演批次流程，絕不觸碰真實公文。
-            </div>
-
             <div class="batch-toolbar">
-              <button type="button" id="btn-batch-load-sim">🧪 載入模擬案件（3 筆）</button>
-              <button type="button" id="btn-batch-uncheck">清除勾選</button>
-              <button type="button" id="btn-batch-reset">↺ 重設佇列</button>
+              <button type="button" id="btn-batch-load-live" title="讀取目前清單；若已在公文系統打勾會一併帶入，未打勾則維持不勾選">🔄 讀取清單</button>
+              <button type="button" id="btn-batch-clear">清除勾選</button>
             </div>
 
             <div class="batch-table-wrap">
@@ -397,18 +450,17 @@
                     <th style="width:24px;">選</th>
                     <th>文號</th>
                     <th>主旨</th>
-                    <th>限辦日</th>
                     <th>狀態</th>
                   </tr>
                 </thead>
                 <tbody id="batch-tbody">
-                  <tr><td colspan="5" style="text-align:center;color:#64748b;padding:10px;">尚未載入案件（預設全部不勾選）</td></tr>
+                  <tr><td colspan="4" style="text-align:center;color:#64748b;padding:10px;">請先點「🔄 讀取清單」並勾選案件</td></tr>
                 </tbody>
               </table>
             </div>
 
             <div class="batch-stats">
-              <span id="batch-counts">已選 0 筆｜完成 0｜略過 0｜異常 0</span>
+              <span id="batch-counts">已選 0 筆｜完成 0</span>
               <span id="batch-pct">0%</span>
             </div>
             <div class="batch-prog" aria-label="批次執行進度">
@@ -417,17 +469,19 @@
           </div>
 
           <div class="batch-actions">
-            <button type="button" class="btn-pri span-2" id="btn-batch-start">▶ 開始執行（人工勾選案件）</button>
-            <button type="button" class="btn-pri span-2" id="btn-batch-next" hidden>✓ 確認完成並接續下一筆</button>
+            <button type="button" class="btn-pri span-2" id="btn-batch-start">▶ 開始批次</button>
+            <button type="button" class="btn-pri span-2" id="btn-batch-next" hidden>✓ 完成並下一筆</button>
             <button type="button" class="btn-sec" id="btn-batch-pause" disabled>⏸ 暫停</button>
-            <button type="button" class="btn-sec" id="btn-batch-skip" disabled>⏭ 略過本筆</button>
-            <button type="button" class="btn-sec span-2" id="btn-batch-stop" disabled>⏹ 停止整批</button>
+            <button type="button" class="btn-sec" id="btn-batch-stop" disabled>⏹ 結束批次</button>
           </div>
           <div class="batch-summary" id="batch-summary" aria-live="polite"></div>
         </div>
       `}
 
-      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="status" id="status" role="status" aria-live="polite">
+        <div id="status-text"></div>
+        <button type="button" class="status-dbg-btn" id="btn-status-debug" hidden title="複製去識別化步驟除錯 LOG（不含公文文號、主旨與個資）">🪲 複製LOG</button>
+      </div>
 
       <div class="foot">
         <span class="foot-guard">🔒 純本機・不自動送出・遇 PIN 強制停止</span>
@@ -449,6 +503,8 @@
   const dragHead = $('#drag-head');
   const dragShield = $('#drag-shield');
   const statusBox = $('#status');
+  const statusTextEl = $('#status-text');
+  const btnStatusDebug = $('#btn-status-debug');
 
   const POS_KEY = 'gwSpeed30PanelPos';
   const FAB_POS_KEY = 'gwSpeed30FabPos';
@@ -589,14 +645,49 @@
   let seq = 0;
   let actionBusy = false;
   const pending = new Map();
+  let lastSpeedDebug = { action: '', error: '', issues: [], runLog: [], snapshot: null };
 
-  function setStatus(msg, isErr = false) {
-    statusBox.textContent = msg;
-    statusBox.classList.toggle('err', !!isErr);
+  function setStatus(msg, isErr = false, hasIssues = false) {
+    statusTextEl.textContent = msg;
+    const flagged = Boolean(isErr || hasIssues);
+    statusBox.classList.toggle('err', flagged);
     statusBox.classList.add('show');
+    if (btnStatusDebug) {
+      const hasLog = Boolean((lastSpeedDebug.runLog && lastSpeedDebug.runLog.length) || lastSpeedDebug.error || (lastSpeedDebug.issues && lastSpeedDebug.issues.length));
+      btnStatusDebug.hidden = !(flagged && hasLog);
+    }
     statusBox.scrollTop = 0;
     if (panel.classList.contains('open')) statusBox.scrollIntoView({ block: 'nearest' });
   }
+
+  async function copySpeedDebugLog() {
+    let runLog = lastSpeedDebug.runLog || [];
+    let snapshot = lastSpeedDebug.snapshot || null;
+    try {
+      const live = await callMain('GW_SPEED30_INSPECT_LOG', {});
+      if (live && live.ok) {
+        if (!runLog.length && Array.isArray(live.runLog)) runLog = live.runLog;
+        if (live.snapshot) snapshot = live.snapshot;
+      }
+    } catch (e) { /* ignore */ }
+    const report = {
+      ver: EXT_VER,
+      scope: 'speed30',
+      action: lastSpeedDebug.action || '',
+      error: lastSpeedDebug.error || '',
+      issues: Array.isArray(lastSpeedDebug.issues) ? lastSpeedDebug.issues : [],
+      liveState: snapshot,
+      runLog: Array.isArray(runLog) ? runLog : [],
+    };
+    const text = `[GW_SPEED30_DEBUG_LOG ${EXT_VER}]\n${JSON.stringify(report, null, 2)}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(`🪲 已複製去識別化除錯 LOG（共 ${report.runLog.length} 步，不含文號與公文內容），可直接貼給我排查！`, false, false);
+    } catch (e) {
+      setStatus('無法自動複製除錯 LOG，請確認剪貼簿權限。', true, false);
+    }
+  }
+  if (btnStatusDebug) btnStatusDebug.addEventListener('click', copySpeedDebugLog);
 
   function formatExtError(err) {
     const msg = String((err && err.message) || err || '執行失敗');
@@ -612,6 +703,18 @@
     if (!rec) return;
     pending.delete(ev.data.reqId);
     clearTimeout(rec.timer);
+    const isReadOnlyInspect = rec.type === 'GW_SPEED30_INSPECT_LOG'
+      || rec.type === 'GW_SPEED30_READ_GRID'
+      || rec.type === 'GW_SPEED30_READ_ARCHIVE_MODAL';
+    if (!isReadOnlyInspect && (Array.isArray(ev.data.runLog) || Array.isArray(ev.data.issues) || !ev.data.ok)) {
+      lastSpeedDebug = {
+        action: rec.type || '',
+        error: ev.data.ok ? '' : String(ev.data.error || ''),
+        issues: Array.isArray(ev.data.issues) ? ev.data.issues : [],
+        runLog: Array.isArray(ev.data.runLog) ? ev.data.runLog : (lastSpeedDebug.runLog || []),
+        snapshot: ev.data.snapshot || lastSpeedDebug.snapshot || null,
+      };
+    }
     rec.resolve(ev.data);
   });
 
@@ -621,9 +724,14 @@
       const timer = setTimeout(() => {
         pending.delete(reqId);
         try { window.postMessage({ type: 'GW_SPEED30_EXT_ABORT', reqId }, targetOrigin); } catch (e) { /* ignore */ }
+        lastSpeedDebug = {
+          ...lastSpeedDebug,
+          action: type,
+          error: '頁面引擎回應逾時',
+        };
         resolve({ ok: false, error: '頁面引擎回應逾時，已中止背景操作，請確認畫面已載入完成。' });
       }, 12000);
-      pending.set(reqId, { resolve, timer });
+      pending.set(reqId, { resolve, timer, type });
       window.postMessage({ type, reqId, payload }, targetOrigin);
     });
   }
@@ -683,13 +791,49 @@
         }
       });
     }
+
+    // v2.5.0：若由「專案管制申請」送出後自動跳轉至報表頁，顯示持久化批次進度並主動協助標示 PDF／列印
+    const batchApiRv = globalThis.GW_BATCH;
+    const rvBatchBox = $('#rv-batch-box');
+    const rvBatchTitle = $('#rv-batch-title');
+    const btnRvBatchDone = $('#btn-rv-batch-done');
+    if (batchApiRv && rvBatchBox) {
+      const rvStore = batchApiRv.createQueueStore();
+      let autoAssisted = false;
+      const syncRvBatch = async () => {
+        const sess = await rvStore.load();
+        const relevant = sess && batchApiRv.isSessionActive(sess)
+          && (sess.type === 'project_control' || (sess.type === 'print' && sess.options && sess.options.printTarget === '申請單'));
+        rvBatchBox.classList.toggle('show', Boolean(relevant));
+        if (!relevant) return;
+        const stats = batchApiRv.getStats(sess);
+        const cur = sess.currentIndex >= 0 ? sess.items[sess.currentIndex] : null;
+        rvBatchTitle.textContent = `📦 申請單報表（${stats.processed + (cur ? 1 : 0)}/${stats.total}${cur ? `｜${cur.docNumber}` : ''}）`;
+        if (!autoAssisted) {
+          autoAssisted = true;
+          if (!panel.classList.contains('open')) fab.click();
+          setTimeout(() => runReport(IS_EDGE ? 'print' : 'pdf'), 600);
+        }
+      };
+      btnRvBatchDone.addEventListener('click', async () => {
+        try {
+          const r = batchApiRv.createRunner({ store: rvStore, adapter: batchApiRv.createPendingLiveAdapter() });
+          const next = await r.confirmCurrentAndNext({ pauseBeforeNext: true, message: '已於報表頁完成申請單列印／匯出' });
+          setStatus(next && next.lastMessage ? `✓ ${next.lastMessage}` : '✓ 已標記完成，請返回清單頁接續下一筆。', false);
+          syncRvBatch();
+        } catch (err) {
+          setStatus(`✗ ${formatExtError(err)}`, true);
+        }
+      });
+      store.ready.then(syncRvBatch);
+      globalThis.addEventListener('gw-batch-changed', syncRvBatch);
+    }
   } else {
     const monitorInp = $('#ext-monitor');
     const daysInp = $('#ext-days');
     const reasonCodeSel = $('#ext-reason-code');
     const reasonSel = $('#ext-reason-sel');
     const reasonTxt = $('#ext-reason-text');
-    const workTplInp = $('#ext-work-tpl');
     const fillBtn = $('#btn-fill-ext');
     let userEditedReason = false;
     let userEditedParams = false;
@@ -697,16 +841,15 @@
     const daysError = '請輸入 0～180 的整數天數，0 代表依系統帶算。';
 
     daysInp.addEventListener('input', () => {
-      if (daysInp.validity.valid && statusBox.textContent === daysError) statusBox.classList.remove('show');
+      if (daysInp.validity.valid && statusTextEl.textContent === daysError) statusBox.classList.remove('show');
     });
     reasonTxt.addEventListener('input', () => { userEditedReason = true; });
     function showPlanSummary() {
       const days = Number(daysInp.value);
       const daysText = daysInp.validity.valid ? (days ? days + ' 天' : '天數依系統') : '請核對天數';
-      const work = workTplInp.value.trim() || '{主旨}';
-      $('#plan-summary').textContent = daysText + ' · ' + (work === '{主旨}' ? '帶入主旨或原因' : '自訂工作事項');
+      $('#plan-summary').textContent = daysText + ' · 預定工作事項同申請原因';
     }
-    [monitorInp, daysInp, reasonCodeSel, workTplInp].forEach((el) => {
+    [monitorInp, daysInp, reasonCodeSel].forEach((el) => {
       el.addEventListener('input', () => { userEditedParams = true; showPlanSummary(); });
       el.addEventListener('change', () => { userEditedParams = true; showPlanSummary(); });
     });
@@ -717,7 +860,6 @@
         monitorInp.value = ext.monitorItemKeyword || '';
         daysInp.value = String(ext.defaultDays != null ? ext.defaultDays : 0);
         reasonCodeSel.value = ext.reasonCode || 'ReasonsZ';
-        workTplInp.value = ext.workItemTemplate || '{主旨}';
       }
       showPlanSummary();
       const reasons = ext.reasons || [];
@@ -774,23 +916,28 @@
       actionBusy = true;
       fillBtn.disabled = true;
       const cfgExt = (store.getConfig().extensionPrefs) || {};
+      const reasonVal = reasonTxt.value.trim();
       const payload = {
         applyType: cfgExt.applyType || 'Paper',
         monitorItemKeyword: monitorInp.value.trim(),
         days: rawDays,
         reasonCode: reasonCodeSel.value,
-        reason: reasonTxt.value.trim(),
-        workItemTemplate: workTplInp.value.trim() || '{主旨}',
+        reason: reasonVal,
+        workItemTemplate: reasonVal,
       };
       setStatus('⏳ 正在填入專案管制申請表單與預定工作事項…', false);
       try {
         const res = await callMain('GW_SPEED30_EXT_FILL', payload);
+        const extIssues = Array.isArray(res && res.issues) ? res.issues : [];
         if (res.warning) {
-          setStatus(`⚠ ${res.warning}`, true);
+          setStatus(`⚠ ${res.warning}`, true, true);
         } else if (res.ok) {
-          setStatus(`✓ 已填入：${(res.filled || []).join('、')}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false);
+          const issueNote = extIssues.length
+            ? `\n🔎 自動檢查發現異常：${extIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
+            : '';
+          setStatus(`✓ 已填入：${(res.filled || []).join('、')}${issueNote}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false, extIssues.length > 0);
         } else {
-          setStatus(`⚠ ${res.error}`, true);
+          setStatus(`⚠ ${res.error}`, true, true);
         }
       } finally {
         actionBusy = false;
@@ -827,23 +974,29 @@
       const bOptSign = $('#batch-opt-sign');
       const bOptLetter = $('#batch-opt-letter');
       const bOptPrint = $('#batch-opt-print');
+      const bOptArchive = $('#batch-opt-archive');
       const bOptNote = $('#batch-opt-note');
       const bSignSel = $('#batch-sign-tpl');
       const bLetterSel = $('#batch-letter-tpl');
       const bPrintTargetSel = $('#batch-print-target');
-      const bSourceBanner = $('#batch-source-banner');
+      const bArchiveTypeSel = $('#batch-archive-type');
+      const bArchiveNoteInp = $('#batch-archive-note');
+      const bArchiveUnitInp = $('#batch-archive-unit');
+      const bArchiveUserInp = $('#batch-archive-user');
+      const bArchiveQtyInp = $('#batch-archive-qty');
+      const btnArchiveGrab = $('#btn-archive-grab');
+      const btnNoteRuni = $('#btn-note-runi');
+      const btnNoteKe = $('#btn-note-ke');
       const bTbody = $('#batch-tbody');
       const bCounts = $('#batch-counts');
       const bPct = $('#batch-pct');
       const bProgBar = $('#batch-prog-bar');
       const bSummary = $('#batch-summary');
-      const btnLoadSim = $('#btn-batch-load-sim');
-      const btnUncheck = $('#btn-batch-uncheck');
-      const btnReset = $('#btn-batch-reset');
+      const btnLoadLive = $('#btn-batch-load-live');
+      const btnClear = $('#btn-batch-clear');
       const btnStart = $('#btn-batch-start');
       const btnNext = $('#btn-batch-next');
       const btnPause = $('#btn-batch-pause');
-      const btnSkip = $('#btn-batch-skip');
       const btnStop = $('#btn-batch-stop');
 
       let activeBatchType = 'sign';
@@ -851,11 +1004,232 @@
       let listItems = [];
       let activeSession = null;
       let runner = null;
+      let archiveAutoAdvancing = false;
+      let userEditedArchiveExtra = false;
+      const beforeArchiveSnapshots = new Map();
+
+      function persistArchiveDefaults(patch = {}) {
+        store.patchConfig((latest) => ({
+          ...latest,
+          batchPrefs: {
+            ...(latest.batchPrefs || {}),
+            ...patch,
+          },
+        })).catch(() => {});
+      }
+
+      function buildCurrentExtPayload() {
+        const cfgExt = (store.getConfig().extensionPrefs) || {};
+        const rawDays = Number(daysInp.value);
+        const reasonVal = reasonTxt.value.trim() || (cfgExt.reasons && cfgExt.reasons[0]) || '';
+        return {
+          applyType: cfgExt.applyType || 'Paper',
+          monitorItemKeyword: monitorInp.value.trim() || cfgExt.monitorItemKeyword || '',
+          days: Number.isInteger(rawDays) && rawDays >= 0 && rawDays <= 180 ? rawDays : (cfgExt.defaultDays || 0),
+          reasonCode: reasonCodeSel.value || cfgExt.reasonCode || 'ReasonsZ',
+          reason: reasonVal,
+          workItemTemplate: reasonVal,
+        };
+      }
+
+      function syncArchiveNoteFromType(force = false) {
+        const t = bArchiveTypeSel.value;
+        const bp = (store.getConfig().batchPrefs) || {};
+        if (t === '3') {
+          if (force || !bArchiveNoteInp.value.trim() || ['如擬', '可'].includes(bArchiveNoteInp.value.trim())) {
+            bArchiveNoteInp.value = bp.archiveSingleSendNote || '發';
+          }
+        } else if (t === '6') {
+          if (force || !bArchiveNoteInp.value.trim() || bArchiveNoteInp.value.trim() === '發') {
+            bArchiveNoteInp.value = bp.archiveStoreNote || '如擬';
+          }
+        }
+        btnNoteRuni.classList.toggle('active', bArchiveNoteInp.value.trim() === '如擬');
+        btnNoteKe.classList.toggle('active', bArchiveNoteInp.value.trim() === '可');
+      }
+
+      bArchiveTypeSel.addEventListener('change', () => syncArchiveNoteFromType(true));
+      bArchiveNoteInp.addEventListener('input', () => {
+        btnNoteRuni.classList.toggle('active', bArchiveNoteInp.value.trim() === '如擬');
+        btnNoteKe.classList.toggle('active', bArchiveNoteInp.value.trim() === '可');
+      });
+      btnNoteRuni.addEventListener('click', () => {
+        if (!bArchiveTypeSel.value) bArchiveTypeSel.value = '6';
+        bArchiveNoteInp.value = '如擬';
+        syncArchiveNoteFromType(false);
+      });
+      btnNoteKe.addEventListener('click', () => {
+        if (!bArchiveTypeSel.value) bArchiveTypeSel.value = '6';
+        bArchiveNoteInp.value = '可';
+        syncArchiveNoteFromType(false);
+      });
+
+      [bArchiveUnitInp, bArchiveUserInp, bArchiveQtyInp].forEach((el) => {
+        el.addEventListener('input', () => { userEditedArchiveExtra = true; });
+        el.addEventListener('change', () => {
+          userEditedArchiveExtra = true;
+          persistArchiveDefaults({
+            archiveDecisionUnit: bArchiveUnitInp.value.trim(),
+            archiveDecisionUser: bArchiveUserInp.value.trim(),
+            archiveQuantity: bArchiveQtyInp.value.trim(),
+          });
+        });
+      });
+
+      btnArchiveGrab.addEventListener('click', async () => {
+        try {
+          const res = await callMain('GW_SPEED30_READ_ARCHIVE_MODAL', {});
+          if (!res || !res.ok) {
+            setStatus(`⚠ ${(res && res.error) || '無法讀取目前歸檔視窗'}`, true);
+            return;
+          }
+          const picked = [];
+          if (res.decisionType && !bArchiveTypeSel.value) {
+            bArchiveTypeSel.value = res.decisionType;
+            syncArchiveNoteFromType(false);
+            picked.push(res.decisionType === '3' ? '單發' : '單位檔案室(存查)');
+          }
+          if (res.opinionText && !bArchiveNoteInp.value.trim()) {
+            bArchiveNoteInp.value = res.opinionText;
+          }
+          if (res.decisionUnit) {
+            bArchiveUnitInp.value = res.decisionUnit;
+            picked.push(`單位「${res.decisionUnit}」`);
+          }
+          if (res.decisionUser) {
+            bArchiveUserInp.value = res.decisionUser;
+            picked.push(`人員「${res.decisionUser}」`);
+          }
+          if (res.quantity) {
+            bArchiveQtyInp.value = res.quantity;
+            picked.push(`數量 ${res.quantity} 頁`);
+          }
+          if (!picked.length) {
+            setStatus('⚠ 目前歸檔視窗的決行單位、決行人員與數量尚未選填，請先在視窗內挑好一次再點抓取。', true);
+            return;
+          }
+          userEditedArchiveExtra = true;
+          persistArchiveDefaults({
+            archiveDecisionUnit: bArchiveUnitInp.value.trim(),
+            archiveDecisionUser: bArchiveUserInp.value.trim(),
+            archiveQuantity: bArchiveQtyInp.value.trim(),
+          });
+          // 若批次歸檔正在進行中，同步寫入佇列選項讓下一筆立即沿用
+          if (activeSession && activeSession.type === 'archive' && batchApi.isSessionActive(activeSession)) {
+            const latestSess = await queueStore.load();
+            if (latestSess && latestSess.id === activeSession.id) {
+              latestSess.options = {
+                ...(latestSess.options || {}),
+                archiveDecisionUnit: bArchiveUnitInp.value.trim(),
+                archiveDecisionUser: bArchiveUserInp.value.trim(),
+                archiveQuantity: bArchiveQtyInp.value.trim(),
+              };
+              activeSession = await queueStore.save(latestSess);
+            }
+          }
+          setStatus(`✓ 已記住：${picked.join('、')}，後續歸檔將自動套用。`, false);
+        } catch (err) {
+          setStatus(`⚠ ${formatExtError(err)}`, true);
+        }
+      });
+
+      function createLiveSpeed30Adapter() {
+        return {
+          isLiveReady: true,
+          async checkPinGuard() {
+            return '';
+          },
+          async verifyDocNumber(item) {
+            const res = await callMain('GW_SPEED30_READ_GRID', {});
+            if (!res || !res.ok) {
+              if (res && res.pinGuard) return { ok: false, error: res.error };
+              return { ok: false, error: (res && res.error) || '無法讀取目前 SPEED30 清單' };
+            }
+            const hit = (res.rows || []).find((r) => r.docNumber === item.docNumber);
+            if (!hit) {
+              return { ok: false, error: `目前清單頁面找不到文號 ${item.docNumber}，請確認所在分頁後按「繼續」。` };
+            }
+            return { ok: true, actualDocNumber: hit.docNumber };
+          },
+          async processItem(item, session) {
+            if (session.type === 'project_control') {
+              const res = await callMain('GW_SPEED30_OPEN_PROJECT_CONTROL', {
+                docNumber: item.docNumber,
+                extPayload: buildCurrentExtPayload(),
+              });
+              if (!res || !res.ok) {
+                return { outcome: 'failed', pinGuard: Boolean(res && res.pinGuard), message: (res && res.error) || '開啟或填入專案管制申請表失敗' };
+              }
+              return {
+                outcome: 'waiting_user',
+                message: `文號 ${item.docNumber} 已填入專案管制申請表（紅框停在「申請」前）；送出後若跳轉報表頁，印完返回清單按「確認完成並接續下一筆」。`,
+              };
+            }
+
+            if (session.type === 'archive') {
+              const decType = (session.options && session.options.archiveDecisionType) || bArchiveTypeSel.value;
+              const opText = (session.options && session.options.archiveOpinionText) || bArchiveNoteInp.value.trim();
+              const decUnit = (session.options && session.options.archiveDecisionUnit) || bArchiveUnitInp.value.trim();
+              const decUser = (session.options && session.options.archiveDecisionUser) || bArchiveUserInp.value.trim();
+              const qtyVal = (session.options && session.options.archiveQuantity !== undefined && session.options.archiveQuantity !== '')
+                ? session.options.archiveQuantity
+                : bArchiveQtyInp.value.trim();
+              const autoAdvance = !(session.prefs && session.prefs.executionMode === 'step');
+              const res = await callMain('GW_SPEED30_OPEN_ARCHIVE', {
+                docNumber: item.docNumber,
+                archiveOpts: {
+                  decisionType: decType,
+                  opinionText: opText,
+                  decisionUnit: decUnit,
+                  decisionUser: decUser,
+                  quantity: qtyVal,
+                  watchConfirm: autoAdvance,
+                },
+              });
+              if (!res || !res.ok) {
+                return { outcome: 'failed', pinGuard: Boolean(res && res.pinGuard), message: (res && res.error) || '開啟或填入歸檔視窗失敗' };
+              }
+              if (res.beforeSnapshot) beforeArchiveSnapshots.set(item.docNumber, res.beforeSnapshot);
+              const arcIssues = Array.isArray(res.issues) ? res.issues : [];
+              const issueNote = arcIssues.length
+                ? `\n🔎 尚有未就緒項目：${arcIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
+                : '';
+              const nextHint = autoAdvance
+                ? '請核對後親自按紅框「確定」，送出成功會自動驗證並開啟下一筆。'
+                : '請核對後親自按紅框「確定」，送出完成後再按「完成並下一筆」。';
+              return {
+                outcome: 'waiting_user',
+                message: `文號 ${item.docNumber} ${res.summary || '已開啟歸檔視窗'}。${nextHint}${issueNote}`,
+              };
+            }
+
+            if (session.type === 'print' && session.options && session.options.printTarget === '申請單') {
+              return {
+                outcome: 'waiting_user',
+                message: `文號 ${item.docNumber}：請開啟該案申請單報表預覽頁，進入後將自動協助展開 PDF／列印（印完按「確認完成並接續下一筆」）。`,
+              };
+            }
+
+            // v2.4.0 批次簽／函／簽＋函 & v2.5.0 批次列印（簽／函稿／函）：具 User Activation 單筆開文至 /EIC 接力
+            const openRes = await callMain('GW_SPEED30_OPEN_DOC', { docNumber: item.docNumber });
+            if (!openRes || !openRes.ok) {
+              return { outcome: 'failed', pinGuard: Boolean(openRes && openRes.pinGuard), message: (openRes && openRes.error) || `無法開啟公文 ${item.docNumber}` };
+            }
+            const actionHint = session.type === 'print'
+              ? `批次列印「${session.options.printTarget}」（不修改文稿）`
+              : '自動切換並填入範本（停在公文資料上傳前，不自動列印）';
+            return {
+              outcome: 'waiting_user',
+              message: `已開啟文號 ${item.docNumber} 編輯分頁：進入後將核對文號並執行${actionHint}。完成後可於編輯頁按「✓ 本筆完成」，再回清單按「▶ 繼續」開下一筆。`,
+            };
+          },
+        };
+      }
 
       function ensureRunner(mode) {
         const adapter = mode === 'simulation'
           ? batchApi.createSimulationAdapter()
-          : batchApi.createPendingLiveAdapter();
+          : createLiveSpeed30Adapter();
         runner = batchApi.createRunner({
           store: queueStore,
           adapter,
@@ -906,6 +1280,16 @@
         if (bp.defaultPrintTarget && !activeSession) {
           bPrintTargetSel.value = bp.defaultPrintTarget;
         }
+        if (!activeSession && !bArchiveTypeSel.value && bp.archiveDecisionType) {
+          bArchiveTypeSel.value = bp.archiveDecisionType;
+        }
+        if (!activeSession && !userEditedArchiveExtra) {
+          bArchiveUnitInp.value = bp.archiveDecisionUnit || '';
+          bArchiveUserInp.value = bp.archiveDecisionUser || '';
+          bArchiveQtyInp.value = bp.archiveQuantity != null ? String(bp.archiveQuantity) : '1';
+        }
+        syncArchiveNoteFromType(false);
+        callMain('GW_SPEED30_TOGGLE_HELPER_COL', { enabled: bp.showGridHelperColumn !== false }).catch(() => {});
       }
 
       function renderBatchOptions() {
@@ -916,7 +1300,10 @@
         bOptSign.hidden = !spec.needsSignTemplate;
         bOptLetter.hidden = !spec.needsLetterTemplate;
         bOptPrint.hidden = !spec.needsPrintTarget;
-        if (!spec.needsSignTemplate && !spec.needsLetterTemplate && !spec.needsPrintTarget) {
+        const isArchive = activeBatchType === 'archive';
+        bOptArchive.hidden = !isArchive;
+        bOptArchive.style.display = isArchive ? 'grid' : 'none';
+        if (!spec.needsSignTemplate && !spec.needsLetterTemplate && !spec.needsPrintTarget && !isArchive) {
           bOptNote.hidden = false;
           bOptNote.textContent = spec.description;
         } else {
@@ -930,12 +1317,17 @@
         bSignSel.disabled = locked;
         bLetterSel.disabled = locked;
         bPrintTargetSel.disabled = locked;
-
-        const isSim = (activeSession && activeSession.mode === 'simulation') || listMode === 'simulation';
-        bSourceBanner.classList.toggle('sim', isSim);
-        bSourceBanner.textContent = isSim
-          ? '🧪 目前為「模擬預演模式」：純本機測試資料，絕不觸碰真實公文系統。'
-          : '🔌 警局實機清單待側錄接線（v2.2.1～v2.5.0）。可先載入模擬案件預演批次流程，絕不觸碰真實公文。';
+        bArchiveTypeSel.disabled = locked;
+        bArchiveNoteInp.disabled = locked;
+        bArchiveUnitInp.disabled = locked;
+        bArchiveUserInp.disabled = locked;
+        bArchiveQtyInp.disabled = locked;
+        const canGrabWhileWaiting = Boolean(activeSession && activeSession.type === 'archive' && activeSession.status === batchApi.SESSION_STATUS.WAITING_USER);
+        btnArchiveGrab.disabled = locked && !canGrabWhileWaiting;
+        btnNoteRuni.disabled = locked;
+        btnNoteKe.disabled = locked;
+        btnClear.textContent = activeSession ? '↺ 重設' : '清除勾選';
+        btnClear.title = activeSession ? '重設本次批次佇列並清除勾選' : '取消目前所有勾選';
 
         // 決定顯示清單（若有持久化佇列則顯示佇列內案件狀態，否則顯示手動勾選清單）
         const rows = activeSession ? activeSession.items : listItems;
@@ -943,9 +1335,9 @@
         if (!rows.length) {
           const tr = document.createElement('tr');
           const td = document.createElement('td');
-          td.colSpan = 5;
+          td.colSpan = 4;
           td.style.cssText = 'text-align:center;color:#64748b;padding:10px;';
-          td.textContent = '尚未載入案件（預設全部不勾選）';
+          td.textContent = '請先點「🔄 讀取清單」並勾選案件';
           tr.appendChild(td);
           bTbody.appendChild(tr);
         } else {
@@ -956,6 +1348,8 @@
               else if (item.state === 'completed') tr.className = 'is-done';
               else if (item.state === 'failed') tr.className = 'is-fail';
               else if (item.state === 'skipped') tr.className = 'is-skip';
+            } else if (activeBatchType === 'archive' && item.opinionAudit && item.opinionAudit.status === 'warning') {
+              tr.className = 'is-warn';
             }
 
             const tdChk = document.createElement('td');
@@ -981,20 +1375,19 @@
             tdSubj.title = item.subject || '';
             tdSubj.textContent = item.subject || '—';
 
-            const tdDue = document.createElement('td');
-            tdDue.textContent = item.dueDate || '—';
-
             const tdSt = document.createElement('td');
+            tdSt.className = 'batch-state';
             tdSt.textContent = activeSession ? (STATE_LABELS[item.state] || item.state) : (item.docStatus || '待辦');
 
-            tr.append(tdChk, tdNo, tdSubj, tdDue, tdSt);
+            tr.append(tdChk, tdNo, tdSubj, tdSt);
             bTbody.appendChild(tr);
           });
         }
 
         if (activeSession) {
           const stats = batchApi.getStats(activeSession);
-          bCounts.textContent = `已選 ${stats.total} 筆｜完成 ${stats.completed}｜略過 ${stats.skipped}｜異常 ${stats.failed}`;
+          const extraStats = stats.failed > 0 ? `｜異常 ${stats.failed}` : '';
+          bCounts.textContent = `已選 ${stats.total} 筆｜完成 ${stats.completed}${extraStats}`;
           bPct.textContent = `${stats.percent}%`;
           bProgBar.style.width = `${stats.percent}%`;
 
@@ -1010,7 +1403,6 @@
           btnNext.disabled = !isWaiting;
           btnPause.disabled = isTerminal || isRunning;
           btnPause.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
-          btnSkip.disabled = isTerminal || isRunning;
           btnStop.disabled = isTerminal;
 
           const lines = [];
@@ -1026,7 +1418,7 @@
           bSummary.classList.toggle('show', lines.length > 0);
         } else {
           const selectedCount = listItems.filter((it) => it.selected).length;
-          bCounts.textContent = `已選 ${selectedCount} 筆｜完成 0｜略過 0｜異常 0`;
+          bCounts.textContent = `已選 ${selectedCount} 筆｜完成 0`;
           bPct.textContent = '0%';
           bProgBar.style.width = '0%';
           btnStart.hidden = false;
@@ -1034,7 +1426,6 @@
           btnNext.hidden = true;
           btnPause.disabled = true;
           btnPause.textContent = '⏸ 暫停';
-          btnSkip.disabled = true;
           btnStop.disabled = true;
           bSummary.textContent = '';
           bSummary.classList.remove('show');
@@ -1049,36 +1440,67 @@
         });
       });
 
-      btnLoadSim.addEventListener('click', async () => {
+      async function loadLiveRows() {
         if (activeSession && batchApi.isSessionActive(activeSession)) {
-          setStatus('請先停止或重設進行中的批次佇列，再載入模擬案件。', true);
+          setStatus('請先結束或重設進行中的批次，再重新讀取清單。', true);
           return;
         }
-        activeSession = null;
-        await queueStore.clear();
-        listMode = 'simulation';
-        listItems = batchApi.getSampleSimulationItems();
-        renderBatchState();
-        setStatus('🧪 已載入 3 筆模擬案件（預設全部不勾選），請手動勾選後按「開始執行」預演。', false);
-      });
+        try {
+          const res = await callMain('GW_SPEED30_READ_GRID', {});
+          if (!res || !res.ok) {
+            setStatus(`⚠ ${(res && res.error) || '目前頁面找不到公文清單'}`, true);
+            return;
+          }
+          activeSession = null;
+          await queueStore.clear();
+          listMode = 'live';
+          listItems = (res.rows || []).map((row, idx) => {
+            const norm = batchApi.normalizeListItem(row, idx);
+            // 若使用者已在系統表格手動打勾，直接承接；否則維持全部不勾選
+            if (row.checkedInGrid === true) norm.selected = true;
+            return norm;
+          });
+          renderBatchState();
+          const pickedCount = listItems.filter((it) => it.selected).length;
+          setStatus(
+            pickedCount > 0
+              ? `✓ 已讀取 ${listItems.length} 筆，並帶入您已勾選的 ${pickedCount} 筆。`
+              : `✓ 已讀取 ${listItems.length} 筆，請勾選要執行的案件。`,
+            false
+          );
+        } catch (err) {
+          setStatus(`⚠ ${formatExtError(err)}`, true);
+        }
+      }
 
-      btnUncheck.addEventListener('click', () => {
-        if (activeSession) return;
-        listItems.forEach((it) => { it.selected = false; });
-        renderBatchState();
-      });
+      btnLoadLive.addEventListener('click', () => loadLiveRows());
 
-      btnReset.addEventListener('click', async () => {
-        await ensureRunner(listMode).reset();
-        activeSession = null;
-        listItems.forEach((it) => { it.selected = false; });
-        renderBatchState();
-        setStatus('已重設批次佇列。', false);
+      btnClear.addEventListener('click', async () => {
+        try {
+          if (activeSession) {
+            callMain('GW_SPEED30_STOP_ARCHIVE_WATCH', {}).catch(() => {});
+            await ensureRunner(listMode).reset();
+            activeSession = null;
+            listItems.forEach((it) => { it.selected = false; });
+            renderBatchState();
+            setStatus('已重設批次並清除勾選。', false);
+            return;
+          }
+          listItems.forEach((it) => { it.selected = false; });
+          renderBatchState();
+        } catch (err) {
+          setStatus(`⚠ ${formatExtError(err)}`, true);
+        }
       });
 
       btnStart.addEventListener('click', async () => {
         try {
           const cfg = store.getConfig();
+          if (activeBatchType === 'archive' && listMode === 'live' && !['3', '6'].includes(bArchiveTypeSel.value)) {
+            setStatus('⚠ 請先選擇歸檔決行類別：「單位檔案室(存查)」或「單發」。', true);
+            bArchiveTypeSel.focus();
+            return;
+          }
           const signTpl = (cfg.templates || []).find((t) => t.id === bSignSel.value);
           const letterTpl = (cfg.templates || []).find((t) => t.id === bLetterSel.value);
           const session = batchApi.createSession({
@@ -1092,12 +1514,25 @@
               letterTemplateId: letterTpl ? letterTpl.id : '',
               letterTemplateLabel: letterTpl ? letterTpl.label : '',
               printTarget: bPrintTargetSel.value,
+              archiveDecisionType: bArchiveTypeSel.value,
+              archiveOpinionText: bArchiveNoteInp.value.trim(),
+              archiveDecisionUnit: bArchiveUnitInp.value.trim(),
+              archiveDecisionUser: bArchiveUserInp.value.trim(),
+              archiveQuantity: bArchiveQtyInp.value.trim(),
             },
           });
+          if (activeBatchType === 'archive') {
+            persistArchiveDefaults({
+              archiveDecisionUnit: bArchiveUnitInp.value.trim(),
+              archiveDecisionUser: bArchiveUserInp.value.trim(),
+              archiveQuantity: bArchiveQtyInp.value.trim(),
+            });
+          }
           const res = await ensureRunner(session.mode).start(session);
           activeSession = res;
           renderBatchState();
-          setStatus(res.lastMessage || '已開始執行批次佇列。', res.status === batchApi.SESSION_STATUS.STOPPED);
+          const hasBatchIssues = Boolean(lastSpeedDebug.issues && lastSpeedDebug.issues.length);
+          setStatus(res.lastMessage || '已開始執行批次佇列。', res.status === batchApi.SESSION_STATUS.STOPPED, hasBatchIssues);
         } catch (err) {
           setStatus(`⚠ ${formatExtError(err)}`, true);
         }
@@ -1106,6 +1541,31 @@
       btnNext.addEventListener('click', async () => {
         try {
           if (!activeSession) return;
+          // 避坑 3：實機批次歸檔在標記本筆完成前，必須驗證彈窗已無錯誤關閉且 dataSource 筆數／決行狀態確實變更
+          if (activeSession.mode === 'live' && activeSession.type === 'archive' && activeSession.currentIndex >= 0) {
+            const cur = activeSession.items[activeSession.currentIndex];
+            if (cur) {
+              const ver = await callMain('GW_SPEED30_VERIFY_ARCHIVE', {
+                docNumber: cur.docNumber,
+                beforeSnapshot: beforeArchiveSnapshots.get(cur.docNumber) || null,
+              });
+              if (!ver || !ver.ok) {
+                const msg = (ver && ver.error) || `無法確認文號 ${cur.docNumber} 歸檔狀態，已安全暫停。`;
+                if (ver && ver.pinGuard) {
+                  const stopped = await ensureRunner('live').stop(msg);
+                  activeSession = stopped;
+                  renderBatchState();
+                } else {
+                  const paused = await ensureRunner('live').pause(msg);
+                  activeSession = paused;
+                  renderBatchState();
+                }
+                setStatus(`⚠ ${msg}`, true);
+                return;
+              }
+              beforeArchiveSnapshots.delete(cur.docNumber);
+            }
+          }
           const res = await ensureRunner(activeSession.mode).confirmCurrentAndNext();
           activeSession = res;
           renderBatchState();
@@ -1115,9 +1575,143 @@
         }
       });
 
+      // 接收清單最右側「小幫手」單列快捷按鈕動作（📋 專案管制 / 📁 歸檔）
+      window.addEventListener('message', async (ev) => {
+        if (ev.source !== window || ev.origin !== targetOrigin || !ev.data || ev.data.type !== 'GW_SPEED30_ROW_ACTION') return;
+        const { docNumber, action } = ev.data;
+        if (!docNumber || actionBusy) return;
+        if (!panel.classList.contains('open')) fab.click();
+        actionBusy = true;
+        try {
+          if (action === 'project_control') {
+            switchModeTab('single');
+            setStatus(`⏳ 正在開啟並填入文號 ${docNumber} 的專案管制申請表…`, false);
+            const res = await callMain('GW_SPEED30_OPEN_PROJECT_CONTROL', {
+              docNumber,
+              extPayload: buildCurrentExtPayload(),
+            });
+            if (res && res.warning) setStatus(`⚠ ${res.warning}`, true);
+            else if (res && res.ok) setStatus(`✓ 文號 ${docNumber} 已填入：${(res.filled || []).join('、')}\n🔒 已紅框停在「申請」前，請核對後親自送出。`, false);
+            else setStatus(`⚠ ${(res && res.error) || '開啟專案管制申請失敗'}`, true);
+          } else if (action === 'archive') {
+            switchModeTab('batch');
+            activeBatchType = 'archive';
+            renderBatchOptions();
+            const cfgBp = (store.getConfig().batchPrefs) || {};
+            const decType = bArchiveTypeSel.value || cfgBp.archiveDecisionType || '';
+            if (!['3', '6'].includes(decType)) {
+              setStatus(`📌 請先在下方選擇文號 ${docNumber} 的決行類別（「單位檔案室(存查)」或「單發」），再點一次該列「📁 歸檔」。`, true);
+              bArchiveTypeSel.focus();
+              return;
+            }
+            const opText = bArchiveNoteInp.value.trim() || batchApi.resolveArchiveNote(decType, '', cfgBp);
+            const decUnit = bArchiveUnitInp.value.trim() || cfgBp.archiveDecisionUnit || '';
+            const decUser = bArchiveUserInp.value.trim() || cfgBp.archiveDecisionUser || '';
+            const qtyVal = bArchiveQtyInp.value.trim() || (cfgBp.archiveQuantity != null ? String(cfgBp.archiveQuantity) : '1');
+            setStatus(`⏳ 正在開啟並填入文號 ${docNumber} 的歸檔視窗…`, false);
+            const res = await callMain('GW_SPEED30_OPEN_ARCHIVE', {
+              docNumber,
+              archiveOpts: {
+                decisionType: decType,
+                opinionText: opText,
+                decisionUnit: decUnit,
+                decisionUser: decUser,
+                quantity: qtyVal,
+                watchConfirm: false,
+              },
+            });
+            const rowIssues = Array.isArray(res && res.issues) ? res.issues : [];
+            const rowIssueNote = rowIssues.length
+              ? `\n🔎 尚有未就緒項目：${rowIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
+              : '';
+            setStatus(
+              res && res.ok ? `✓ 文號 ${docNumber} ${res.summary}${rowIssueNote}` : `⚠ ${(res && res.error) || '開啟歸檔視窗失敗'}`,
+              !(res && res.ok),
+              rowIssues.length > 0
+            );
+          }
+        } finally {
+          actionBusy = false;
+        }
+      });
+
+      // 實機批次歸檔：承辦人親自點擊紅框「確定」且驗證送出完成後，自動接續開啟並預填下一筆（半自動連貫）
+      window.addEventListener('message', async (ev) => {
+        if (ev.source !== window || ev.origin !== targetOrigin || !ev.data || ev.data.type !== 'GW_SPEED30_ARCHIVE_CONFIRMED') return;
+        if (archiveAutoAdvancing || !activeSession) return;
+        if (activeSession.mode !== 'live' || activeSession.type !== 'archive') return;
+        if (activeSession.status !== batchApi.SESSION_STATUS.WAITING_USER || activeSession.currentIndex < 0) return;
+        const cur = activeSession.items[activeSession.currentIndex];
+        if (!cur || cur.docNumber !== String(ev.data.docNumber || '').trim()) return;
+
+        archiveAutoAdvancing = true;
+        try {
+          // 若第一筆原本未設定決行單位／人員／數量，而承辦人剛在視窗中手動選好並按確定，自動記住供後續批次沿用
+          const cap = ev.data.capturedFields;
+          if (cap && typeof cap === 'object') {
+            const nextUnit = bArchiveUnitInp.value.trim() || cap.decisionUnit || '';
+            const nextUser = bArchiveUserInp.value.trim() || cap.decisionUser || '';
+            const nextQty = bArchiveQtyInp.value.trim() || cap.quantity || '';
+            const changed = nextUnit !== bArchiveUnitInp.value.trim()
+              || nextUser !== bArchiveUserInp.value.trim()
+              || nextQty !== bArchiveQtyInp.value.trim();
+            if (changed) {
+              bArchiveUnitInp.value = nextUnit;
+              bArchiveUserInp.value = nextUser;
+              if (nextQty) bArchiveQtyInp.value = nextQty;
+              userEditedArchiveExtra = true;
+              persistArchiveDefaults({
+                archiveDecisionUnit: nextUnit,
+                archiveDecisionUser: nextUser,
+                archiveQuantity: nextQty,
+              });
+              const latestSess = await queueStore.load();
+              if (latestSess && latestSess.id === activeSession.id) {
+                latestSess.options = {
+                  ...(latestSess.options || {}),
+                  archiveDecisionUnit: nextUnit,
+                  archiveDecisionUser: nextUser,
+                  archiveQuantity: nextQty,
+                };
+                activeSession = await queueStore.save(latestSess);
+              }
+            }
+          }
+
+          if (!ev.data.verified) {
+            const msg = ev.data.error || `無法確認文號 ${cur.docNumber} 歸檔狀態，已安全暫停。`;
+            activeSession = ev.data.pinGuard
+              ? await ensureRunner('live').stop(msg)
+              : await ensureRunner('live').pause(msg);
+            renderBatchState();
+            setStatus(`⚠ ${msg}`, true);
+            return;
+          }
+
+          beforeArchiveSnapshots.delete(cur.docNumber);
+          if (activeSession.prefs && activeSession.prefs.executionMode === 'step') {
+            renderBatchState();
+            setStatus(`✓ 文號 ${cur.docNumber} 已確認完成，請按「確認完成並接續下一筆」。`, false);
+            return;
+          }
+          const res = await ensureRunner('live').confirmCurrentAndNext({
+            message: ev.data.summary || `文號 ${cur.docNumber} 已確認歸檔完成`,
+          });
+          activeSession = res;
+          renderBatchState();
+          const hasNextIssues = Boolean(lastSpeedDebug.issues && lastSpeedDebug.issues.length);
+          setStatus(res.lastMessage || '已自動接續下一筆歸檔。', res.status === batchApi.SESSION_STATUS.STOPPED, hasNextIssues);
+        } catch (err) {
+          setStatus(`⚠ ${formatExtError(err)}`, true);
+        } finally {
+          archiveAutoAdvancing = false;
+        }
+      });
+
       btnPause.addEventListener('click', async () => {
         try {
           if (!activeSession) return;
+          callMain('GW_SPEED30_STOP_ARCHIVE_WATCH', {}).catch(() => {});
           const r = ensureRunner(activeSession.mode);
           const res = activeSession.status === batchApi.SESSION_STATUS.PAUSED
             ? await r.resume()
@@ -1130,25 +1724,14 @@
         }
       });
 
-      btnSkip.addEventListener('click', async () => {
-        try {
-          if (!activeSession) return;
-          const res = await ensureRunner(activeSession.mode).skipCurrent('使用者於批次中心略過');
-          activeSession = res;
-          renderBatchState();
-          setStatus(res.lastMessage || '已略過本筆。', false);
-        } catch (err) {
-          setStatus(`⚠ ${formatExtError(err)}`, true);
-        }
-      });
-
       btnStop.addEventListener('click', async () => {
         try {
           if (!activeSession) return;
-          const res = await ensureRunner(activeSession.mode).stop('使用者手動停止批次作業');
+          callMain('GW_SPEED30_STOP_ARCHIVE_WATCH', {}).catch(() => {});
+          const res = await ensureRunner(activeSession.mode).stop('使用者手動結束批次作業');
           activeSession = res;
           renderBatchState();
-          setStatus(res.lastMessage || '已停止批次作業。', true);
+          setStatus(res.lastMessage || '已結束批次作業。', true);
         } catch (err) {
           setStatus(`⚠ ${formatExtError(err)}`, true);
         }
@@ -1159,6 +1742,9 @@
         activeSession = saved;
         if (saved && saved.type) {
           activeBatchType = saved.type;
+          if (saved.type === 'print' && saved.options && saved.options.printTarget) {
+            bPrintTargetSel.value = saved.options.printTarget;
+          }
           renderBatchOptions();
         }
         renderBatchState();
