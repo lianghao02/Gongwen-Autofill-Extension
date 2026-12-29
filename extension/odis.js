@@ -1166,6 +1166,12 @@
         return {
           isLiveReady: true,
           async checkPinGuard() {
+            try {
+              const title = String(document.title || '');
+              if (/HiPKI|憑證|PIN/i.test(title)) return '偵測到自然人憑證或 PIN 碼視窗，已強制停止。';
+              const pwds = [...document.querySelectorAll('input[type="password"]')];
+              if (pwds.some((el) => el.offsetParent !== null)) return '偵測到密碼或憑證 PIN 欄位，已強制停止。';
+            } catch (e) { /* ignore */ }
             return '';
           },
           async verifyDocNumber(item) {
@@ -1675,6 +1681,7 @@
                 decisionUser: decUser,
                 quantity: qtyVal,
                 watchConfirm: false,
+                strictNewModal: true,
               },
             });
             const rowIssues = Array.isArray(res && res.issues) ? res.issues : [];
@@ -1707,7 +1714,22 @@
         archiveAutoAdvancing = true;
         try {
           if (expected !== batchApi.waitingKey(await queueStore.load())) return;
-          // 若第一筆原本未設定決行單位／人員／數量，而承辦人剛在視窗中手動選好並按確定，自動記住供後續批次沿用
+          const verified = ev.data.verified ? await callMain('GW_SPEED30_VERIFY_ARCHIVE', {
+            docNumber: cur.docNumber, beforeSnapshot: beforeArchiveSnapshots.get(snapshotKey),
+          }) : ev.data;
+          if (expected !== batchApi.waitingKey(await queueStore.load())) return;
+          if (!verified.ok || !verified.verified) {
+            manualArchive = true;
+            const msg = verified.error || `無法確認文號 ${cur.docNumber} 歸檔狀態，已安全暫停。`;
+            activeSession = verified.pinGuard
+              ? await ensureRunner().stop(msg)
+              : await ensureRunner().pause(msg);
+            renderBatchState();
+            setStatus(`⚠ ${msg}`, true);
+            return;
+          }
+
+          // 歸檔驗收確實通過後，才記住承辦人本次在視窗中手選的決行單位／人員／數量供後續批次沿用
           const cap = ev.data.capturedFields;
           if (cap && typeof cap === 'object') {
             const nextUnit = bArchiveUnitInp.value.trim() || cap.decisionUnit || '';
@@ -1737,21 +1759,6 @@
                 activeSession = await queueStore.save(latestSess);
               }
             }
-          }
-
-          const verified = ev.data.verified ? await callMain('GW_SPEED30_VERIFY_ARCHIVE', {
-            docNumber: cur.docNumber, beforeSnapshot: beforeArchiveSnapshots.get(snapshotKey),
-          }) : ev.data;
-          if (expected !== batchApi.waitingKey(await queueStore.load())) return;
-          if (!verified.ok || !verified.verified) {
-            manualArchive = true;
-            const msg = verified.error || `無法確認文號 ${cur.docNumber} 歸檔狀態，已安全暫停。`;
-            activeSession = verified.pinGuard
-              ? await ensureRunner().stop(msg)
-              : await ensureRunner().pause(msg);
-            renderBatchState();
-            setStatus(`⚠ ${msg}`, true);
-            return;
           }
 
           const res = await ensureRunner().confirmCurrentAndNext({
@@ -1842,6 +1849,7 @@
       };
 
       store.ready.then(async () => {
+        if (isLoginLikePage()) return;
         syncBatchTemplates();
         renderBatchOptions();
         await reloadPersistedQueue();

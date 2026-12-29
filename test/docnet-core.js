@@ -1440,9 +1440,9 @@ function makeFrame(pathname, doc, childFrames = []) {
     await docnet.fillRecipients({ recipientsCc: '本分局偵查隊' }, { rootWin: nestedRoot, stopOnDialog: true });
     assert.deepStrictEqual(nestedLog, ['inner:cc', 'add:本分局偵查隊']);
 
-    // 15. 發文字號自動從本案文號（如 1150821797）拆出年度 115 與文號 0821797（保留前導零）
-    assert.deepStrictEqual(docnet.splitCaseDocNumber('1150821797'), { year: '115', number: '0821797' });
-    assert.deepStrictEqual(docnet.splitCaseDocNumber('[1150818952]'), { year: '115', number: '0818952' });
+    // 15. 發文字號自動從本案文號（如 1150001234）拆出年度 115 與文號 0001234（保留前導零）
+    assert.deepStrictEqual(docnet.splitCaseDocNumber('1150001234'), { year: '115', number: '0001234' });
+    assert.deepStrictEqual(docnet.splitCaseDocNumber('[1150001236]'), { year: '115', number: '0001236' });
     assert.strictEqual(docnet.splitCaseDocNumber('abc'), null);
 
     const autoYearInp = makeEl('input', { id: 'SelectXObject_INPUT2', type: 'text' });
@@ -1450,13 +1450,13 @@ function makeFrame(pathname, doc, childFrames = []) {
     const autoWordInp = makeEl('input', { id: 'SelectXObject_INPUT1', type: 'text' });
     const autoCorpInner = makeFrame('/file_system/docnet/instance/corpinfo_relativex.htm', makeDoc([autoWordInp, autoYearInp, autoNumInp]));
     const autoCorpOuter = makeFrame('/file_system/docnet/instance/corpinfo.htm', makeDoc([]), [autoCorpInner]);
-    const autoMeta = makeEl('input', { id: 'tempStorage', value: JSON.stringify({ data: { EditorKeyInfo: { DocNumber: '1150821797' } } }) });
+    const autoMeta = makeEl('input', { id: 'tempStorage', value: JSON.stringify({ data: { EditorKeyInfo: { DocNumber: '1150001234' } } }) });
     const autoDocRoot = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([autoMeta]), [autoCorpOuter]);
     const autoDocRes = await docnet.fillDocNo({ docNo: { word: '南市警化偵', year: '', number: '' } }, { rootWin: autoDocRoot, stopOnDialog: true });
     assert.strictEqual(autoDocRes.ok, true);
     assert.strictEqual(autoWordInp.value, '南市警化偵');
     assert.strictEqual(autoYearInp.value, '115');
-    assert.strictEqual(autoNumInp.value, '0821797');
+    assert.strictEqual(autoNumInp.value, '0001234');
 
     // 16. 函內文尾段為「二、...」且 g_sPara 為 undefined、TreeEditor 未掛 xml2doc 時，仍應走原生 XML 保留主旨不漏
     const letterBody = '主旨：檢還受刑人拘票及執行報告書1份，請查照。\n說明：\n一、依據函辦理。\n二、經本分局派員依限按址執行拘提未獲。';
@@ -1787,8 +1787,8 @@ function makeFrame(pathname, doc, childFrames = []) {
 
     const unitItems = [
       { Value: '', Text: '請選擇決行單位' },
-      { Value: 'U01', Text: '新化分局 偵查隊' },
-      { Value: 'U02', Text: '新化分局 分局長室' },
+      { Value: 'U01', Text: '測試分局 偵查隊' },
+      { Value: 'U02', Text: '測試分局 分局長室' },
     ];
     let userItems = [{ Value: '', Text: '請選擇決行人員' }];
     let curUnitVal = '';
@@ -1852,7 +1852,7 @@ function makeFrame(pathname, doc, childFrames = []) {
       trigger() {},
     });
 
-    const arcRes = await speed30.openAndFillArchiveModal(aDoc, '1150801531', {
+    const arcRes = await speed30.openAndFillArchiveModal(aDoc, '1150001237', {
       decisionType: '3',
       opinionText: '發',
       decisionUnit: '偵查隊',
@@ -1863,13 +1863,13 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(curUnitVal, 'U01', '應支援 kendoSpeedDropDownList 並關鍵字命中決行單位');
     assert.strictEqual(curUserVal, 'P01', '應等待連動載入後關鍵字命中決行人員');
     assert.strictEqual(qtyInp.value, '2', '應將預設數量 0 更新為指定頁數 2');
-    assert.strictEqual(arcRes.decisionUnit, '新化分局 偵查隊');
+    assert.strictEqual(arcRes.decisionUnit, '測試分局 偵查隊');
     assert.strictEqual(arcRes.decisionUser, '偵查隊長 王大明');
     assert.strictEqual(arcRes.quantity, '2');
     assert.strictEqual(arcRes.warnings.length, 0);
     assert.strictEqual(arcRes.issues.length, 0, '必填欄均已填妥時自動檢查不應回報異常');
     assert.ok(Array.isArray(arcRes.runLog) && arcRes.runLog.length >= 4, '應產出去識別化 runLog');
-    assert.strictEqual(JSON.stringify(arcRes.runLog).includes('1150801531'), false, 'runLog 嚴禁外洩文號');
+    assert.strictEqual(JSON.stringify(arcRes.runLog).includes('1150001237'), false, 'runLog 嚴禁外洩文號');
     assert.strictEqual(JSON.stringify(arcRes.runLog).includes('王大明'), false, 'runLog 嚴禁外洩人員姓名');
     assert.strictEqual(arcRes.snapshot.unitSelected, true);
     assert.strictEqual(arcRes.snapshot.userSelected, true);
@@ -1880,12 +1880,12 @@ function makeFrame(pathname, doc, childFrames = []) {
     const grabbed = speed30.readArchiveModalState(aDoc);
     assert.strictEqual(grabbed.ok, true);
     assert.strictEqual(grabbed.decisionType, '3');
-    assert.strictEqual(grabbed.decisionUnit, '新化分局 偵查隊');
+    assert.strictEqual(grabbed.decisionUnit, '測試分局 偵查隊');
     assert.strictEqual(grabbed.decisionUser, '偵查隊長 王大明');
     assert.strictEqual(grabbed.quantity, '2');
 
     // 未命中之人員關鍵字不得中斷或清除已填欄位，僅附明確 warnings
-    const missRes = await speed30.openAndFillArchiveModal(aDoc, '1150801531', {
+    const missRes = await speed30.openAndFillArchiveModal(aDoc, '1150001237', {
       decisionType: '3',
       decisionUnit: '偵查隊',
       decisionUser: '不存在人員',
@@ -2021,7 +2021,7 @@ function makeFrame(pathname, doc, childFrames = []) {
 
   // 25. 編輯頁點「✓ 下一筆」透過同源 window.opener 直接開下一筆公文＋無 opener／不同分頁／PIN 安全降級
   {
-    const link5 = makeEl('a', { text: '1150821797', attrs: { 'data-speed-id': 'docNumber' } });
+    const link5 = makeEl('a', { text: '1150001234', attrs: { 'data-speed-id': 'docNumber' } });
     const tr5 = makeEl('tr', { attrs: { 'data-uid': 'u5' } });
     tr5.classList = { contains: () => false };
     tr5.querySelector = (sel) => (sel.includes('docNumber') ? link5 : null);
@@ -2038,7 +2038,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     const eicWin = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]));
     eicWin.opener = openerWin;
 
-    const okNext = docnet.openNextDocViaOpener('1150821797', eicWin);
+    const okNext = docnet.openNextDocViaOpener('1150001234', eicWin);
     assert.strictEqual(okNext.ok, true);
     assert.strictEqual(link5.clicks, 1, '應直接點擊原清單頁中下一筆文號的開文連結');
 
@@ -2047,13 +2047,13 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(missNext.fallbackToList, true, '找不到該文號時應回報安全降級回清單頁');
 
     eicWin.opener = null;
-    const noOpener = docnet.openNextDocViaOpener('1150821797', eicWin);
+    const noOpener = docnet.openNextDocViaOpener('1150001234', eicWin);
     assert.strictEqual(noOpener.ok, false);
     assert.strictEqual(noOpener.fallbackToList, true, '無 opener 時應安全降級');
 
     openerDoc.title = '自然人憑證 PIN 碼驗證';
     eicWin.opener = openerWin;
-    const pinNext = docnet.openNextDocViaOpener('1150821797', eicWin);
+    const pinNext = docnet.openNextDocViaOpener('1150001234', eicWin);
     assert.strictEqual(pinNext.ok, false);
     assert.strictEqual(pinNext.pinGuard, true, '清單頁出現憑證 PIN 視窗必須立即攔截');
   }
@@ -2605,7 +2605,7 @@ function makeFrame(pathname, doc, childFrames = []) {
       hTr.appendChild(makeDomNode('th', lbl));
       const cell = makeDomNode('td', lbl === '公文文號' ? '' : '');
       if (lbl === '公文文號') {
-        const a = makeDomNode('a', '1150821796');
+        const a = makeDomNode('a', '1150001235');
         a.setAttribute('data-speed-id', 'docNumber');
         cell.appendChild(a);
       }
@@ -2678,7 +2678,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     const read30 = speed30.readToDoGridRows(doc30);
     assert.strictEqual(read30.ok, true);
     assert.strictEqual(read30.rows.length, 1);
-    assert.strictEqual(read30.rows[0].docNumber, '1150821796');
+    assert.strictEqual(read30.rows[0].docNumber, '1150001235');
 
     // 小幫手欄必須插在「速」（索引 3）之前，且四處（header col/th + content col/td）索引一致
     const helperRes = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
@@ -2699,6 +2699,126 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(hTr.children.length, 7);
     assert.strictEqual(bTr.children.length, 7);
     assert.strictEqual(hTable.style.width, '1068px');
+
+    // 31. v2.5.1 稽核修復回歸測試
+    // 31A. 切換至無歸檔／專案管制按鈕的分頁時，renderGridHelperColumn 必須移除殘留小幫手欄與寬度
+    const origQ30 = doc30.querySelector;
+    doc30.querySelector = () => null;
+    visibleGrid30.querySelectorAll = (sel) => {
+      if (sel.includes('.gw-helper-col')) {
+        const list = [];
+        for (const parent of [hCols, cCols, hTr, bTr]) {
+          for (const ch of parent.children) {
+            if (ch.classList.contains('gw-helper-col') || ch.classList.contains('gw-helper-th') || ch.classList.contains('gw-helper-td')) {
+              ch.remove = () => {
+                const idx = parent.children.indexOf(ch);
+                if (idx >= 0) parent.children.splice(idx, 1);
+              };
+              list.push(ch);
+            }
+          }
+        }
+        return list;
+      }
+      return [];
+    };
+    const cleanupRes = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
+    assert.strictEqual(cleanupRes.removed, true, '無按鈕分頁應清除舊小幫手欄避免錯位');
+    assert.strictEqual(hTr.children.length, 6);
+    assert.strictEqual(bTr.children.length, 6);
+    assert.strictEqual(hTable.style.width, '1000px');
+    doc30.querySelector = origQ30;
+
+    // 31B. 單列快捷歸檔 strictNewModal 與專案管制開啟前，若舊視窗仍開必須拒填
+    const openDecSel31 = makeEl('select', { id: 'DecisionType', options: [{ value: '6', textContent: '單位檔案室(存查)' }] });
+    const docOpenArc31 = makeDoc([openDecSel31]);
+    const strictArcRes = await speed30.openAndFillArchiveModal(docOpenArc31, '1150001235', {
+      decisionType: '6', opinionText: '如擬', strictNewModal: true,
+    });
+    assert.strictEqual(strictArcRes.ok, false, 'strictNewModal 遇到已開歸檔視窗應拒填防覆蓋他案');
+    assert.match(strictArcRes.error, /尚未關閉/);
+
+    const openProjEl31 = makeEl('select', { id: 'ApplyMonitorItem' });
+    const docOpenProj31 = makeDoc([openProjEl31]);
+    const strictProjRes = await speed30.openProjectControlForDoc(docOpenProj31, '1150001235', { reason: '測試' });
+    assert.strictEqual(strictProjRes.ok, false, '已有專案管制視窗開啟時應拒開新案');
+    assert.match(strictProjRes.error, /尚未關閉/);
+
+    // 31C. 列印拒絕不支援目標，且同案並存「簽」與「便簽」時精準區分不互印
+    const rootBadPrint = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]));
+    await assert.rejects(
+      () => docnet.preparePrint('無效格式', { autoPrint: false }, { rootWin: rootBadPrint }),
+      /不支援的列印目標/
+    );
+    const docSel31 = makeEl('select', {
+      id: 'ctlDocList',
+      options: [
+        { value: '1', textContent: '1. 簽' },
+        { value: '2', textContent: '2. 便簽' },
+      ],
+      selectedIndex: 1,
+    });
+    const fmtSel31 = makeEl('select', {
+      id: 'ctlFormatList',
+      options: [
+        { value: 'f1', textContent: '便簽' },
+        { value: 'f2', textContent: '簽' },
+      ],
+      selectedIndex: 0,
+    });
+    const pageSel31 = makeEl('select', { id: 'ctlPageSelect', options: [{ value: '1', textContent: '1' }], selectedIndex: 0 });
+    const pOk31 = makeEl('input', { id: 'elmOK', type: 'button', value: '確定' });
+    const pDuplex31 = makeEl('input', { id: 'elmDuplex', type: 'checkbox', checked: false });
+    const prtFrame31 = makeFrame('/file_system/docnet/dialog/printer.htm', makeDoc([pOk31, pDuplex31]));
+    let rootPrint31;
+    const pPrintBtn31 = makeEl('input', {
+      type: 'button',
+      value: '列印',
+      attrs: { onclick: 'OnPrint()' },
+      onClick() {
+        if (!rootPrint31.frames.includes(prtFrame31)) rootPrint31.frames.push(prtFrame31);
+      },
+    });
+    const pDoc31 = makeDoc([docSel31, fmtSel31, pageSel31, pPrintBtn31]);
+    pDoc31.body.textContent = '共 1 頁';
+    const prevFrame31 = makeFrame('/file_system/docnet/dialog/preview.htm', pDoc31);
+    rootPrint31 = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [prevFrame31]);
+    const signPrint31 = await docnet.preparePrint('簽', { autoPrint: false }, { rootWin: rootPrint31 });
+    assert.strictEqual(signPrint31.ok, true);
+    assert.strictEqual(docSel31.selectedIndex, 0, '同案有簽與便簽時，印「簽」必須切回 1. 簽而非停在便簽');
+    assert.strictEqual(fmtSel31.selectedIndex, 1, '同案有簽與便簽格式時，印「簽」必須選「簽」而非「便簽」');
+
+    // 31D. 雙欄決行視窗對便簽（docKind='簽'）不得清空原有「分層負責」
+    const delegInp31 = makeEl('input', { id: 'SelectXObject_INPUT0', value: '既有分層負責文字' });
+    const levelInp31 = makeEl('input', { id: 'SelectXObject_INPUT1', value: '' });
+    let rootLevel31;
+    let selFrame31;
+    const selOk31 = makeEl('input', {
+      id: 'elmOK',
+      type: 'button',
+      value: '確定',
+      onClick() {
+        const i = rootLevel31.frames.indexOf(selFrame31);
+        if (i >= 0) rootLevel31.frames.splice(i, 1);
+      },
+    });
+    const selDoc31 = makeDoc([delegInp31, levelInp31, selOk31]);
+    selFrame31 = makeFrame('/file_system/docnet/instance/selectx.htm', selDoc31);
+    rootLevel31 = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [selFrame31]);
+    await docnet.fillLevel({ docKind: '簽', level: '第二層決行', delegation: '' }, { rootWin: rootLevel31 });
+    assert.strictEqual(delegInp31.value, '既有分層負責文字', '簽／便簽無分層負責輸入時不得清空既有欄位');
+    assert.strictEqual(levelInp31.value, '第二層決行');
+
+    // 31E. 寫入護欄應阻擋在「簽」畫面直接覆蓋「便簽」子類
+    const mainGuardDoc31 = makeDoc([]);
+    mainGuardDoc31.body.textContent = '範本檔：簽';
+    const rootGuard31 = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [
+      makeFrame('/file_system/docnet/module/Main2.aspx', mainGuardDoc31),
+    ]);
+    await assert.rejects(
+      () => docnet.runFillAll({ docKind: '簽', newDocKeyword: '便簽', autoNavigate: false, body: '主旨：測試' }, { rootWin: rootGuard31 }),
+      /文稿子類不符/
+    );
   }
 
   console.log('ALL docnet-core tests passed!');

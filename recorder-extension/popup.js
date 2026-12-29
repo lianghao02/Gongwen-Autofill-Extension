@@ -6,7 +6,7 @@
 
   const S = window.GW_REC_SANITIZER;
   const $ = (id) => document.getElementById(id);
-  const DEFAULT_TAG = '側錄';
+  const DEFAULT_TAG = '導航：切換簽／函與創簽稿';
 
   let currentState = { recording: false, allowlist: [], activeTag: DEFAULT_TAG };
   let currentEvents = [];

@@ -595,6 +595,9 @@
     if (!isTop) return;
     if (!active) {
       if (barEl) {
+        if (typeof barEl.__gwCleanup === 'function') {
+          try { barEl.__gwCleanup(); } catch (e) { /* ignore */ }
+        }
         barEl.remove();
         barEl = null;
       }
@@ -713,14 +716,14 @@
       barEl.querySelector('button[data-act="copy-diag"]').addEventListener('click', () => {
         chrome.runtime.sendMessage({ type: 'GW_REC_GET_DIAG_REPORT' }, async (res) => {
           if (chrome.runtime.lastError || !res?.ok || !res.diag?.reportText) {
-            showNotice('無法產生缺漏診斷，請點工具列查看。');
+            showNotice('無法產生缺漏診斷，請點工具列匯出本次 JSON。');
             return;
           }
           try {
             await navigator.clipboard.writeText(res.diag.reportText);
             showNotice('✓ 已複製去識別化缺漏診斷！直接貼給 AGY 即可立即對齊修正。');
           } catch {
-            showNotice('剪貼簿權限受限，請改在工具列按「🩺 複製缺漏回報」。');
+            showNotice('剪貼簿權限受限，請改在工具列按「📋 複製 JSON」或「💾 下載 JSON」。');
           }
         });
       });
@@ -783,6 +786,10 @@
         dragHead.addEventListener('pointercancel', releaseDrag);
         dragHead.addEventListener('lostpointercapture', releaseDrag);
         window.addEventListener('blur', releaseDrag);
+        barEl.__gwCleanup = () => {
+          releaseDrag();
+          window.removeEventListener('blur', releaseDrag);
+        };
       }
 
       barEl.querySelector('button[data-act="snap"]').addEventListener('click', () => {

@@ -24,7 +24,7 @@
       if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key) || /\d{5}/.test(key)) continue;
       if (typeof v === 'boolean' || v === null) out[key] = v;
       else if (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1000000) out[key] = v;
-      else if (Array.isArray(v) && ['inputLineTags', 'lineTags'].includes(key)) {
+      else if (Array.isArray(v) && ['inputLineTags', 'lineTags', 'lines'].includes(key)) {
         out[key] = v.filter(tag => /^#[1-8]:(主旨|說明|擬辦|辦法|空白|文字|項次\(一二三\)|子項\(\(一\)\))\(\d{1,5}字\)$/.test(tag));
       }
       else if (Array.isArray(v) && ['schemaFields', 'candidateGrids'].includes(key)) {
@@ -34,7 +34,7 @@
       else if (typeof v === 'string') {
         if (key === 'step' && /^(?:[a-zA-Z_2]+(?::[a-zA-Z_]+)?|step_(?:begin|skip|ok):(?:檔號|決行層級|文號|發文日期|受文者|附件|內文))$/.test(v)) out.step = v;
         else if (/^(?:id|parentId|via|tag|errType)$/.test(key) && /^[a-zA-Z_][a-zA-Z0-9_-]{0,49}$/.test(v) && !/\d{5}/.test(v)) out[key] = v;
-        else if (/^(?:kind|docKind|targetKind|detectedKind|mainHeaderKind|finalKind|fallbackKind|label)$/.test(key) && /^(簽|函|函稿|書函|函\(稿\)|來文|預覽|公文資料|參考資料)$/.test(v)) out[key] = v;
+        else if (/^(?:kind|docKind|targetKind|detectedKind|mainHeaderKind|finalKind|fallbackKind|label)$/.test(key) && /^(簽|便簽|函|函稿|書函|函\(稿\)|來文|預覽|公文資料|參考資料)$/.test(v)) out[key] = v;
         else if (key === 'reason') out.reason = reasonCode(v);
       }
     }
@@ -74,7 +74,7 @@
     const report = {
       ver, scope, action: last.action || '', error: reasonCode(last.error),
       issues: (last.issues || []).map(issue => ({
-        field: /^(檔號|決行層級|文號|發文日期|受文者|附件|內文|文稿種類|列印|預定工作事項|列管項目|歸檔欄位|決行單位|決行人員|數量)$/.test(issue?.field) ? issue.field : '其他',
+        field: /^(檔號|決行層級|文號|發文日期|受文者|附件|內文|文稿種類|列印|特殊列印|印表機|預定工作事項|列管項目|歸檔欄位|決行單位|決行人員|數量)$/.test(issue?.field) ? issue.field : '其他',
         reason: reasonCode(issue?.reason),
       })),
       liveState: snapshot,

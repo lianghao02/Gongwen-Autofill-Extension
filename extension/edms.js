@@ -1138,9 +1138,12 @@
 
   $('#btn-save-sign-tpl').addEventListener('click', async () => {
     if (!confirmCase('sign', signFields)) return;
-    const name = window.prompt('請輸入「簽」範本名稱：', '常用簽辦');
-    if (!name || !name.trim()) return;
     const curTpl = getSignTemplates().find((t) => t.id === signTplSel.value);
+    const curKw = (curTpl && curTpl.newDocKeyword) || '';
+    const isMemo = /便簽/.test(curKw);
+    const kindLbl = isMemo ? '便簽' : '簽';
+    const name = window.prompt(`請輸入「${kindLbl}」範本名稱：`, isMemo ? '常用便簽' : '常用簽辦');
+    if (!name || !name.trim()) return;
     const newId = `tpl-sign-${Date.now()}`;
     try {
       await store.patchConfig((cfg) => ({
@@ -1149,7 +1152,7 @@
           id: newId,
           label: name.trim(),
           docKind: '簽',
-          newDocKeyword: (curTpl && curTpl.newDocKeyword) || '',
+          newDocKeyword: curKw,
           fileYear: signFields.year.value.trim(),
           fileClass: signFields.cls.value.trim(),
           caseNo: signFields.caseNo.value.trim(),
@@ -1163,7 +1166,7 @@
       lastSelectedTplId.sign = newId;
       loadedClass.sign = signFields.cls.value.trim();
       dirtyForm.sign = false;
-      setStatus(`✓ 已存入「簽」範本：${name.trim()}`, false);
+      setStatus(`✓ 已存入「${kindLbl}」範本：${name.trim()}`, false);
     } catch (err) {
       setStatus(`✗ ${formatExtError(err)}`, true);
     }

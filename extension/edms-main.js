@@ -57,7 +57,7 @@
 
   function describeSafeNode(el) {
     if (!el) return null;
-    const SAFE_TREE_RE = /^(簽|函|函\(稿\)|函稿|書函|公文資料\(可點選新增\)|公文資料|參考資料|新增一筆|確定|取消|創簽稿|簽\(上行簽\)|上行簽|機關內部用簽|內部用簽)$/;
+    const SAFE_TREE_RE = /^(簽|便簽|函|函\(稿\)|函稿|書函|公文資料\(可點選新增\)|公文資料|參考資料|新增一筆|確定|取消|創簽稿|簽\(上行簽\)|上行簽|機關內部用簽|內部用簽)$/;
     const rawTxt = String(el.textContent || el.value || '').replace(/\s+/g, '').trim();
     const safeLabel = SAFE_TREE_RE.test(rawTxt) ? rawTxt : (rawTxt ? `<txt:${rawTxt.length}字>` : '');
     const p = el.parentElement;
@@ -96,7 +96,7 @@
         if (!isVisible(el)) continue;
         const txt = String(el.textContent || '').replace(/\s+/g, '').trim();
         if (!txt || txt.length > 24) continue;
-        if (!/^(簽|函|函\(稿\)|函稿|書函|公文資料.*|參考資料)$/.test(txt)) continue;
+        if (!/^(簽|便簽|函|函\(稿\)|函稿|書函|公文資料.*|參考資料)$/.test(txt)) continue;
         treeNodes.push(describeSafeNode(el));
       }
     }
@@ -456,8 +456,8 @@
     const levelInput = labeledLevel || (hasTwoVisible ? inp1 : inp0);
 
     if (delegInput && levelInput && delegInput !== levelInput) {
-      // 雙欄視窗（函或便簽）：分層負責＋決行層級；選第一層且分層負責為空時主動清空避免殘留
-      setFieldValue(delegInput, delegation);
+      // 雙欄視窗（函或便簽）：分層負責＋決行層級；「函」選第一層且分層負責為空時主動清空避免殘留，簽／便簽無此欄時不清空既有值
+      if (delegation || job?.docKind !== '簽') setFieldValue(delegInput, delegation);
       if (level) setFieldValue(levelInput, level);
     } else if (levelInput && level) {
       // 單欄視窗（簽）：優先點下拉清單 div
@@ -529,7 +529,7 @@
 
     const docNo = { ...rawDocNo };
     const hasConfigured = ['agency', 'word', 'year', 'number', 'subNo'].some((k) => String(docNo[k] || '').trim());
-    // 若範本有設發文字號欄位但未手填「文號」，自動帶入本案文號（例如 1150821797 → 年度 115、文號 0821797）
+    // 若範本有設發文字號欄位但未手填「文號」，自動帶入本案文號（例如 1150001234 → 年度 115、文號 0001234）
     if (pageParts && (hasConfigured || job?.autoFillPageDocNo)) {
       if (!String(docNo.number || '').trim()) {
         docNo.number = pageParts.number;
@@ -1817,7 +1817,8 @@
       await ensureEditModeForPrint(main.doc, opts);
       docTree = findLatestFrame(/\/file_system\/docnet\/frame\/DocTree\.htm$/i, null, opts.rootWin);
     }
-    const hasExistingDraft = Boolean(docTree || detectCurrentDocKind(opts.rootWin));
+    const mainDraftCountMatch = String((main && main.doc && main.doc.body && main.doc.body.textContent) || '').match(/共\s*[:：]\s*([1-9]\d*)\s*稿/);
+    const hasExistingDraft = Boolean(docTree || detectCurrentDocKind(opts.rootWin) || mainDraftCountMatch);
     logRunStep('newDoc_start', { fallbackKind, hasExistingDraft, hasDocTree: !!docTree, state: snapshotDocStateSafe(opts.rootWin) });
     let beforePrjRowCount = 0;
     if (!newFileDlg && !dlg) {
@@ -1926,18 +1927,30 @@
           opts
         );
         logRunStep('newDoc_newFile_closed', { nfClosed: !!nfClosed });
+        const kindDisplay = (fallbackKind === '簽' || fallbackKind === '便簽') ? fallbackKind : '函（稿）';
         if (nfClosed) {
           await sleep(250);
           const curPrj = findLatestFrame(prjListPath, null, opts.rootWin);
+          let prjHandled = false;
           if (curPrj && curPrj.doc) {
             check();
             if (beforePrjRowCount > 0) {
-              await waitFor(
+              const rowAdded = await waitFor(
                 () => getPrjListDataRows(curPrj.doc).length > beforePrjRowCount,
                 4000,
                 120,
                 opts
               );
+              if (!rowAdded) {
+                logRunStep('newDoc_prjList_row_timeout', { beforePrjRowCount, afterPrjRowCount: getPrjListDataRows(curPrj.doc).length });
+                return {
+                  ok: true,
+                  created: false,
+                  pausedAtConfirm: true,
+                  dialogType: 'prjdoclist_edit',
+                  summary: `等待新「${kindDisplay}」加入文稿清單逾時，已停手避免誤覆蓋舊稿，請手動確認清單並切換。`,
+                };
+              }
             }
             const prjRows = getPrjListDataRows(curPrj.doc);
             let lastMatchedCell = null;
@@ -1973,11 +1986,31 @@
                 opts
               );
               logRunStep('newDoc_prjList_closed', { prjClosed: !!prjClosed });
+              if (!prjClosed) {
+                return {
+                  ok: true,
+                  created: false,
+                  pausedAtConfirm: true,
+                  dialogType: 'prjdoclist_edit',
+                  summary: '「文件內容設定」視窗未能自動關閉，已停手避免誤寫入舊稿，請手動確認後繼續。',
+                };
+              }
+              prjHandled = true;
             }
           }
-          // 關閉文件內容設定後，先等 DocTree 重新渲染出新稿節點，若編輯區尚未自動切換至新稿則主動點最後一筆新稿切過去
+          // 關閉文件內容設定後，先等 DocTree 重新渲染出新稿節點；若原本已有同類稿（forceCreateNew / beforePrjRowCount > 0），主動切向最後一筆新稿避免誤覆蓋舊稿
           await sleep(300);
-          let switchedKind = await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 1200, 120, opts);
+          let switchedKind = null;
+          if (opts.forceCreateNew || (beforePrjRowCount > 0 && prjHandled)) {
+            await waitFor(() => {
+              const dt = findLatestFrame(/\/file_system\/docnet\/frame\/DocTree\.htm$/i, null, opts.rootWin);
+              return !!(dt && dt.doc && findDocTreeDocNode(dt.doc, fallbackKind, true));
+            }, 2200, 120, opts);
+            switchedKind = await clickDocTreeToSwitch(fallbackKind, { ...opts, checkDocument: check }, true);
+          }
+          if (!switchedKind) {
+            switchedKind = await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 1200, 120, opts);
+          }
           logRunStep('newDoc_post_close_state', { autoSwitched: !!switchedKind, state: snapshotDocStateSafe(opts.rootWin) });
           if (!switchedKind) {
             await waitFor(() => {
@@ -1987,9 +2020,18 @@
             switchedKind = await clickDocTreeToSwitch(fallbackKind, { ...opts, checkDocument: check }, true);
           }
           if (!switchedKind) {
-            await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 2500, 140, opts);
+            switchedKind = await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 2500, 140, opts);
           }
-          logRunStep('newDoc_done', { finalKind: detectCurrentDocKind(opts.rootWin), state: snapshotDocStateSafe(opts.rootWin) });
+          logRunStep('newDoc_done', { finalKind: detectCurrentDocKind(opts.rootWin), switched: !!switchedKind, state: snapshotDocStateSafe(opts.rootWin) });
+          if (!switchedKind) {
+            return {
+              ok: true,
+              created: false,
+              pausedAtConfirm: true,
+              dialogType: 'files_dlg_newfile',
+              summary: `已建立新「${kindDisplay}」，但尚未確認編輯區切至新稿，已停手避免誤覆蓋舊稿，請手動切換後再按寫入。`,
+            };
+          }
           await sleep(360);
           return {
             ok: true,
@@ -2001,12 +2043,13 @@
         }
       }
 
+      const kindDisplay = (fallbackKind === '簽' || fallbackKind === '便簽') ? fallbackKind : '函（稿）';
       highlightFinalButton(
         newFileDlg.doc,
         matchedRow ? targetCell : (okBtn || targetCell),
         matchedRow
           ? `🔒 已定位「${kw || fallbackKind}」樣板列，請親自點選（或雙擊）該列後按確定。`
-          : `🔒 已開啟「新增文稿（樣板清單）」，請親自挑選「${fallbackKind === '簽' ? '簽' : '函（稿）'}」樣板後按確定。`
+          : `🔒 已開啟「新增文稿（樣板清單）」，請親自挑選「${kindDisplay}」樣板後按確定。`
       );
       return {
         ok: true,
@@ -2014,13 +2057,14 @@
         dialogType: 'files_dlg_newfile',
         summary: matchedRow
           ? `已開啟樣板清單並紅框標示「${kw || fallbackKind}」，請親自點選確認。`
-          : `已開啟樣板清單，請手動挑選「${fallbackKind === '簽' ? '簽' : '函（稿）'}」樣板後按確定。`,
+          : `已開啟樣板清單，請手動挑選「${kindDisplay}」樣板後按確定。`,
       };
     }
 
     if (prjListDlg && !dlg) {
+      const kindDisplay = (fallbackKind === '簽' || fallbackKind === '便簽') ? fallbackKind : '函（稿）';
       const addBtn = prjListDlg.doc.getElementById('elmAddnew') || prjListDlg.doc.querySelector('input[onclick*="OnAddnew"]');
-      highlightFinalButton(prjListDlg.doc, addBtn || prjListDlg.doc.getElementById('elmOK'), `🔒 已開啟文稿清單，請點紅框「新增一筆」挑選「${fallbackKind === '簽' ? '簽' : '函（稿）'}」樣板。`);
+      highlightFinalButton(prjListDlg.doc, addBtn || prjListDlg.doc.getElementById('elmOK'), `🔒 已開啟文稿清單，請點紅框「新增一筆」挑選「${kindDisplay}」樣板。`);
       return { ok: true, pausedAtConfirm: true, dialogType: 'prjdoclist_edit', summary: '已開啟文稿清單，請點「新增一筆」挑選樣板。' };
     }
 
@@ -2319,16 +2363,25 @@
     return { index: lastHit, text: lastTxt, value: lastVal, unchanged: false };
   }
 
-  function matchDocOption(targetKind) {
+  function cleanPreviewDocLabel(txt) {
+    return String(txt || '').replace(/^\d+\s*[.、]\s*/, '').trim();
+  }
+
+  function matchDocOption(targetKind, strictSignOnly = false) {
     return (txt) => {
-      const clean = String(txt).replace(/^\d+\s*[.、]\s*/, '').trim();
-      if (targetKind === '簽') return clean === '簽' || clean === '便簽';
+      const clean = cleanPreviewDocLabel(txt);
+      if (targetKind === '便簽') return clean === '便簽';
+      if (targetKind === '簽') return strictSignOnly ? clean === '簽' : (clean === '簽' || clean === '便簽');
       return clean === targetKind;
     };
   }
 
-  function matchFormatOption(targetKind) {
+  function matchFormatOption(targetKind, chosenDocLabel = '', hasMemoFmtOpt = false) {
     if (targetKind === '函稿' || targetKind === '函') return (txt) => txt === targetKind;
+    if (targetKind === '便簽') return (txt) => txt === '便簽';
+    const chosenClean = cleanPreviewDocLabel(chosenDocLabel);
+    if (chosenClean === '便簽') return (txt) => (hasMemoFmtOpt ? txt === '便簽' : (txt === '便簽' || txt === '簽'));
+    if (chosenClean === '簽') return (txt) => txt === '簽';
     return (txt) => txt === '簽' || txt === '便簽';
   }
 
@@ -2618,7 +2671,10 @@
     const checkDocument = createDocumentGuard(opts);
     checkDocument();
     opts = { ...opts, checkDocument };
-    const kind = ['函', '函稿', '簽'].includes(targetKind) ? targetKind : '簽';
+    if (!['函', '函稿', '簽', '便簽'].includes(targetKind)) {
+      throw new Error('不支援的列印目標，請指定「簽」、「便簽」、「函稿」或「函」。');
+    }
+    const kind = targetKind;
     const docKind = kind === '函稿' ? '函' : kind;
     resetRunLog('PRINT', { targetKind: kind, docKind, autoPrint: Boolean(printPrefs && printPrefs.autoPrint) });
 
@@ -2642,7 +2698,7 @@
       return { ...r, issues: r.forcedStopReason ? [{ field: '列印', reason: r.forcedStopReason }] : [], runLog: lastRunLog };
     }
 
-    // 1. 尋找或開啟 preview.htm（才能精準區分 函／函稿／簽 並準確偵測總頁數決定單／雙面）
+    // 1. 尋找或開啟 preview.htm（才能精準區分 函／函稿／簽／便簽 並準確偵測總頁數決定單／雙面）
     let preview = findLatestFrame(/\/file_system\/docnet\/dialog\/preview\.htm$/i, null, opts.rootWin);
     let openedPreviewByUs = false;
     let cachedPageCount = null;
@@ -2685,7 +2741,7 @@
           clickSafe(printMenu);
           const directPrinter = await waitFor(() => findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin), 5000, 140, opts);
           if (directPrinter) {
-            return applyPrinterPreferencesAndPrint(
+            const r = await applyPrinterPreferencesAndPrint(
               directPrinter,
               printPrefs,
               `直接列印（目標：${kind}）`,
@@ -2696,6 +2752,7 @@
                 forceStopReason: `未經預覽視窗核對文稿是否為「${kind}」，已安全改為紅框停手，請確認後親自按「確定」。`,
               }
             );
+            return { ...r, issues: r.forcedStopReason ? [{ field: '列印', reason: r.forcedStopReason }] : [], runLog: lastRunLog };
           }
         }
         throw new Error('找不到「預覽」或「列印」選單入口，請確認公文頁面已載入完成');
@@ -2705,8 +2762,10 @@
     // 清除前一步草稿填入可能殘留的浮動紅框提示，避免遮擋預覽工具列
     try {
       for (const { doc } of walkFrames(opts.rootWin)) {
-        const oldTip = doc && doc.getElementById && doc.getElementById('gw-docnet-guard-tip');
-        if (oldTip && oldTip.remove) oldTip.remove();
+        for (const tipId of ['gw-final-guard-tip', 'gw-docnet-guard-tip']) {
+          const oldTip = doc && doc.getElementById && doc.getElementById(tipId);
+          if (oldTip && oldTip.remove) oldTip.remove();
+        }
       }
     } catch (e) { /* ignore */ }
 
@@ -2738,6 +2797,10 @@
     let fmtChanged = false;
     let mismatchReason = '';
     const pageBeforeSwitch = detectPreviewPageCount(pdoc);
+    // 同案同時含「簽」與「便簽」時，目標為「簽」只精準比對一般「簽」，絕不誤印便簽
+    const hasExactSignInDocSelect = Boolean(docSelect && docSelect.options
+      && [...docSelect.options].some((o) => cleanPreviewDocLabel(o.textContent || o.label || '') === '簽'));
+    const strictSignDoc = docKind === '簽' && hasExactSignInDocSelect;
 
     if (!docSelect && !formatSelect) {
       mismatchReason = `預覽視窗找不到文稿與格式選單，無法核對目標是否為「${kind}」，已改為紅框停手。`;
@@ -2745,7 +2808,7 @@
 
     if (docSelect && !mismatchReason) {
       checkDocument();
-      const hitDoc = selectLastMatchingOption(docSelect, matchDocOption(docKind));
+      const hitDoc = selectLastMatchingOption(docSelect, matchDocOption(docKind, strictSignDoc));
       logRunStep('print_switch_doc', { matched: Boolean(hitDoc), unchanged: Boolean(hitDoc && hitDoc.unchanged) });
       if (hitDoc) {
         chosenDoc = hitDoc.text;
@@ -2757,7 +2820,8 @@
           await waitFor(() => {
             const fs = locatePreviewSelects(pdoc).formatSelect;
             if (!fs || !fs.options || !fs.options.length) return false;
-            return [...fs.options].some((o) => matchFormatOption(kind)(String(o.textContent || o.label || '').trim()));
+            const hasMemoFmt = [...fs.options].some((o) => String(o.textContent || o.label || '').trim() === '便簽');
+            return [...fs.options].some((o) => matchFormatOption(kind, chosenDoc, hasMemoFmt)(String(o.textContent || o.label || '').trim()));
           }, 2200, 120, opts);
           await sleep(160);
         }
@@ -2769,12 +2833,14 @@
     // 切換文稿後系統可能重建選單，不能沿用舊節點。
     checkDocument();
     const fmtSel = locatePreviewSelects(pdoc).formatSelect;
+    const hasMemoFmtOpt = Boolean(fmtSel && fmtSel.options
+      && [...fmtSel.options].some((o) => String(o.textContent || o.label || '').trim() === '便簽'));
     if (!fmtSel && !mismatchReason) {
       mismatchReason = `找不到列印格式選單，無法核對「${kind}」，已改為紅框停手。`;
     }
     if (fmtSel && !mismatchReason) {
       const curFmtTxt = fmtSel.selectedIndex >= 0 ? String(fmtSel.options[fmtSel.selectedIndex].textContent || '').trim() : '';
-      const hitFmt = selectOptionByMatcher(fmtSel, matchFormatOption(kind));
+      const hitFmt = selectOptionByMatcher(fmtSel, matchFormatOption(kind, chosenDoc, hasMemoFmtOpt));
       logRunStep('print_switch_format', { matched: Boolean(hitFmt), changed: Boolean(hitFmt && hitFmt.text !== curFmtTxt) });
       if (hitFmt) {
         chosenFormat = hitFmt.text;
@@ -2805,8 +2871,12 @@
       const label = String(selected?.textContent || selected?.label || '').trim();
       const actualDoc = curDoc?.options[curDoc.selectedIndex];
       const docLabel = String(actualDoc?.textContent || actualDoc?.label || '').trim();
+      const curHasMemoFmt = Boolean(current && current.options
+        && [...current.options].some((o) => String(o.textContent || o.label || '').trim() === '便簽'));
       const ok = Boolean(chosenDoc && docLabel === chosenDoc
-        && String(actualDoc.value || '').trim() === chosenDocValue && matchDocOption(docKind)(docLabel) && matchFormatOption(kind)(label));
+        && String(actualDoc.value || '').trim() === chosenDocValue
+        && matchDocOption(docKind, strictSignDoc)(docLabel)
+        && matchFormatOption(kind, chosenDoc, curHasMemoFmt)(label));
       if (!ok) {
         const docOpt = curDoc && curDoc.selectedIndex >= 0 ? curDoc.options[curDoc.selectedIndex] : null;
         logRunStep('print_check_format_fail', {
@@ -2830,19 +2900,21 @@
       if (retrySels.docSelect) {
         const curDocOpt = retrySels.docSelect.options[retrySels.docSelect.selectedIndex];
         if (!curDocOpt || String(curDocOpt.textContent || '').trim() !== chosenDoc) {
-          selectLastMatchingOption(retrySels.docSelect, matchDocOption(docKind));
+          selectLastMatchingOption(retrySels.docSelect, matchDocOption(docKind, strictSignDoc));
           retrySwitched = true;
           await sleep(320);
           await waitFor(() => {
             const fs = locatePreviewSelects(pdoc).formatSelect;
-            return Boolean(fs && fs.options && [...fs.options].some((o) => matchFormatOption(kind)(String(o.textContent || o.label || '').trim())));
+            const retryHasMemo = Boolean(fs && fs.options && [...fs.options].some((o) => String(o.textContent || o.label || '').trim() === '便簽'));
+            return Boolean(fs && fs.options && [...fs.options].some((o) => matchFormatOption(kind, chosenDoc, retryHasMemo)(String(o.textContent || o.label || '').trim())));
           }, 2000, 120, opts);
           await sleep(160);
         }
       }
       const retryFmt = locatePreviewSelects(pdoc).formatSelect;
       if (retryFmt) {
-        const retryHit = selectOptionByMatcher(retryFmt, matchFormatOption(kind));
+        const retryHasMemo = Boolean(retryFmt.options && [...retryFmt.options].some((o) => String(o.textContent || o.label || '').trim() === '便簽'));
+        const retryHit = selectOptionByMatcher(retryFmt, matchFormatOption(kind, chosenDoc, retryHasMemo));
         if (retryHit) {
           chosenFormat = retryHit.text;
           retrySwitched = true;
@@ -3037,7 +3109,7 @@
     }
     if (numbers.size > 1) throw new Error('各框架文號不一致，請核對公文後重試。');
     if (numbers.size === 1) return [...numbers][0];
-    // 備援：若尚未讀到 #tempStorage，嘗試從 Main2.aspx 標題列「文號:1150821797」或「[1150821797]」擷取
+    // 備援：若尚未讀到 #tempStorage，嘗試從 Main2.aspx 標題列「文號:1150001234」或「[1150001234]」擷取
     try {
       const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, rootWin);
       const txt = String((main && main.doc && main.doc.body && main.doc.body.textContent) || '');
@@ -3047,7 +3119,7 @@
     return '';
   }
 
-  function createDocumentGuard(opts, kind) {
+  function createDocumentGuard(opts, kind, subKind) {
     let locked = opts.expectedDocNumber || readDocNumber(opts.rootWin);
     return () => {
       assertNotAborted(opts);
@@ -3057,6 +3129,12 @@
       locked = current;
       const detected = kind && detectCurrentDocKind(opts.rootWin);
       if (detected && detected !== kind) throw new Error('文稿種類不符，請切換至正確的簽或函編輯頁。');
+      if (subKind && kind === '簽') {
+        const tplName = detectCurrentTemplateName(opts.rootWin);
+        if (tplName && tplName !== subKind) {
+          throw new Error(`文稿子類不符（目前為「${tplName}」，目標為「${subKind}」），請切換至正確文稿。`);
+        }
+      }
     };
   }
 
@@ -3374,6 +3452,7 @@
         ...opts,
         targetKind: targetSubKind,
         autoConfirm: true,
+        forceCreateNew: true,
         checkDocument: baseCheck,
       });
       if (newRes && newRes.created && !newRes.pausedAtConfirm) {
@@ -3427,7 +3506,7 @@
       }
     }
 
-    const check = createDocumentGuard(opts, targetKind);
+    const check = createDocumentGuard(opts, targetKind, targetSubKind);
     const issues = [];
     const BENIGN_SKIP_RE = /^(?:範本未填|未填檔號|未填內文|未啟用發文日期|已設定略過發文日期)/;
     const runStep = async (name, fn) => {

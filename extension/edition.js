@@ -107,7 +107,7 @@
     storageKey: 'gwDocnetConfig',
     conservativeGuard: true,
     defaults: {
-      version: 2,
+      version: 3,
       profile: {
         unit: '',
         title: '',
