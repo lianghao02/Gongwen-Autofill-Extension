@@ -35,6 +35,7 @@
         "edition.js",
         "sign-templates.js",
         "batch-engine.js",
+        "panel-log.js",
         "odis.js",
         "edms.js"
       ],

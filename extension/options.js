@@ -302,14 +302,12 @@
         </div>
         <div class="opt-group">
           <div class="opt-group-head">
-            <span>發文字號（機關／字／年度／文號／支號・絕不自動取號）</span>
-            <span class="fold-tag${docNoFilled ? ' has-val' : ''}" data-docno-tag>${docNoFilled ? '已填寫' : '留空略過'}</span>
+            <span>發文字號（年度與文號依本案帶入）</span>
+            <span class="fold-tag${docNoFilled ? ' has-val' : ''}" data-docno-tag>${docNoFilled ? '已填寫' : '選填'}</span>
           </div>
           <div class="grid-5">
             <label class="f">發文機關<input type="text" data-dk="agency" placeholder="留空維持原值"></label>
             <label class="f">發文字<input type="text" data-dk="word" placeholder="選填"></label>
-            <label class="f">年度<input type="text" data-dk="year" placeholder="選填"></label>
-            <label class="f">文號<input type="text" data-dk="number" placeholder="選填"></label>
             <label class="f">支號<input type="text" data-dk="subNo" placeholder="選填"></label>
           </div>
         </div>
@@ -361,7 +359,7 @@
         const tag = card.querySelector('[data-docno-tag]');
         if (tag) {
           const filled = hasAnyDocNo(tpl.docNo);
-          tag.textContent = filled ? '已填寫' : '留空略過';
+          tag.textContent = filled ? '已填寫' : '選填';
           tag.classList.toggle('has-val', filled);
         }
         markDirty();
@@ -467,7 +465,6 @@
     $('batch-archive-unit').value = bp.archiveDecisionUnit || '';
     $('batch-archive-user').value = bp.archiveDecisionUser || '';
     $('batch-archive-qty').value = bp.archiveQuantity != null ? String(bp.archiveQuantity) : '1';
-    $('batch-archive-safe-kw').value = (bp.archiveSafeKeywords || []).join('\n');
     updateSamples();
     updateProfilePreview();
     renderTemplates();
@@ -510,7 +507,6 @@
         archiveDecisionUnit: $('batch-archive-unit').value,
         archiveDecisionUser: $('batch-archive-user').value,
         archiveQuantity: $('batch-archive-qty').value.trim(),
-        archiveSafeKeywords: $('batch-archive-safe-kw').value.split(/[\r\n、，,]+/),
       },
     });
   }
@@ -546,7 +542,7 @@
 
   // 靜態表單欄位變更偵測
   ['prof-unit', 'prof-title', 'print-keyword', 'ext-monitor', 'ext-days', 'ext-reasons',
-    'batch-archive-unit', 'batch-archive-user', 'batch-archive-qty', 'batch-archive-safe-kw'].forEach((id) => {
+    'batch-archive-unit', 'batch-archive-user', 'batch-archive-qty'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('input', () => {
@@ -684,8 +680,7 @@
           'batch-auto-fill': 'autoFillDoc', 'batch-confirm-print': 'confirmBeforeBatchPrint',
           'batch-grid-helper': 'showGridHelperColumn', 'batch-archive-type': 'archiveDecisionType',
           'batch-archive-store-note': 'archiveStoreNote', 'batch-archive-unit': 'archiveDecisionUnit',
-          'batch-archive-user': 'archiveDecisionUser', 'batch-archive-qty': 'archiveQuantity',
-          'batch-archive-safe-kw': 'archiveSafeKeywords' },
+        'batch-archive-user': 'archiveDecisionUser', 'batch-archive-qty': 'archiveQuantity' },
       };
       draftConfig[key] = defaults[key];
       for (const [id, field] of Object.entries(fields[key])) {

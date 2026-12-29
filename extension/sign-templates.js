@@ -56,8 +56,9 @@
     return {
       agency: cleanStr(d.agency, 120),
       word: cleanStr(d.word, 40),
-      year: cleanStr(d.year, 10),
-      number: cleanStr(d.number, 30),
+      // 年度與文號只屬本案，舊範本及匯入資料也不沿用。
+      year: '',
+      number: '',
       subNo: cleanStr(d.subNo, 20),
     };
   }
@@ -164,6 +165,7 @@
       applyType: src.applyType === 'Electronic' ? 'Electronic' : 'Paper',
       reasonCode,
       defaultDays: validDays,
+      // 僅保留舊版備份匯入相容性。面板一律以 reason 同步填入兩欄。
       workItemTemplate: cleanStr(src.workItemTemplate != null ? src.workItemTemplate : (defExt.workItemTemplate || '{主旨}'), 300),
       reasons: reasons.length ? reasons : fallback.slice(),
       stopBeforeConfirm: true,
@@ -226,7 +228,7 @@
     const archiveStoreNote = ['如擬', '可'].includes(cleanStr(src.archiveStoreNote, 20))
       ? cleanStr(src.archiveStoreNote, 20)
       : (cleanStr(defBatch.archiveStoreNote, 20) || '如擬');
-    const archiveSingleSendNote = cleanStr(src.archiveSingleSendNote, 20) || cleanStr(defBatch.archiveSingleSendNote, 20) || '發';
+    const archiveSingleSendNote = '發';
     const archiveDecisionUnit = cleanStr(src.archiveDecisionUnit != null ? src.archiveDecisionUnit : defBatch.archiveDecisionUnit, 60);
     const archiveDecisionUser = cleanStr(src.archiveDecisionUser != null ? src.archiveDecisionUser : defBatch.archiveDecisionUser, 60);
     const rawQty = src.archiveQuantity !== undefined ? src.archiveQuantity : defBatch.archiveQuantity;

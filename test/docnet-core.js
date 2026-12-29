@@ -46,6 +46,7 @@ const speed30 = require('../extension/odis-main.js');
       {
         label: '常用函稿',
         docKind: '函稿',
+          docNo: { year: '115', number: '0012345', word: '測試字' },
         fileNo: '019/02',
         keepYears: '5',
         recipientsTo: '第一分局、第二分局',
@@ -57,6 +58,9 @@ const speed30 = require('../extension/odis-main.js');
     extensionPrefs: { defaultDays: 14, reasons: ['測試專案管制申請原因'], stopBeforeConfirm: false },
   });
 
+    assert.strictEqual(cfg.templates[0].docNo.year, '');
+    assert.strictEqual(cfg.templates[0].docNo.number, '');
+    assert.strictEqual(cfg.templates[0].docNo.word, '測試字');
   assert.strictEqual(cfg.conservativeGuard, true);
   assert.strictEqual(cfg.printPrefs.duplexMode, 'auto', '預設列印應採依頁數自動單／雙面');
   assert.strictEqual(cfg.printPrefs.autoPrint, true, '預設列印應啟用自動送印');
@@ -251,8 +255,8 @@ function makeFrame(pathname, doc, childFrames = []) {
       const apply = makeEl('a', { id: 'ApplyProjectControl' });
       const reason = makeEl('textarea', { id: 'ApplyDescription' });
       const desc = makeEl('input', { id: 'PlanWorkItemDesc' });
-      const add = makeEl('a');
-      const save = makeEl('a');
+      const add = makeEl('a', { text: '新增預定工作事項' });
+      const save = makeEl('a', { text: '儲存預定工作事項' });
       const rows = [];
       const form = makeDoc([apply, reason, makeEl('input', { id: 'ApplicationDeadline', value: '116/03/01' }),
         ...(partial ? [desc] : []), ...(grid ? [makeEl('div', { id: 'PlanWorkItemGrid' })] : [])]);
@@ -264,6 +268,7 @@ function makeFrame(pathname, doc, childFrames = []) {
       };
       const dataSource = {
         options: { schema: { model: { fields: { PlanWorkDateTimeStart: { type: 'date' } } } } },
+      data: () => rows,
         add(row) { rows.push(row); onAdd?.(form); },
       };
       form.defaultView.$ = () => ({ data: name => name === 'kendoGrid' ? { dataSource } : null });
@@ -280,11 +285,14 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(grid.rows[0].PlanWorkDateTimeEnd, '116/03/01');
     assert.strictEqual(grid.save.clicks, 1);
     assert.strictEqual(grid.apply.clicks, 0);
+    assert.ok((await run(grid)).ok);
+    assert.strictEqual(grid.add.clicks, 1, '重試時相同工作事項不可重複新增');
+    assert.strictEqual(grid.save.clicks, 1);
 
     for (const f of [planFixture({ partial: true }), planFixture({ grid: false })]) {
       const res = await run(f);
-      assert.ok(res.ok && res.pausedAtConfirm && !res.autoSubmitted);
-      assert.strictEqual(res.warning, '基本欄位已填入，但預定工作事項欄位不齊已停手，請人工補填與核對');
+      assert.ok(!res.ok && res.pausedAtConfirm && !res.autoSubmitted);
+      assert.match(res.warning, /人工核對|限辦日期|人工補填/);
       assert.strictEqual(f.reason.value, '測試');
       assert.strictEqual(f.desc.value, '');
       assert.strictEqual(f.rows.length, 0);
@@ -292,6 +300,22 @@ function makeFrame(pathname, doc, childFrames = []) {
       assert.strictEqual(f.apply.clicks, 0);
       assert.match(f.apply.style.outline, /#dc2626/);
     }
+    const empty = planFixture({ addButton: true });
+    assert.strictEqual((await speed30.fillExtensionModal({ reason: ' ' }, empty.form)).ok, false);
+    assert.strictEqual(empty.add.clicks, 0);
+    const badDate = planFixture({ addButton: true });
+    badDate.form.getElementById('ApplicationDeadline').value = '-1797/01/01';
+    assert.strictEqual((await run(badDate)).ok, false);
+    assert.strictEqual(badDate.save.clicks, 0);
+    const western = planFixture({ addButton: true });
+    western.form.getElementById('ApplicationDeadline').value = '2027/03/01';
+    assert.ok((await run(western)).ok);
+    assert.strictEqual(western.rows[0].PlanWorkDateTimeEnd, '116/03/01');
+    const lost = planFixture({ addButton: true });
+    lost.save.click = () => { lost.rows[0].PlanWorkItemDesc = '未更新'; };
+    const failed = await run(lost);
+    assert.ok(!failed.ok && failed.issues.length && !failed.autoSubmitted);
+    assert.strictEqual(lost.apply.clicks, 0);
     const pin = planFixture({ onAdd(form) { form.title = 'HiPKI'; } });
     await assert.rejects(run(pin), /憑證/);
     assert.strictEqual(pin.save.clicks, 0);
@@ -305,9 +329,10 @@ function makeFrame(pathname, doc, childFrames = []) {
       const changeDoc = n => { no.value = JSON.stringify({ EditorKeyInfo: { DocNumber: n } }); };
       changeDoc('001');
       const ok = makeEl('input', { id: 'elmOK', type: 'button' });
-      const printer = makeFrame('/file_system/docnet/dialog/printer.htm', makeDoc([ok]));
+      const duplex = makeEl('input', { id: 'elmDuplex', type: 'checkbox' });
+      const printer = makeFrame('/file_system/docnet/dialog/printer.htm', makeDoc([ok, duplex]));
       const select = (id, textContent) => makeEl('select', { id, options: [{ value: '1', textContent }] });
-      const doc = select('ctlDocList', '1.函');
+      const doc = select('ctlDocList', format === '簽' ? '1.簽' : '1.函');
       const fmt = select('ctlFormatList', format);
       const preview = makeFrame('/file_system/docnet/dialog/preview.htm',
         makeDoc([doc, ...(format ? [fmt] : []), select('ctlPageSelect', '1')]));
@@ -321,7 +346,7 @@ function makeFrame(pathname, doc, childFrames = []) {
         hooks.onPrint?.(change, printer.document, fmt);
       };
       const run = kind => docnet.preparePrint(kind, { autoPrint: true }, { rootWin });
-      return { ok, run, rootWin };
+      return { ok, run, rootWin, doc, fmt, preview, duplex };
     }
     for (const kind of ['函', '函稿']) {
       for (const fmt of [null, kind === '函' ? '函稿' : '函']) {
@@ -330,24 +355,47 @@ function makeFrame(pathname, doc, childFrames = []) {
         assert.strictEqual(res.pausedAtConfirm, true);
         assert.strictEqual(res.autoClickedOk, false);
         assert.match(res.forcedStopReason, /格式/);
-        assert.match(f.ok.style.outline, /#dc2626/);
+        assert.strictEqual(f.rootWin.frames.length, 1, '格式不符不得開啟一般列印');
         assert.strictEqual(f.ok.clicks, 0);
       }
     }
+    const missing = previewFixture('函');
+    assert.match((await missing.run('函')).forcedStopReason, /特殊列印/);
+    assert.strictEqual(missing.rootWin.frames.length, 1);
+    assert.strictEqual(missing.ok.clicks, 0);
+    for (const mode of ['換格式', '換稿', '雙面停用', '頁數衝突', '頁數消失', '單一來源', '同名換稿']) {
+      const f = previewFixture('簽', { onPrint() {
+        if (mode === '換格式') f.fmt.options[0].textContent = '函稿';
+        if (mode === '換稿') f.doc.options[0].textContent = '2.簽';
+        if (mode === '雙面停用') f.duplex.disabled = true;
+        if (mode === '同名換稿') f.doc.options[0].value = '9';
+        if (mode === '單一來源') f.preview.document.body.textContent = '';
+        if (mode === '頁數衝突') f.preview.document.body.textContent = '共 3 頁';
+        if (mode === '頁數消失') {
+          f.preview.document.body.textContent = '';
+          f.preview.document.getElementById('ctlPageSelect').options = [];
+        }
+      } });
+      f.preview.document.body.textContent = '共 2 頁';
+      f.preview.document.getElementById('ctlPageSelect').options.push({ value: '2', textContent: '2' });
+      const blocked = await f.run('簽');
+      assert.ok(blocked.forcedStopReason, mode);
+      assert.strictEqual(f.ok.clicks, 0, mode);
+    }
     for (const stage of ['onDoc', 'onFormat', 'onPrint']) {
-      const f = previewFixture('函', { [stage]: change => change() });
-      await assert.rejects(f.run('函'), /文號變更/);
+      const f = previewFixture('函稿', { [stage]: change => change() });
+      await assert.rejects(f.run('函稿'), /文號變更/);
       assert.strictEqual(f.ok.clicks, 0);
       if (stage !== 'onPrint') assert.strictEqual(f.rootWin.frames.length, 1);
     }
-    const late = previewFixture('函', { onPrint(change) { setTimeout(change, 180); } });
-    await assert.rejects(late.run('函'), /文號變更/);
+    const late = previewFixture('函稿', { onPrint(change) { setTimeout(change, 180); } });
+    await assert.rejects(late.run('函稿'), /文號變更/);
     assert.strictEqual(late.ok.clicks, 0);
-    const pin = previewFixture('函', { onPrint(change, doc) { doc.title = 'HiPKI'; } });
-    await assert.rejects(pin.run('函'), /憑證/);
+    const pin = previewFixture('函稿', { onPrint(change, doc) { doc.title = 'HiPKI'; } });
+    await assert.rejects(pin.run('函稿'), /憑證/);
     assert.strictEqual(pin.ok.clicks, 0);
-    const reset = previewFixture('函', { onPrint(change, doc, fmt) { fmt.selectedIndex = -1; } });
-    assert.match((await reset.run('函')).forcedStopReason, /格式/);
+    const reset = previewFixture('函稿', { onPrint(change, doc, fmt) { fmt.selectedIndex = -1; } });
+    assert.match((await reset.run('函稿')).forcedStopReason, /格式/);
     assert.strictEqual(reset.ok.clicks, 0);
   }
 
@@ -581,6 +629,27 @@ function makeFrame(pathname, doc, childFrames = []) {
     '遇到密碼／PIN 視窗必須立刻阻斷'
   );
 
+  // 兩頁都要掃到第七層同源框架，涵蓋視窗標題、彈窗與可見密碼欄。
+  function checkBothGuards(doc, expected) {
+    let frame = makeFrame('/', doc);
+    for (let i = 0; i < 7; i++) {
+      const parent = makeDoc([]);
+      parent.defaultView.frames = [frame];
+      frame = makeFrame('/', parent, [frame]);
+    }
+    assert.equal(Boolean(docnet.detectPinOrPasswordGuard(frame)), expected);
+    assert.equal(Boolean(speed30.readToDoGridRows(frame.document).pinGuard), expected);
+  }
+  for (const title of ['PIN', 'PIN 碼', '憑證', '密碼', '讀卡機', 'hipki', '一般公文']) {
+    const expected = title !== '一般公文';
+    checkBothGuards(makeDoc([], title), expected);
+    const modal = makeDoc([]);
+    modal.querySelectorAll = sel => sel === '.k-window-title, .modal-title, .ui-dialog-title' ? [{ textContent: title }] : [];
+    checkBothGuards(modal, expected);
+  }
+  checkBothGuards(makeDoc([pwInput]), true);
+  checkBothGuards(makeDoc([{ ...pwInput, getClientRects: () => [] }]), false);
+
   // 6. 實測單項填文號：絕不點擊取公文號 #elmCall，且停在確定前
   const inpAgency = makeEl('input', { id: 'SelectXObject_INPUT0', type: 'text' });
   const inpWord = makeEl('input', { id: 'SelectXObject_INPUT1', type: 'text' });
@@ -798,8 +867,8 @@ function makeFrame(pathname, doc, childFrames = []) {
   // 6I. 受文者頁籤切換（【正本】/【副本】非 select）＋自動切「多筆連續輸入」模式
   {
     const log = [];
-    const tabTo = makeEl('a', { id: 'tabTo', text: '【正本】', attrs: { onclick: 'SwitchKind(1)' }, onClick: () => log.push('tab:正本') });
-    const tabCc = makeEl('a', { id: 'tabCc', text: '【副本】', attrs: { onclick: 'SwitchKind(2)' }, onClick: () => log.push('tab:副本') });
+    const tabTo = makeEl('a', { id: 'tabTo', text: '【正本】', attrs: { onclick: 'SwitchKind(1)' }, onClick: self => { self.className = 'active'; log.push('tab:正本'); } });
+    const tabCc = makeEl('a', { id: 'tabCc', text: '【副本】', attrs: { onclick: 'SwitchKind(2)' }, onClick: self => { tabTo.className = ''; self.className = 'active'; log.push('tab:副本'); } });
     const rdoKw = makeEl('input', { id: 'rdoKw', name: 'mode', type: 'radio', value: 'kw', checked: true });
     const rdoMulti = makeEl('input', {
       id: 'rdoMulti', name: 'mode', type: 'radio', value: 'multi', checked: false,
@@ -822,6 +891,12 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(res.ok, true);
     assert.strictEqual(rdoMulti.checked, true, '應先切到多筆連續輸入模式');
     assert.deepStrictEqual(log, ['mode:multi', 'tab:正本', 'add:臺南地方檢察署', 'tab:副本', 'add:本分局偵查隊']);
+    tabTo.className = 'active';
+    tabCc.className = '';
+    tabCc.click = () => {};
+    const before = addBtn.clicks;
+    await assert.rejects(docnet.fillRecipients({ recipientsCc: '測試' }, { rootWin: rootAcc, stopOnDialog: true }), /副本/);
+    assert.strictEqual(addBtn.clicks, before, '切換失敗時不得加入正本');
   }
 
   // 6J. 防呆實測：找不到「副本」切換頁籤時必拋錯中止（絕不誤塞進正本）、XML 非法控制字元過濾、文稿不符強制停印
@@ -909,13 +984,13 @@ function makeFrame(pathname, doc, childFrames = []) {
     workItemTemplate: '{主旨}',
   }, extDoc);
 
-  assert.strictEqual(extRes.ok, true);
+    assert.ok(!extRes.ok && /儲存/.test(extRes.warning), '缺儲存鈕不得宣告完成');
   assert.strictEqual(extRes.pausedAtConfirm, true);
   assert.strictEqual(extRes.autoSubmitted, false);
   assert.strictEqual(monitorSel.selectedIndex, 1, '應選中非刑事類一般專案管制(30日曆天)');
   assert.strictEqual(reasonsZ.checked, true, '應勾選 #ReasonsZ');
   assert.strictEqual(applyDesc.value, '案情複雜尚待彙整佐證資料。');
-  assert.strictEqual(workDescEl.value, '有關專案查處辦理案', '應自動帶入公文主旨');
+    assert.strictEqual(workDescEl.value, applyDesc.value, '舊工作事項範本不得蓋過申請原因');
   assert.strictEqual(workEndEl.value, '116/01/22', '應自動帶入變更後限辦日期');
   assert.strictEqual(applyBtn.clicks, 0, '最保守安全護欄：絕不可自動點擊 #ApplyProjectControl');
   assert.ok(String(applyBtn.style.outline || '').includes('#dc2626'), '應紅框高亮申請鈕');
@@ -961,7 +1036,7 @@ function makeFrame(pathname, doc, childFrames = []) {
       reason: '案情複雜尚待彙整佐證資料。',
       workItemTemplate: '{主旨}',
     }, kDoc);
-    assert.strictEqual(kRes.ok, true);
+    assert.ok(!kRes.ok && /儲存/.test(kRes.warning));
     assert.ok(/^\d{3}\/\d{2}\/\d{2}$/.test(kStart.value), `起日輸入框必須保持中華民國曆，實際為 ${kStart.value}`);
     assert.strictEqual(kEnd.value, '116/02/01', '迄日輸入框必須保持中華民國曆 116/02/01');
     assert.strictEqual(kDesc.value, '案情複雜尚待彙整佐證資料。', '無 #Subject 時應退回申請原因而非空泛文字');
@@ -988,7 +1063,7 @@ function makeFrame(pathname, doc, childFrames = []) {
       reason: '白名單安全測試',
       workItemTemplate: '',
     }, gDoc);
-    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.ok, false, '缺工作事項不可回報成功');
     assert.strictEqual(applyBtn.clicks, 0, '異常 reasonCode 絕不可觸發 #ApplyProjectControl 點擊');
     assert.strictEqual(rz.checked, true, '非法 reasonCode 應安全回退至 ReasonsZ 核取方塊');
   }
@@ -1218,7 +1293,9 @@ function makeFrame(pathname, doc, childFrames = []) {
     // 未選決行類別必須擋下
     const badArc = await speed30.openAndFillArchiveModal(sDoc, '1150001111', { decisionType: '' });
     assert.strictEqual(badArc.ok, false);
-
+    assert.strictEqual((await speed30.openAndFillArchiveModal(sDoc, '1150001111', {
+      decisionType: '3', opinionText: '如擬',
+    })).ok, false);
     // 選擇「單發（3）」預設批示「發」，且絕不自動按確定
     const arcRes = await speed30.openAndFillArchiveModal(sDoc, '1150001111', { decisionType: '3' });
     assert.strictEqual(arcRes.ok, true);
@@ -1239,6 +1316,7 @@ function makeFrame(pathname, doc, childFrames = []) {
 
     // total 確實減少後才判定成功
     gridTotal = 1;
+    assert.strictEqual(speed30.verifyArchiveCompleted(sDoc, '1150001111').ok, false);
     const realRemoved = speed30.verifyArchiveCompleted(sDoc, '1150001111', arcRes.beforeSnapshot);
     assert.strictEqual(realRemoved.ok, true);
     assert.strictEqual(realRemoved.verified, true);
@@ -1319,7 +1397,7 @@ function makeFrame(pathname, doc, childFrames = []) {
 
     // 14B. 單一受文者視窗若外層 <td id> 包覆內層 <span onclick>【副本】，必須點內層可點節點而非靜態外層
     const nestedLog = [];
-    const innerCc = makeEl('span', { text: '【副本】', attrs: { onclick: 'Switch(2)' }, onClick: () => nestedLog.push('inner:cc') });
+    const innerCc = makeEl('span', { text: '【副本】', attrs: { onclick: 'Switch(2)' }, onClick: self => { self.className = 'active'; nestedLog.push('inner:cc'); } });
     const outerTdCc = makeEl('td', { id: 'tdCcWrap', text: '【副本】', onClick: () => nestedLog.push('outer:td') });
     outerTdCc.contains = (child) => child === innerCc;
     const nestedInp = makeEl('input', { id: 'elmInput', type: 'text', value: '' });
@@ -2057,8 +2135,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     };
 
     const res26 = await speed30.fillExtensionModal({
-      reason: '案情複雜申請專案管制。',
-      workItemTemplate: '{主旨}',
+      reason: '{主旨}',
     }, doc26);
     assert.strictEqual(res26.ok, true);
     assert.strictEqual(res26.warning, '', 'incell 逐格填寫完成不應報欄位不齊警告');
@@ -2066,6 +2143,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(saveBtn26.clicks, 1, '應點擊儲存預定工作事項');
     assert.strictEqual(applyBtn26.clicks, 0, '最保守護欄：絕不自動點擊申請');
     assert.strictEqual(cellInputs[2].value, '機密主旨絕不可寫進LOG');
+    assert.strictEqual(desc26.value, cellInputs[2].value);
     assert.ok(/^\d{3}\/\d{2}\/\d{2}$/.test(cellInputs[3].value), '應填入中華民國曆起日');
     assert.strictEqual(cellInputs[4].value, '116/02/11', '應填入變更後限辦日期');
     assert.ok(res26.runLog.some((e) => e.step === 'plan_add_btn' && e.via === 'modal_text'));
@@ -2214,6 +2292,139 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(duplex27.checked, true, '共 2 頁必須自動勾選雙面列印');
     assert.match(res27.summary, /共 2 頁 → 自動雙面/);
     assert.ok(res27.runLog.some((e) => e.step === 'print_page_detect' && e.final === 2 && e.agree === true));
+  }
+
+  // 28. Codex 稽核 7 項紅燈阻斷＋重要缺口回歸測試（函缺特殊列印禁掉一般列印、簽格式漂移、雙面停用禁送印、副本切換失敗中止、中途 HiPKI 帶 pinGuard、西元限辦日轉民國與儲存讀回驗證）
+  {
+    const makePrintScenario = ({ docOpts, fmtOpts, pages = 2, duplexDisabled = false, hasSpecial = false, onPrintHook = null }) => {
+      const docSel = makeEl('select', { options: docOpts, selectedIndex: 0 });
+      const fmtSel = makeEl('select', { options: fmtOpts, selectedIndex: 0 });
+      const pageSel = makeEl('select', {
+        id: 'ctlPageSelect',
+        options: Array.from({ length: pages }, (_, i) => ({ value: String(i + 1), textContent: String(i + 1) })),
+        selectedIndex: 0,
+      });
+      const dBox = makeEl('div', { text: '文稿' });
+      const fBox = makeEl('div', { text: '格式' });
+      docSel.closest = () => dBox;
+      fmtSel.closest = () => fBox;
+      const pvEls = [docSel, fmtSel, pageSel];
+      if (hasSpecial) pvEls.push(makeEl('tr', { id: 'ctlPrintExTR', text: '特殊列印' }));
+      const pvDoc = makeDoc(pvEls, '預覽列印');
+      pvDoc.body.textContent = `選項 列印 共 ${pages} 頁 第 1 頁`;
+      const pvFrame = makeFrame('/file_system/docnet/dialog/preview.htm', pvDoc);
+      const pSel = makeEl('select', { id: 'elmPrinter', options: [{ value: '0', textContent: 'SHARP' }], selectedIndex: 0 });
+      const duplex = makeEl('input', { id: 'elmDuplex', type: 'checkbox', checked: false });
+      duplex.disabled = Boolean(duplexDisabled);
+      const ok = makeEl('input', { id: 'elmOK', type: 'button', value: '確定' });
+      const pDoc = makeDoc([pSel, duplex, ok], '列印');
+      const pFrame = makeFrame('/file_system/docnet/dialog/printer.htm', pDoc);
+      const frames = [pvFrame];
+      let onPrintCalls = 0;
+      ok.click = () => { ok.clicks += 1; frames.pop(); };
+      pvFrame.OnPrint = () => {
+        onPrintCalls += 1;
+        frames.push(pFrame);
+        if (onPrintHook) onPrintHook({ docSel, fmtSel, pDoc });
+      };
+      const root = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), frames);
+      return { root, ok, duplex, getOnPrintCalls: () => onPrintCalls };
+    };
+
+    // 28(a) 選「函」但找不到特殊列印入口 → 必須直接紅框停手，絕不呼叫一般列印 OnPrint()
+    const s28a = makePrintScenario({
+      docOpts: [{ value: '2', textContent: '2.函' }],
+      fmtOpts: [{ value: 'l', textContent: '函' }, { value: 'd', textContent: '函稿' }],
+      pages: 1,
+      hasSpecial: false,
+    });
+    const r28a = await docnet.preparePrint('函', { printerKeyword: 'SHARP', duplexMode: 'auto', autoPrint: true }, { rootWin: s28a.root });
+    assert.strictEqual(r28a.autoClickedOk, false, '函找不到特殊列印入口時絕不可自動送印');
+    assert.strictEqual(s28a.getOnPrintCalls(), 0, '函找不到特殊列印入口時絕不可掉進一般列印');
+    assert.strictEqual(s28a.ok.clicks, 0);
+    assert.match(r28a.forcedStopReason, /特殊列印/);
+
+    // 28(b) 選「簽」但進印表機視窗前格式被切成「函稿」→ 必須在點擊確定前複驗攔截
+    const s28b = makePrintScenario({
+      docOpts: [{ value: '1', textContent: '1.簽' }, { value: '2', textContent: '2.函' }],
+      fmtOpts: [{ value: 's', textContent: '簽' }, { value: 'd', textContent: '函稿' }],
+      pages: 1,
+      onPrintHook({ fmtSel }) { fmtSel.selectedIndex = 1; },
+    });
+    const r28b = await docnet.preparePrint('簽', { printerKeyword: 'SHARP', duplexMode: 'auto', autoPrint: true }, { rootWin: s28b.root });
+    assert.strictEqual(r28b.autoClickedOk, false, '簽於送印前格式漂移為函稿時必須停手');
+    assert.strictEqual(s28b.ok.clicks, 0);
+    assert.match(r28b.forcedStopReason, /格式|文稿/);
+
+    // 28(c) 確認為 2 頁但雙面選項被停用（disabled）→ 必須紅框停手，絕不以單面自動送印
+    const s28c = makePrintScenario({
+      docOpts: [{ value: '2', textContent: '2.函' }],
+      fmtOpts: [{ value: 'd', textContent: '函稿' }],
+      pages: 2,
+      duplexDisabled: true,
+    });
+    const r28c = await docnet.preparePrint('函稿', { printerKeyword: 'SHARP', duplexMode: 'auto', autoPrint: true }, { rootWin: s28c.root });
+    assert.strictEqual(r28c.autoClickedOk, false, '2 頁公文雙面選項停用時不可自動點擊確定');
+    assert.strictEqual(s28c.ok.clicks, 0);
+    assert.match(r28c.forcedStopReason, /單雙面/);
+
+    // 28(d) 受文者視窗點擊「副本」頁籤但實際未切換成功（仍停留在正本）→ 必須中止，絕不將副本加入正本
+    const toTab = makeEl('a', { text: '正本', attrs: { class: 'TabSelected' } });
+    const ccTab = makeEl('a', { text: '副本', attrs: { class: 'TabNormal' } });
+    const accInp = makeEl('input', { id: 'elmInput', value: '' });
+    const accAdd = makeEl('input', { id: 'elmAddnew', type: 'button', value: '新增' });
+    const accOk = makeEl('input', { type: 'button', value: '確定', attrs: { onclick: 'OnOK()' } });
+    const accDoc = makeDoc([toTab, ccTab, accInp, accAdd, accOk]);
+    const accFrame = makeFrame('/file_system/docnet/instance/acceptersx.htm', accDoc);
+    const accRoot = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [accFrame]);
+    await assert.rejects(
+      () => docnet.fillRecipients({ recipientsCc: '本分局偵查隊' }, { rootWin: accRoot }),
+      /無法確認「副本」已切換/,
+      '副本頁籤未實際切換成功時必須立即中止防誤寫入正本'
+    );
+    assert.strictEqual(accAdd.clicks, 0, '副本未切換成功前絕不可點擊新增受文者');
+
+    // 28(e) 專案管制：西元限辦日（2027/02/11）須正規化為民國 116/02/11；儲存後若讀回無該筆列須報錯且 ok=false；中途 HiPKI 例外須帶 pinGuard=true
+    const apply28 = makeEl('a', { id: 'ApplyProjectControl', text: '申請' });
+    const desc28 = makeEl('textarea', { id: 'ApplyDescription', value: '' });
+    const dead28 = makeEl('input', { id: 'ApplicationDeadline', value: '2027/02/11' });
+    const save28 = makeEl('a', { text: '儲存預定工作事項' });
+    const grid28 = makeEl('div', { id: 'PlanWorkItemGrid' });
+    const dsRows28 = [];
+    const doc28 = makeDoc([apply28, desc28, dead28, save28, grid28]);
+    const origQA28 = doc28.querySelectorAll.bind(doc28);
+    doc28.querySelectorAll = (sel) => {
+      if (sel.includes('a, button')) return [save28, apply28];
+      return origQA28(sel);
+    };
+    doc28.defaultView.$ = (el) => (el === grid28 ? {
+      data: (k) => (k === 'kendoGrid' ? {
+        dataSource: {
+          options: { schema: { model: { fields: {} } } },
+          data: () => dsRows28,
+          add(row) { dsRows28.push(row); },
+        },
+      } : null),
+    } : { data: () => null, trigger() {} });
+
+    const r28eOk = await speed30.fillExtensionModal({ reason: '西元轉民國驗證' }, doc28);
+    assert.strictEqual(r28eOk.ok, true);
+    assert.strictEqual(r28eOk.endRoc, '116/02/11', '西元限辦日應正規化為民國 116/02/11');
+    assert.strictEqual(dsRows28[0].PlanWorkDateTimeEnd, '116/02/11');
+
+    // 儲存後 dataSource 清空（模擬儲存驗證失敗）→ ok 必為 false 且回報 issues
+    save28.click = () => { save28.clicks += 1; dsRows28.length = 0; };
+    const r28eFail = await speed30.fillExtensionModal({ reason: '儲存讀回失敗測試' }, doc28);
+    assert.strictEqual(r28eFail.ok, false, '儲存後讀回不到該筆工作事項時不可回報 ok=true');
+    assert.ok(r28eFail.issues.length > 0);
+
+    // 執行中途跳出 HiPKI → 拋出例外必帶 pinGuard=true
+    save28.click = () => { doc28.title = 'HiPKI 憑證驗證'; };
+    await assert.rejects(
+      () => speed30.fillExtensionModal({ reason: '中途 HiPKI 測試' }, doc28),
+      (err) => Boolean(err && err.pinGuard === true && /憑證/.test(err.message)),
+      '專案管制中途出現 HiPKI 必須拋出 pinGuard=true 例外'
+    );
   }
 
   console.log('ALL docnet-core tests passed!');

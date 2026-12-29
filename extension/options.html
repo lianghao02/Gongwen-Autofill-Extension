@@ -757,9 +757,9 @@
         <label class="f">送印執行模式
           <span class="toggle-card">
             <input type="checkbox" id="print-auto">
-            <span>在編輯頁按列印後，核對通過即自動送印</span>
+            <span>簽、函稿核對通過後自動送印</span>
           </span>
-          <small>取消勾選則會在選好印表機與單／雙面後紅框停在「確定」按鈕前由您手動按下。</small>
+          <small>取消勾選後請手動確認。函一律走特殊列印，由您選擇受文者後送印。</small>
         </label>
       </div>
     </section>
@@ -836,7 +836,7 @@
           </label>
           <label class="f">遇到異常時動作
             <select id="batch-on-error">
-              <option value="pause">暫停佇列（推薦，核對後可續跑或略過）</option>
+              <option value="pause">暫停佇列（推薦，核對後可繼續或結束批次）</option>
               <option value="stop">立即停止整批作業</option>
             </select>
             <small>若偵測到文號不符或欄位異常將立即觸發；遇 PIN 碼無論此項為何皆強制停止。</small>
@@ -876,10 +876,9 @@
           <label class="f">預設歸檔決行類別
             <select id="batch-archive-type">
               <option value="">每次於歸檔面板自行選擇（不預選）</option>
-              <option value="6">單位檔案室(存查)（代碼 6）</option>
-              <option value="3">單發（代碼 3）</option>
+              <option value="6">單位檔案室(存查)</option>
+              <option value="3">單發（發）</option>
             </select>
-            <small>點「單發」時預設批示填入「發」；點「存查」時依右側預設填入「如擬」或「可」。</small>
           </label>
           <label class="f">存查預設批示文字（單位檔案室）
             <select id="batch-archive-store-note">
@@ -900,13 +899,9 @@
           </label>
           <label class="f">預設數量（頁）
             <input type="number" id="batch-archive-qty" min="1" max="9999" step="1" placeholder="1">
-            <small>解決系統預設 0 必填卡關；留空代表不自動修改數量。</small>
+            <small>預設 1 頁，留空則維持原值。</small>
           </label>
         </div>
-        <label class="f">批示安全同意詞白名單（每行一個詞，採去標點整句比對）
-          <textarea id="batch-archive-safe-kw" rows="3" placeholder="如擬&#10;可&#10;存查&#10;發"></textarea>
-          <small>僅當主清單已載入簽辦意見且完全命中白名單才允許快篩勾選；無意見或含否定／帶條件字眼一律標黃且絕不自動勾選。</small>
-        </label>
       </div>
     </section>
 

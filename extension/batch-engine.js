@@ -25,8 +25,6 @@
       needsSignTemplate: true,
       needsLetterTemplate: false,
       needsPrintTarget: false,
-      needsLiveCapture: true,
-      targetVersion: 'v2.4.0',
       description: '多筆公文依序套用「簽」範本填入，不自動上傳陳核。',
     }),
     letter: Object.freeze({
@@ -36,8 +34,6 @@
       needsSignTemplate: false,
       needsLetterTemplate: true,
       needsPrintTarget: false,
-      needsLiveCapture: true,
-      targetVersion: 'v2.4.0',
       description: '多筆公文依序套用「函」範本填入（函與函稿共用此份編輯資料），不自動上傳。',
     }),
     sign_letter: Object.freeze({
@@ -47,8 +43,6 @@
       needsSignTemplate: true,
       needsLetterTemplate: true,
       needsPrintTarget: false,
-      needsLiveCapture: true,
-      targetVersion: 'v2.4.0',
       description: '同一案件依序建立並填入「簽」與「函」，每筆等待人工核對。',
     }),
     project_control: Object.freeze({
@@ -58,8 +52,6 @@
       needsSignTemplate: false,
       needsLetterTemplate: false,
       needsPrintTarget: false,
-      needsLiveCapture: true,
-      targetVersion: 'v2.3.0',
       description: '逐筆開啟人工勾選案件的專案管制申請表並填入，紅框停在「申請」前。',
     }),
     archive: Object.freeze({
@@ -69,8 +61,6 @@
       needsSignTemplate: false,
       needsLetterTemplate: false,
       needsPrintTarget: false,
-      needsLiveCapture: true,
-      targetVersion: 'v2.3.0',
       description: '逐筆開啟待歸檔視窗核對批示與決行類別，不自動送出。',
     }),
     print: Object.freeze({
@@ -80,8 +70,6 @@
       needsSignTemplate: false,
       needsLetterTemplate: false,
       needsPrintTarget: true,
-      needsLiveCapture: true,
-      targetVersion: 'v2.5.0',
       description: '多筆公文依序列印「簽」、「函稿（供核批）」、「函（有受文者）」或「申請單（PDF／列印）」。',
     }),
   });
@@ -135,10 +123,11 @@
   }
 
   function resolveArchiveNote(decisionType, customNote = '', batchPrefs = {}) {
-    const note = cleanText(customNote, 60);
-    if (note) return note;
-    if (decisionType === '3') return cleanText(batchPrefs.archiveSingleSendNote, 20) || '發';
-    if (decisionType === '6') return cleanText(batchPrefs.archiveStoreNote, 20) || '如擬';
+    if (decisionType === '3') return '發';
+    if (decisionType === '6') {
+      const note = cleanText(customNote, 60) || batchPrefs.archiveStoreNote;
+      return note === '可' ? '可' : '如擬';
+    }
     return '';
   }
 
@@ -225,7 +214,7 @@
     const src = (raw && typeof raw === 'object') ? raw : {};
     const archiveDecisionType = ['', '6', '3'].includes(src.archiveDecisionType) ? src.archiveDecisionType : '';
     const archiveStoreNote = ['如擬', '可'].includes(cleanText(src.archiveStoreNote, 20)) ? cleanText(src.archiveStoreNote, 20) : '如擬';
-    const archiveSingleSendNote = cleanText(src.archiveSingleSendNote, 20) || '發';
+    const archiveSingleSendNote = '發';
     const archiveDecisionUnit = cleanText(src.archiveDecisionUnit, 60);
     const archiveDecisionUser = cleanText(src.archiveDecisionUser, 60);
     const rawQty = src.archiveQuantity !== undefined ? cleanText(src.archiveQuantity, 10) : '1';
@@ -258,6 +247,8 @@
 
   function normalizeSession(raw) {
     if (!raw || typeof raw !== 'object') return null;
+    // 舊版預演佇列不可轉成正式作業續跑。
+    if (raw.mode !== 'live') return null;
     const type = BATCH_TYPES[raw.type] ? raw.type : 'sign';
     const status = VALID_SESSION_STATUSES.has(raw.status) ? raw.status : SESSION_STATUS.IDLE;
     const items = Array.isArray(raw.items)
@@ -273,7 +264,7 @@
     return {
       id: cleanText(raw.id, 64) || `batch-${Date.now()}`,
       type,
-      mode: raw.mode === 'simulation' ? 'simulation' : 'live',
+      mode: 'live',
       status,
       currentIndex,
       options: {
@@ -319,6 +310,7 @@
     mode = 'live',
   } = {}) {
     const spec = BATCH_TYPES[type];
+    if (mode !== 'live') throw new Error('僅支援正式批次作業。');
     if (!spec) throw new Error('不支援的批次作業類型。');
 
     const rawList = Array.isArray(items) ? items : [];
@@ -375,8 +367,8 @@
         10
       ),
     };
-    if (spec.id === 'archive' && cleanOpts.archiveDecisionType && !cleanOpts.archiveOpinionText) {
-      cleanOpts.archiveOpinionText = resolveArchiveNote(cleanOpts.archiveDecisionType, '', batchPrefs);
+    if (spec.id === 'archive') {
+      cleanOpts.archiveOpinionText = resolveArchiveNote(cleanOpts.archiveDecisionType, cleanOpts.archiveOpinionText, batchPrefs);
     }
 
     if (spec.needsSignTemplate && !cleanOpts.signTemplateId) {
@@ -393,7 +385,7 @@
     return normalizeSession({
       id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: spec.id,
-      mode: mode === 'simulation' ? 'simulation' : 'live',
+      mode,
       status: SESSION_STATUS.IDLE,
       currentIndex: -1,
       options: cleanOpts,
@@ -506,81 +498,18 @@
     return { load, save, clear };
   }
 
-  // ---------- 實機待接線 Adapter（未接實機前絕不誤點未知 DOM） ----------
-  function createPendingLiveAdapter() {
-    return {
-      isLiveReady: false,
-      async checkPinGuard() {
-        return '';
-      },
-      async verifyDocNumber() {
-        return { ok: true };
-      },
-      async processItem(item, session) {
-        const spec = BATCH_TYPES[session.type] || BATCH_TYPES.sign;
-        return {
-          outcome: 'not_wired',
-          message: `「${spec.label}」尚未接上警局 SPEED30 實機清單選擇器（預定 ${spec.targetVersion}，請先完成實機側錄 local-trace-v22.json），已安全暫停未執行任何點擊。`,
-        };
-      },
-    };
-  }
-
-  // ---------- 模擬預演案件與 Adapter（純本機去識別化測試資料，絕不觸碰真實公文系統） ----------
-  function getSampleSimulationItems() {
-    return [
-      { id: 'sim-1', docNumber: '1150001001', subject: '模擬案件 A（一般簽辦／列印預演）', dueDate: '115/07/15', docStatus: '待辦' },
-      { id: 'sim-2', docNumber: '1150001002', subject: '模擬案件 B（函與函稿共用資料預演）', dueDate: '115/07/16', docStatus: '待辦' },
-      { id: 'sim-3', docNumber: '1150001003', subject: '模擬案件 C（專案管制申請／歸檔預演）', dueDate: '115/07/17', docStatus: '待辦' },
-    ].map((row, idx) => normalizeListItem(row, idx));
-  }
-
-  function createSimulationAdapter(hooks = {}) {
-    return {
-      isLiveReady: false,
-      isSimulation: true,
-      async checkPinGuard(item, session) {
-        if (typeof hooks.checkPinGuard === 'function') return hooks.checkPinGuard(item, session);
-        return '';
-      },
-      async verifyDocNumber(item, session) {
-        if (typeof hooks.verifyDocNumber === 'function') return hooks.verifyDocNumber(item, session);
-        return { ok: true, actualDocNumber: item.docNumber };
-      },
-      async processItem(item, session) {
-        if (typeof hooks.processItem === 'function') return hooks.processItem(item, session);
-        const spec = BATCH_TYPES[session.type] || BATCH_TYPES.sign;
-        let detail = `已完成「${spec.label}」模擬填入`;
-        if (session.type === 'sign') {
-          detail = `已套用簽範本「${session.options.signTemplateLabel || session.options.signTemplateId}」（未上傳陳核）`;
-        } else if (session.type === 'letter') {
-          detail = `已套用函範本「${session.options.letterTemplateLabel || session.options.letterTemplateId}」（函與函稿共用資料，未上傳）`;
-        } else if (session.type === 'sign_letter') {
-          detail = `已依序建立簽「${session.options.signTemplateLabel || '簽'}」與函「${session.options.letterTemplateLabel || '函'}」（未上傳）`;
-        } else if (session.type === 'project_control') {
-          detail = '已開啟並填入專案管制申請表（紅框停在「申請」前，不自動送出）';
-        } else if (session.type === 'archive') {
-          detail = '已核對批示與歸檔欄位（停在送出前，不自動歸檔）';
-        } else if (session.type === 'print') {
-          const targetTxt = session.options.printTarget === '函稿'
-            ? '函稿（供核批）'
-            : (session.options.printTarget === '函' ? '函（有受文者）' : session.options.printTarget);
-          detail = session.prefs.confirmBeforeBatchPrint
-            ? `已備妥列印格式「${targetTxt}」（停在紅框確定前）`
-            : `已依單筆列印偏好套用「${targetTxt}」並通過核對`;
-        }
-        return {
-          outcome: 'waiting_user',
-          message: `【模擬】文號 ${item.docNumber} 核對相符：${detail}。請確認後按「完成並下一筆」。`,
-        };
-      },
-    };
+  // 只接受畫面實際處理過的待確認案件，避免舊分頁或連按跳過下一筆。
+  function waitingKey(session) {
+    const item = session?.items?.[session.currentIndex];
+    if (session?.mode !== 'live' || session.status !== SESSION_STATUS.WAITING_USER
+      || item?.state !== ITEM_STATE.WAITING_USER || !item.docNumber) return '';
+    return JSON.stringify([session.id, session.type, session.currentIndex, item.docNumber, item.startedAt]);
   }
 
   // ---------- 排隊執行器（狀態機：支援開始、暫停、繼續、確認下一筆、略過、停止與跨頁續接） ----------
   function createRunner({ store, adapter, onChange } = {}) {
     const queueStore = store || createQueueStore();
-    const execAdapter = adapter || createPendingLiveAdapter();
+    const execAdapter = adapter;
     let busy = false;
 
     async function persist(session) {
@@ -596,7 +525,7 @@
       item.state = ITEM_STATE.FAILED;
       item.message = cleanText(errMsg, 240);
       item.finishedAt = now;
-      const shouldStop = forceStop || session.prefs.onError === 'stop';
+      const shouldStop = forceStop || /PIN|憑證|HiPKI|密碼|讀卡機/i.test(errMsg) || session.prefs.onError === 'stop';
       session.status = shouldStop ? SESSION_STATUS.STOPPED : SESSION_STATUS.PAUSED;
       session.lastMessage = item.message;
       if (shouldStop) session.stopReason = item.message;
@@ -614,6 +543,13 @@
         return null;
       }
 
+      // 編輯頁與報表頁僅更新佇列，未提供處理器時不能自行開文。
+      if (!execAdapter || typeof execAdapter.processItem !== 'function' || typeof execAdapter.verifyDocNumber !== 'function') {
+        session.currentIndex = idx;
+        session.status = SESSION_STATUS.PAUSED;
+        session.lastMessage = '請回到 SPEED30 清單頁按「繼續」處理下一筆。';
+        return persist(session);
+      }
       const item = session.items[idx];
       session.currentIndex = idx;
       session.status = SESSION_STATUS.RUNNING;
@@ -638,14 +574,12 @@
 
       // 護欄 2：每筆強制文號核對（不符即暫停／停止，絕不寫錯案件）
       try {
-        if (typeof execAdapter.verifyDocNumber === 'function') {
-          const check = await execAdapter.verifyDocNumber(curItem, session);
-          if (!check || check.ok !== true) {
-            const actual = check && check.actualDocNumber ? `（畫面文號：${check.actualDocNumber}）` : '';
-            const reason = (check && check.error)
-              || `文號核對不符：預期 ${curItem.docNumber}${actual}，已停止操作避免寫錯案件。`;
-            return failOrPauseOnError(session, curItem, reason, false);
-          }
+        const check = await execAdapter.verifyDocNumber(curItem, session);
+        if (!check || check.ok !== true || check.pinGuard) {
+          const actual = check && check.actualDocNumber ? `（畫面文號：${check.actualDocNumber}）` : '';
+          const reason = (check && check.error)
+            || `文號核對不符：預期 ${curItem.docNumber}${actual}，已停止操作避免寫錯案件。`;
+          return failOrPauseOnError(session, curItem, reason, Boolean(check && check.pinGuard));
         }
       } catch (err) {
         return failOrPauseOnError(session, curItem, `文號核對失敗：${err.message || err}`, false);
@@ -658,13 +592,13 @@
         const pinAfter = typeof execAdapter.checkPinGuard === 'function'
           ? await execAdapter.checkPinGuard(curItem, session)
           : '';
-        if (pinAfter) {
-          return failOrPauseOnError(session, curItem, pinAfter, true);
+        if (pinAfter || res?.pinGuard) {
+          return failOrPauseOnError(session, curItem, pinAfter || res.message || '憑證防護已停止操作。', true);
         }
 
         if (!res || res.outcome === 'not_wired') {
           curItem.state = ITEM_STATE.PENDING;
-          curItem.message = (res && res.message) || '此批次功能尚未接上實機選擇器，已暫停。';
+          curItem.message = (res && res.message) || '無法確認本筆處理結果，已暫停。';
           session.status = SESSION_STATUS.PAUSED;
           session.lastMessage = curItem.message;
           return persist(session);
@@ -705,7 +639,7 @@
         return persist(session);
       } catch (err) {
         const msg = String((err && err.message) || err || '未知錯誤');
-        const isPin = /PIN|憑證|HiPKI|密碼/.test(msg);
+        const isPin = /PIN|憑證|HiPKI|密碼|讀卡機/i.test(msg);
         return failOrPauseOnError(session, curItem, msg, isPin);
       }
     }
@@ -734,21 +668,17 @@
       },
 
       async confirmCurrentAndNext(opts = {}) {
-        return withLock(async () => {
+        const confirm = () => withLock(async () => {
           const session = await queueStore.load();
           if (!session) throw new Error('找不到進行中的批次佇列。');
           const idx = session.currentIndex;
-          if (idx < 0 || !session.items[idx]) {
-            const nextIdx = findNextPendingIndex(session, 0);
-            return executeIndex(session, nextIdx);
+          if (!opts.expected || opts.expected !== waitingKey(session)) {
+            throw new Error('目前案件已變更或不在待確認狀態，已停止換筆。');
           }
           const cur = session.items[idx];
-          if (cur.state === ITEM_STATE.WAITING_USER || cur.state === ITEM_STATE.ACTIVE) {
-            cur.state = ITEM_STATE.COMPLETED;
-            cur.finishedAt = new Date().toISOString();
-            if (opts && opts.message) cur.message = cleanText(opts.message, 240);
-            else if (!cur.message) cur.message = '已由人工確認完成';
-          }
+          cur.state = ITEM_STATE.COMPLETED;
+          cur.finishedAt = new Date().toISOString();
+          cur.message = cleanText(opts.message || '已由人工確認完成', 240);
           const nextIdx = findNextPendingIndex(session, idx + 1);
           if (nextIdx < 0) {
             session.status = SESSION_STATUS.COMPLETED;
@@ -765,6 +695,9 @@
           }
           return executeIndex(session, nextIdx);
         });
+        // 同源分頁可能同時確認同一筆。取得鎖後才重新載入並比對。
+        return root.navigator?.locks?.request
+          ? root.navigator.locks.request('gw-batch-confirm', confirm) : confirm();
       },
 
       async pause(reason = '') {
@@ -789,8 +722,13 @@
           const curIdx = session.currentIndex;
           if (curIdx >= 0 && session.items[curIdx] && session.items[curIdx].state === ITEM_STATE.WAITING_USER) {
             session.status = SESSION_STATUS.WAITING_USER;
-            session.lastMessage = `文號 ${session.items[curIdx].docNumber} 等待人工確認中，核對後請按「完成並下一筆」。`;
+            session.lastMessage = '本筆仍待人工確認，請回原操作頁核對。';
             return persist(session);
+          }
+          if (session.items[curIdx]?.state === ITEM_STATE.FAILED) {
+            // 暫停後由使用者手動繼續，必須重驗原筆，不能直接跳到下一筆。
+            session.items[curIdx].finishedAt = '';
+            return executeIndex(session, curIdx);
           }
           const nextIdx = findNextPendingIndex(session, curIdx >= 0 ? curIdx : 0);
           return executeIndex(session, nextIdx);
@@ -870,6 +808,7 @@
   } catch (e) { /* ignore */ }
 
   const api = {
+    waitingKey,
     QUEUE_STORAGE_KEY,
     MAX_BATCH_ITEMS,
     BATCH_TYPES,
@@ -892,9 +831,6 @@
     findNextPendingIndex,
     isSessionActive,
     createQueueStore,
-    createPendingLiveAdapter,
-    getSampleSimulationItems,
-    createSimulationAdapter,
     createRunner,
   };
 

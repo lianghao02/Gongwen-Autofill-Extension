@@ -79,7 +79,7 @@
     const rocY = dateObj.getFullYear() - 1911;
     const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
     const dd = String(dateObj.getDate()).padStart(2, '0');
-    return `${rocY}/${mm}/${dd}`;
+    return `${String(rocY).padStart(3, '0')}/${mm}/${dd}`;
   }
 
   // 民國年 YYY/MM/DD（或西元 YYYY/MM/DD）安全轉為本地西元 Date 物件
@@ -87,12 +87,13 @@
   function parseRocSlashToDate(raw) {
     if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
     const str = String(raw || '').trim();
-    const m = str.match(/^(\d{2,4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    const m = str.match(/^(\d{2,4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
     if (!m) return null;
     const rawYear = parseInt(m[1], 10);
     const month = parseInt(m[2], 10);
     const day = parseInt(m[3], 10);
     if (!Number.isFinite(rawYear) || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (rawYear === 0 || (rawYear > 999 && rawYear <= 1911) || rawYear > 2910) return null;
     const adYear = rawYear < 1911 ? rawYear + 1911 : rawYear;
     const dt = new Date(adYear, month - 1, day);
     dt.setFullYear(adYear);
@@ -136,18 +137,19 @@
     if (isAborted(opts)) throw new Error('作業已因逾時或中止而取消');
   }
 
+  const PIN_TITLE = /憑證|密碼|PIN\s*碼|\bPIN\b|讀卡機|HiPKI/i;
   function hasPinGuard(doc) {
     const visited = new Set();
     const scanDoc = (d, depth) => {
-      if (!d || depth > 5 || visited.has(d)) return '';
+      if (!d || depth > 7 || visited.has(d)) return '';
       visited.add(d);
       try {
         const title = String(d.title || '');
-        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(title)) {
+        if (PIN_TITLE.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄中止自動填入，請人工親自操作。';
         }
         const modalTitles = [...(d.querySelectorAll ? d.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title') : [])];
-        if (modalTitles.some((t) => isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(String(t.textContent || '')))) {
+        if (modalTitles.some((t) => isVisible(t) && PIN_TITLE.test(String(t.textContent || '')))) {
           return '偵測到憑證簽章對話窗，已依安全護欄中止自動填入，請人工親自操作。';
         }
         const pw = [...(d.querySelectorAll ? d.querySelectorAll('input[type="password"]') : [])].find((el) => isVisible(el));
@@ -161,7 +163,9 @@
             if (hit) return hit;
           } catch (e) { /* 跨網域略過 */ }
         }
-      } catch (e) { /* ignore */ }
+      } catch (e) {
+        return '無法檢查憑證或密碼視窗，已停止操作。';
+      }
       return '';
     };
     return scanDoc(doc, 0);
@@ -263,7 +267,7 @@
 
     assertNotAborted(opts);
     const guard = hasPinGuard(doc);
-    if (guard) throw new Error(guard);
+    if (guard) throw createPinGuardError(guard);
     // 備援：原生 <select> options 比對
     if (sel.options && sel.options.length) {
       for (let i = 0; i < sel.options.length; i++) {
@@ -281,34 +285,19 @@
   }
 
   function setDatePickerValue(inp, rocStr, adDate, $) {
-    if (!setFieldValue(inp, rocStr)) return false;
-    if ($ && typeof $(inp).trigger === 'function') {
-      try { $(inp).trigger('change'); } catch (e) { /* ignore */ }
-    }
-
-    if ($ && typeof $(inp).data === 'function' && adDate) {
-      const dp = $(inp).data('kendoDatePicker') || $(inp).data('kendoDateTimePicker');
-      if (dp && typeof dp.value === 'function') {
-        let cur = null;
-        try { cur = dp.value(); } catch (e) { /* ignore */ }
-        const curOk = (cur instanceof Date && !Number.isNaN(cur.getTime()) && cur.getFullYear() >= 1911)
-          || (typeof cur === 'string' && /^\d{2,3}\/\d{1,2}\/\d{1,2}/.test(cur.trim()));
-        if (!curOk) {
-          try {
-            dp.value(adDate);
-            if (typeof dp.trigger === 'function') dp.trigger('change');
-            if (typeof $(inp).trigger === 'function') $(inp).trigger('change');
-          } catch (e) { /* ignore */ }
-          if (/^\d{4}[\/\-]/.test(String(inp.value || '').trim())) {
-            setFieldValue(inp, rocStr);
-            if (typeof $(inp).trigger === 'function') {
-              try { $(inp).trigger('change'); } catch (e) { /* ignore */ }
-            }
-          }
-        }
+    if (!adDate || !/^\d{3}\/\d{2}\/\d{2}$/.test(rocStr) || !setFieldValue(inp, rocStr)) return false;
+    const widget = $ && $(inp);
+    widget?.trigger?.('change');
+    const dp = widget?.data?.('kendoDatePicker') || widget?.data?.('kendoDateTimePicker');
+    if (typeof dp?.value === 'function') {
+      const cur = parseRocSlashToDate(dp.value());
+      if (!cur || formatRocSlash(cur) !== rocStr) {
+        dp.value(adDate);
+        dp.trigger?.('change');
       }
     }
-    return true;
+    if (inp.value !== rocStr) setFieldValue(inp, rocStr);
+    return inp.value === rocStr;
   }
 
   function getExtModalRoot(doc) {
@@ -344,15 +333,12 @@
       if (inModal) return { el: inModal, via: 'modal_text' };
     }
     const legacyEl = doc.querySelector ? doc.querySelector(legacySelector) : null;
-    if (legacyEl && isVisible(legacyEl)) return { el: legacyEl, via: 'legacy_sel' };
+    if (legacyEl && matchText(legacyEl) && isVisible(legacyEl)) return { el: legacyEl, via: 'legacy_sel' };
     const legacyList = doc.querySelectorAll ? [...doc.querySelectorAll('#todo-PasswordPeriod a, #todo-PasswordPeriod button')] : [];
     const legacyText = legacyList.find((el) => isVisible(el) && matchText(el));
     if (legacyText) return { el: legacyText, via: 'legacy_text' };
     const inDoc = pickVisibleFrom(doc);
     if (inDoc) return { el: inDoc, via: 'doc_text' };
-    if (legacyEl) return { el: legacyEl, via: 'legacy_fallback' };
-    const anyLegacy = legacyList.find((el) => matchText(el));
-    if (anyLegacy) return { el: anyLegacy, via: 'legacy_text_fallback' };
     return { el: null, via: 'none' };
   }
 
@@ -578,6 +564,12 @@
 
   class IncompletePlanError extends Error {}
 
+  function createPinGuardError(msg) {
+    const err = new Error(String(msg || '偵測到憑證簽章視窗，已依安全護欄中止自動填入。'));
+    err.pinGuard = true;
+    return err;
+  }
+
   async function fillPlanInCellRow(doc, grid, rowTr, descTd, descInp, descText, startRoc, startDate, endRoc, endDate, $, opts) {
     if (!rowTr || !descTd || !descInp) return false;
     const tds = typeof rowTr.querySelectorAll === 'function' ? [...rowTr.querySelectorAll('td')] : [];
@@ -604,7 +596,7 @@
     await sleep(90);
     assertNotAborted(opts);
     const pin1 = hasPinGuard(doc);
-    if (pin1) throw new Error(pin1);
+    if (pin1) throw createPinGuardError(pin1);
 
     // 2. 預定作業時間起儲存格
     await openGridCellForEdit(grid, startTd, $);
@@ -615,7 +607,7 @@
         id: String(startInp.id || ''),
         name: String(startInp.name || ''),
       });
-      setDatePickerValue(startInp, startRoc, startDate, $);
+      if (!setDatePickerValue(startInp, startRoc, startDate, $)) throw new IncompletePlanError();
       if (grid && typeof grid.closeCell === 'function') {
         try { grid.closeCell(); } catch (e) { /* ignore */ }
       }
@@ -632,7 +624,7 @@
     await sleep(90);
     assertNotAborted(opts);
     const pin2 = hasPinGuard(doc);
-    if (pin2) throw new Error(pin2);
+    if (pin2) throw createPinGuardError(pin2);
 
     // 3. 預定作業時間迄儲存格
     await openGridCellForEdit(grid, endTd, $);
@@ -643,7 +635,7 @@
         id: String(endInp.id || ''),
         name: String(endInp.name || ''),
       });
-      setDatePickerValue(endInp, endRoc, endDate, $);
+      if (!setDatePickerValue(endInp, endRoc, endDate, $)) throw new IncompletePlanError();
       if (grid && typeof grid.closeCell === 'function') {
         try { grid.closeCell(); } catch (e) { /* ignore */ }
       }
@@ -674,7 +666,7 @@
           hasStart: Boolean(item.PlanWorkDateTimeStart),
           hasEnd: Boolean(item.PlanWorkDateTimeEnd),
         });
-      } catch (e) { /* ignore */ }
+      } catch (e) { throw new IncompletePlanError('工作事項資料列無法更新，請人工核對。'); }
     }
     return true;
   }
@@ -682,7 +674,7 @@
   async function fillPlanWorkItem(doc, descText, startRoc, endRoc, opts = null) {
     assertNotAborted(opts);
     const pinErr1 = hasPinGuard(doc);
-    if (pinErr1) throw new Error(pinErr1);
+    if (pinErr1) throw createPinGuardError(pinErr1);
 
     const win = doc.defaultView || (IS_BROWSER ? window : null);
     const $ = win && (win.jQuery || win.$);
@@ -694,6 +686,15 @@
     let gridEl = findPlanGridElement(doc, modalRoot);
     let grid = getKendoGridInstance(doc, gridEl);
     const existingBlankBeforeAdd = findPlanRowBlankDescCell(gridEl);
+    const matchesDate = (value, roc) => value instanceof Date
+      ? formatRocSlash(value) === roc : String(value || '').trim() === roc;
+    const matchesRow = row => row && !row.dirty && String(row.PlanWorkItemDesc || '').trim() === descText
+      && matchesDate(row.PlanWorkDateTimeStart, startRoc) && matchesDate(row.PlanWorkDateTimeEnd, endRoc);
+    const before = Array.from(grid?.dataSource?.data?.() || []);
+    if (before.some(matchesRow)) {
+      logRunStep('plan_already_saved');
+      return;
+    }
     const addFound = findPlanActionButton(doc, modalRoot, /新增預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-default');
     const addBtn = addFound.el;
     logRunStep('plan_add_btn', {
@@ -706,7 +707,8 @@
       reusedBlankRow: Boolean(existingBlankBeforeAdd),
     });
 
-    if (addBtn && !existingBlankBeforeAdd) {
+    if (addBtn && !existingBlankBeforeAdd && !before.some(row => row && !String(row.PlanWorkItemDesc || '').trim())) {
+      if (addBtn.disabled || addBtn === doc.getElementById('ApplyProjectControl')) throw new IncompletePlanError();
       try { addBtn.scrollIntoView && addBtn.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { /* ignore */ }
       addBtn.click();
       await sleep(180);
@@ -715,7 +717,7 @@
     const { descInp, startInp, endInp } = await waitForPlanInputs(doc, (addBtn && !existingBlankBeforeAdd) ? 1500 : 120, opts, modalRoot);
     assertNotAborted(opts);
     const pinErr2 = hasPinGuard(doc);
-    if (pinErr2) throw new Error(pinErr2);
+    if (pinErr2) throw createPinGuardError(pinErr2);
 
     gridEl = findPlanGridElement(doc, modalRoot);
     grid = getKendoGridInstance(doc, gridEl);
@@ -735,8 +737,8 @@
         throw new IncompletePlanError();
       }
       setFieldValue(descInp, descText);
-      setDatePickerValue(startInp, startRoc, startDate, $);
-      setDatePickerValue(endInp, endRoc, endDate, $);
+      if (!setDatePickerValue(startInp, startRoc, startDate, $)) throw new IncompletePlanError();
+      if (!setDatePickerValue(endInp, endRoc, endDate, $)) throw new IncompletePlanError();
     } else if (descInp && descTd && descTr && !startInp && !endInp) {
       // Kendo Grid incell 模式：逐格開啟並填寫「預定工作事項 → 起日 → 迄日」
       const okInCell = await fillPlanInCellRow(doc, grid, descTr, descTd, descInp, descText, startRoc, startDate, endRoc, endDate, $, opts);
@@ -791,24 +793,31 @@
     await sleep(160);
     assertNotAborted(opts);
     const guard = hasPinGuard(doc);
-    if (guard) throw new Error(guard);
+    if (guard) throw createPinGuardError(guard);
     const saveFound = findPlanActionButton(doc, modalRoot, /儲存預定工作事項/, '#todo-PasswordPeriod > a.btn.btn-primary');
     logRunStep('plan_save_btn', { found: Boolean(saveFound.el), via: saveFound.via });
-    if (saveFound.el) {
-      saveFound.el.click();
-      await sleep(160);
+    if (!saveFound.el || saveFound.el.disabled || saveFound.el === doc.getElementById('ApplyProjectControl')) {
+      throw new IncompletePlanError('找不到可用的「儲存預定工作事項」，請人工儲存並核對。');
     }
-    const postGrid = getKendoGridInstance(doc, findPlanGridElement(doc, modalRoot));
-    const postDs = (postGrid && postGrid.dataSource && typeof postGrid.dataSource.data === 'function')
-      ? Array.from(postGrid.dataSource.data())
-      : [];
-    const lastRow = postDs.length ? postDs[postDs.length - 1] : null;
-    logRunStep('plan_after_save', {
-      dsCount: postDs.length,
-      hasDesc: Boolean(lastRow && String(lastRow.PlanWorkItemDesc || '').trim()),
-      hasStart: Boolean(lastRow && lastRow.PlanWorkDateTimeStart),
-      hasEnd: Boolean(lastRow && lastRow.PlanWorkDateTimeEnd),
-    });
+    saveFound.el.click();
+    // 核對同一列的三個欄位。既有列不一定在最後，不能只看筆數。
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await sleep(160);
+      assertNotAborted(opts);
+      const pin = hasPinGuard(doc);
+      if (pin) throw createPinGuardError(pin);
+      if ([...doc.querySelectorAll('.k-notification-error, .field-validation-error, .alert-danger')]
+        .some(el => isVisible(el) && el.textContent.trim())) break;
+      const source = getKendoGridInstance(doc, findPlanGridElement(doc, modalRoot))?.dataSource;
+      const rows = Array.from(source?.data?.() || []);
+      const saved = rows.some(matchesRow);
+      if (saved) {
+        logRunStep('plan_after_save', { dsCount: rows.length, hasDesc: true, hasStart: true, hasEnd: true });
+        return;
+      }
+    }
+    logRunStep('plan_save_unverified');
+    throw new IncompletePlanError('無法核對儲存後的工作事項及起迄日，請檢查表格，勿重複新增。');
   }
 
   const VALID_REASON_RE = /^Reasons([1-6]|Z)$/;
@@ -837,6 +846,13 @@
       };
     }
 
+    const subject = doc.getElementById('Subject');
+    const subjectText = String(subject?.value || subject?.textContent || '').trim();
+    const rawReason = String(payload.reason || '').trim();
+    const reasonText = rawReason.replace(/\{主旨\}/g, () => subjectText).trim();
+    if (!reasonText || (!subjectText && rawReason.includes('{主旨}')) || !descEl || !applyBtn) {
+      return { ok: false, autoSubmitted: false, error: '請確認申請表、申請原因及所需主旨均已備妥。' };
+    }
     const filled = [];
     const now = new Date();
     const todayRoc = formatRocSlash(now);
@@ -870,7 +886,7 @@
 
     assertNotAborted(opts);
     const pinErrMid = hasPinGuard(doc);
-    if (pinErrMid) return { ok: false, error: pinErrMid };
+    if (pinErrMid) return { ok: false, pinGuard: true, error: pinErrMid };
 
     // 3. 變更後限辦天數／日期（若使用者有指定 > 0 天數才覆寫；否則沿用系統帶出值）
     const customDays = Number(payload.days || 0);
@@ -880,7 +896,9 @@
     if (Number.isFinite(customDays) && customDays > 0 && customDays <= 365) {
       const target = computeTargetDate(customDays, now);
       if (daysEl) setFieldValue(daysEl, String(target.days));
-      if (deadlineEl) setDatePickerValue(deadlineEl, target.rocSlash, parseRocSlashToDate(target.rocSlash), $);
+      if (deadlineEl && !setDatePickerValue(deadlineEl, target.rocSlash, parseRocSlashToDate(target.rocSlash), $)) {
+        return { ok: false, error: '變更後限辦日未正確寫入，請人工核對。' };
+      }
       filled.push(`變更後限辦 ${target.days} 天（${target.rocSlash}）`);
     }
 
@@ -899,31 +917,27 @@
     }
 
     // 5. 申請原因（#ApplyDescription）
-    const reasonText = String(payload.reason || '').trim();
-    if (descEl && reasonText) {
-      setFieldValue(descEl, reasonText);
-      filled.push('申請原因');
+    if (descEl.disabled || !setFieldValue(descEl, reasonText) || descEl.value.trim() !== reasonText) {
+      return { ok: false, error: '申請原因未正確寫入，請人工核對。' };
     }
-
-    // 6. 預定工作事項（有指定 workItemTemplate 依其內容，否則同步採用申請原因；皆空時退回 #Subject 主旨；起日為今日、迄日為 #ApplicationDeadline）
-    const subjNode = doc.getElementById('Subject');
-    const subjectVal = String((subjNode && (subjNode.value || subjNode.textContent)) || '').trim();
-    const hasExplicitWorkTpl = payload.workItemTemplate != null && String(payload.workItemTemplate).trim() !== '';
-    const workTpl = hasExplicitWorkTpl ? String(payload.workItemTemplate).trim() : (reasonText || '{主旨}');
-    const workDesc = workTpl.replace(/\{主旨\}/g, subjectVal || reasonText || '辦理本案相關作業');
-    const endRoc = String((deadlineEl && deadlineEl.value) || '').trim() || computeTargetDate(customDays || 30, now).rocSlash;
+    filled.push('申請原因');
+    const rawEnd = String(doc.getElementById('ApplicationDeadline')?.value || '').trim();
+    const endDate = parseRocSlashToDate(rawEnd || (customDays > 0 ? computeTargetDate(customDays, now).rocSlash : ''));
+    const endRoc = endDate ? formatRocSlash(endDate) : '';
 
     let warning = '';
     try {
-      await fillPlanWorkItem(doc, workDesc, todayRoc, endRoc, opts);
+      if (!/^\d{3}\/\d{2}\/\d{2}$/.test(endRoc)) throw new IncompletePlanError('限辦日期空白或無效，請先核對。');
+      await fillPlanWorkItem(doc, reasonText, todayRoc, endRoc, opts);
+      if (descEl.value.trim() !== reasonText) throw new IncompletePlanError('申請原因已變動，請核對工作事項。');
       filled.push(`預定工作事項（${todayRoc}～${endRoc}）`);
     } catch (err) {
       if (!(err instanceof IncompletePlanError)) throw err;
-      warning = (filled.length ? '基本欄位已填入，但' : '') + '預定工作事項欄位不齊已停手，請人工補填與核對';
+      warning = err.message || (filled.length ? '基本欄位已填入，但' : '') + '預定工作事項欄位不齊已停手，請人工補填與核對';
     }
     assertNotAborted(opts);
     const finalGuard = hasPinGuard(doc);
-    if (finalGuard) throw new Error(finalGuard);
+    if (finalGuard) throw createPinGuardError(finalGuard);
 
     // 🔒 最保守護欄：絕不自動點擊 #ApplyProjectControl（申請），改以紅框高亮停手！
     if (applyBtn) {
@@ -943,7 +957,7 @@
     logRunStep('ext_self_check', { filledCount: filled.length, issueCount: extIssues.length });
 
     return {
-      ok: filled.length > 0,
+      ok: filled.length > 0 && !extIssues.length,
       pausedAtConfirm: true,
       autoSubmitted: false,
       endRoc,
@@ -952,7 +966,7 @@
       issues: extIssues,
       runLog: lastRunLog,
       snapshot: extSnap,
-      error: filled.length ? '' : (warning || '未找到可寫入的專案管制申請欄位'),
+      error: warning || extIssues[0]?.reason || (filled.length ? '' : '未找到可寫入的專案管制申請欄位'),
     };
   }
 
@@ -960,7 +974,7 @@
   async function assistReportViewer(mode = 'pdf', doc = (IS_BROWSER ? document : null)) {
     if (!doc) return { ok: false, error: '找不到報表頁面' };
     const pinErr = hasPinGuard(doc);
-    if (pinErr) return { ok: false, error: pinErr };
+    if (pinErr) return { ok: false, pinGuard: true, error: pinErr };
 
     if (mode === 'print') {
       const printBtn = doc.getElementById('Ribbon_T0G0I0');
@@ -1287,7 +1301,7 @@
     if (!selEl || !kw) return { ok: false, skipped: true, text: '' };
     assertNotAborted(opts);
     const guard = hasPinGuard(doc);
-    if (guard) throw new Error(guard);
+    if (guard) throw createPinGuardError(guard);
 
     const entries = listDropDownEntries(doc, selEl);
     const match = entries.find((e) => e.val && e.val === kw)
@@ -1467,7 +1481,9 @@
             capturedFields,
           }, origin);
         } catch (err) {
-          checking = false;
+          stopArchiveConfirmWatcher();
+          window.postMessage({ type: 'GW_SPEED30_ARCHIVE_CONFIRMED', docNumber: cleanCellText(docNumber),
+            verified: false, pinGuard: Boolean(hasPinGuard(doc)), error: '歸檔複驗發生異常，已停止換筆。' }, origin);
         }
       })();
     };
@@ -1515,11 +1531,18 @@
       return { ok: false, error: '請先選擇歸檔決行類別：「單發（3）」或「單位檔案室(存查)（6）」。', runLog: lastRunLog };
     }
     const opinionText = cleanCellText(archiveOpts.opinionText || (decisionType === '3' ? '發' : '如擬'));
+    if (decisionType === '3' ? opinionText !== '發' : !['如擬', '可'].includes(opinionText)) {
+      return { ok: false, error: '決行類別與批示不符，已停止填寫。' };
+    }
 
     const beforeSnapshot = snapshotGridState(doc, docNumber);
 
     // 若歸檔彈窗尚未開啟，則勾選指定文號列並點工具列「決行歸檔註記」
     let decisionSel = doc.getElementById('DecisionType');
+    if (archiveOpts.batch && (!beforeSnapshot.presentInDataSource ||
+      (decisionSel && isVisible(decisionSel.closest?.('.k-window, .modal, .form-box') || decisionSel)))) {
+      return { ok: false, error: '請先關閉舊歸檔視窗並核對清單上的本案文號。' };
+    }
     if (!decisionSel || !isVisible(decisionSel.closest?.('.k-window, .modal, .form-box') || decisionSel)) {
       const picked = selectOnlyRowCheckbox(doc, docNumber);
       logRunStep('archive_select_row', { ok: picked.ok });
@@ -1677,6 +1700,7 @@
       || [...doc.querySelectorAll('.form-footer a.btn-primary, .k-window a.btn-primary')].find((a) => isVisible(a) && /確定/.test(a.textContent || ''));
     const warnSuffix = warnings.length ? `（⚠ ${warnings.join('、')}，請人工補選）` : '';
     const autoNextHint = archiveOpts.watchConfirm ? '，送出成功後將自動開啟下一筆' : '';
+    if (!confirmBtn && archiveOpts.batch) return { ok: false, error: '找不到歸檔確認按鈕，請核對視窗。' };
     if (confirmBtn) {
       highlightGuard(
         doc,
@@ -1735,9 +1759,12 @@
       return { ok: false, uncertain: true, error: `無法讀取清單資料源（dataSource）以核對文號 ${docNumber} 歸檔狀態，已安全暫停請人工確認。` };
     }
 
+    if (!beforeSnapshot?.hasDataSource || !beforeSnapshot.presentInDataSource) {
+      return { ok: false, uncertain: true, error: '缺少歸檔前的案件紀錄，已停止換筆。' };
+    }
     const prevTotal = beforeSnapshot && typeof beforeSnapshot.total === 'number' ? beforeSnapshot.total : null;
     if (!after.presentInDataSource) {
-      if (prevTotal == null || (typeof after.total === 'number' && after.total < prevTotal)) {
+      if (prevTotal != null && typeof after.total === 'number' && after.total < prevTotal) {
         return { ok: true, verified: true, summary: `文號 ${docNumber} 已確認從清單移除（總筆數 ${prevTotal ?? '—'} → ${after.total}）。` };
       }
       return {
@@ -1922,7 +1949,11 @@
         if (!VALID_TYPES.has(type)) return;
 
         const reply = (res) => {
-          window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
+      const pin = hasPinGuard(document);
+      if (pin || res.pinGuard || /PIN|憑證|HiPKI|密碼|讀卡機/i.test(res.error || '')) {
+        res = { ...res, ok: false, pinGuard: true, error: pin || res.error || '憑證防護已停止操作。' };
+      }
+      window.postMessage({ type: 'GW_SPEED30_EXT_RESULT', reqId, ...res }, targetOrigin);
         };
 
         if (type === 'GW_SPEED30_READ_GRID') {

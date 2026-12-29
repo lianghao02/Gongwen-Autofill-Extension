@@ -180,6 +180,7 @@
   }
 
   // ---------- 安全護欄：PIN 碼偵測與最終按鈕紅框標示 ----------
+  const PIN_TITLE = /憑證|密碼|PIN\s*碼|\bPIN\b|讀卡機|HiPKI/i;
   function detectPinOrPasswordGuard(rootWin) {
     const frames = walkFrames(rootWin);
     for (const f of frames) {
@@ -191,15 +192,17 @@
           }
         }
         for (const t of f.doc.querySelectorAll('.k-window-title, .modal-title, .ui-dialog-title')) {
-          if (isVisible(t) && /自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(t.textContent || '')) {
+          if (isVisible(t) && PIN_TITLE.test(t.textContent || '')) {
             return '偵測到憑證或 PIN 碼對話框，已停止操作。';
           }
         }
         const title = String(f.doc.title || '');
-        if (/自然人憑證|憑證密碼|PIN\s*碼|讀卡機|HiPKI/i.test(title)) {
+        if (PIN_TITLE.test(title)) {
           return '偵測到憑證簽章視窗，已依安全護欄自動停止操作，請人工親自完成簽章。';
         }
-      } catch (e) { /* ignore */ }
+      } catch (e) {
+        return '無法檢查憑證或密碼視窗，已停止操作。';
+      }
     }
     return '';
   }
@@ -531,6 +534,7 @@
     }
 
     const hasAny = ['agency', 'word', 'year', 'number', 'subNo'].some((k) => String(docNo[k] || '').trim());
+    if (job?.autoFillPageDocNo && !docNo.number) throw new Error('讀不到本案文號，請確認公文載入完成後重試。');
     if (!hasAny) return { skipped: true, reason: '範本未填發文字號' };
 
     const outer = await openDocFormDialog(
@@ -728,6 +732,7 @@
     if (!el) return false;
     try {
       const cls = `${el.className || ''} ${(el.parentElement && el.parentElement.className) || ''}`;
+      if (el.getAttribute?.('aria-selected') === 'true') return true;
       if (/\b(active|selected|current|tabon|selectover)\b/i.test(cls)) return true;
       const win = el.ownerDocument && el.ownerDocument.defaultView;
       const colorStr = String(
@@ -861,12 +866,20 @@
         }
       }
 
-      // 嚴格防呆：寫入「副本」卻找不到切換控制項時，絕不靜默塞進正本
-      if (kindLabel === '副本' && !switched) {
-        throw new Error('找不到受文者「副本」切換頁籤，已中止以避免誤加入正本，請手動補填副本。');
-      }
-
-      assertFillSafe(opts);
+      // 點擊不代表已切換。重新讀取頁籤，避免慢載入時把副本加到正本。
+      const isTarget = () => {
+        const sel = findAccepterKindSelect(d);
+        if (sel) return String(sel.options[sel.selectedIndex]?.textContent || '').trim() === kindLabel;
+        const other = kindLabel === '正本' ? '副本' : '正本';
+        return isAccepterTabActive(findAccepterKindTab(d, kindLabel))
+          && !isAccepterTabActive(findAccepterKindTab(d, other));
+      };
+      const requireTarget = () => {
+        assertFillSafe(opts);
+        if (!isTarget()) throw new Error(`無法確認「${kindLabel}」已切換，已停止新增受文者。`);
+      };
+      if (switched) await waitFor(isTarget, 1500, 100, opts);
+      requireTarget();
       const curInp = d.getElementById('elmInput') || inp;
       const curAddBtn = d.getElementById('elmAddnew') || d.querySelector('input[onclick*="DoMultipleAddnew"]') || addBtn;
       if (!curInp || !curAddBtn) {
@@ -875,17 +888,17 @@
 
       if (list.length > 1 && !multiModeOn) {
         for (const item of list) {
-          assertFillSafe(opts);
+          requireTarget();
           setFieldValue(curInp, item);
           await sleep(100);
-          assertFillSafe(opts);
+          requireTarget();
           clickSafe(curAddBtn);
           await sleep(280);
         }
       } else {
         setFieldValue(curInp, list.join('、'));
         await sleep(100);
-        assertFillSafe(opts);
+        requireTarget();
         clickSafe(curAddBtn);
         await sleep(340);
       }
@@ -2132,6 +2145,10 @@
     return detectPreviewPageCountDetail(previewDoc, previewWin).count;
   }
 
+  function verifiedPageCount(detail) {
+    return detail.agree && !detail.childLoading && detail.count > 0 ? detail.count : null;
+  }
+
   async function waitForStablePageCount(pdoc, pwin, { changed = false, openedPreviewByUs = false, pageBeforeSwitch = null, opts = {} } = {}) {
     const startTs = Date.now();
     if (changed) {
@@ -2165,7 +2182,7 @@
         }
         lastObserved = detail.count;
       }
-      return detectPreviewPageCountDetail(pdoc, pwin);
+      return { ...detectPreviewPageCountDetail(pdoc, pwin), count: null };
     }
 
     await waitFor(() => {
@@ -2176,17 +2193,18 @@
     let first = detectPreviewPageCountDetail(pdoc, pwin);
     await sleep(openedPreviewByUs ? 260 : 180);
     let second = detectPreviewPageCountDetail(pdoc, pwin);
-    if (second.count !== first.count || !second.agree || second.childLoading) {
+    if (verifiedPageCount(first) == null || second.count !== first.count || !second.agree || second.childLoading) {
       const extraEnd = Date.now() + 2000;
       while (Date.now() < extraEnd) {
         assertNotAborted(opts);
         await sleep(200);
         const cur = detectPreviewPageCountDetail(pdoc, pwin);
-        if (!cur.childLoading && cur.count != null && cur.agree && cur.count === second.count) {
+        if (verifiedPageCount(second) != null && !cur.childLoading && cur.count != null && cur.agree && cur.count === second.count) {
           return cur;
         }
         second = cur;
       }
+      return { ...second, count: null };
     }
     return second;
   }
@@ -2289,13 +2307,12 @@
   }
 
   function matchDocOption(targetKind) {
-    if (targetKind === '簽') return (txt) => /簽/.test(txt);
-    return (txt) => /函/.test(txt);
+    return txt => String(txt).replace(/^\d+\s*[.、]\s*/, '').trim() === targetKind;
   }
 
   function matchFormatOption(targetKind) {
     if (targetKind === '函稿' || targetKind === '函') return (txt) => txt === targetKind;
-    return (txt) => txt === '簽' || /簽/.test(txt);
+    return (txt) => txt === '簽';
   }
 
   async function applyPrinterPreferencesAndPrint(printerFrame, prefs, notePrefix, opts = {}) {
@@ -2333,7 +2350,7 @@
     let effectivePageCount = opts.pageCount;
     if (opts.previewFrame && opts.previewFrame.doc) {
       const liveDetail = detectPreviewPageCountDetail(opts.previewFrame.doc, opts.previewFrame.win);
-      if (liveDetail.count != null && (liveDetail.agree || effectivePageCount == null || liveDetail.count > effectivePageCount)) {
+      if (effectivePageCount != null && verifiedPageCount(liveDetail) != null) {
         if (liveDetail.count !== effectivePageCount) {
           logRunStep('print_page_recheck', {
             prev: effectivePageCount,
@@ -2345,6 +2362,8 @@
           });
         }
         effectivePageCount = liveDetail.count;
+      } else {
+        effectivePageCount = null;
       }
     }
 
@@ -2363,22 +2382,35 @@
       chosenPrinter ? `印表機「${chosenPrinter}」` : '',
     ].filter(Boolean);
 
-    // 5 道強制防誤印煞車：任一條件不安全即強制紅框停手，嚴禁自動送印
+    // 任一條件不安全即強制紅框停手。
     let forcedStopReason = opts.forceStopReason || '';
     if (!forcedStopReason && printerMissing) {
       forcedStopReason = `找不到符合「${prefs.printerKeyword}」的印表機，已安全改為紅框停手，請核對後親自按「確定」。`;
     }
-    const needPageForAuto = !prefs || !prefs.duplexMode || prefs.duplexMode === 'auto';
-    if (!forcedStopReason && needPageForAuto && effectivePageCount == null) {
-      forcedStopReason = '無法確認本份公文頁數以自動切換單／雙面，已安全改為紅框停手，請核對後親自按「確定」。';
+    if (!forcedStopReason && effectivePageCount == null) {
+      forcedStopReason = '無法確認最新頁數，請重新預覽並核對單雙面。';
     }
 
+    if (!forcedStopReason && !okBtn) forcedStopReason = '找不到列印確認按鈕，請核對視窗。';
     const shouldAutoPrint = prefs?.autoPrint === true && !forcedStopReason && !!okBtn;
     if (shouldAutoPrint) {
       opts.checkDocument();
       await sleep(150);
       opts.checkDocument();
       if (opts.checkFormat) forcedStopReason = opts.checkFormat();
+      const live = opts.previewFrame && detectPreviewPageCountDetail(opts.previewFrame.doc, opts.previewFrame.win);
+      if (!forcedStopReason && (!live || [live.fromText, live.fromSelect, live.fromChild].filter(Boolean).length < 2
+        || verifiedPageCount(live) !== effectivePageCount)) {
+        forcedStopReason = '預覽頁數已改變或來源不一致，請重新預覽。';
+      }
+      if (!forcedStopReason && (!duplexChk || duplexChk.disabled || pd.getElementById('elmDuplex') !== duplexChk
+        || duplexChk.checked !== duplexPlan.duplex)) {
+        forcedStopReason = '無法確認單雙面設定，請核對印表機。';
+      }
+      if (!forcedStopReason && (okBtn.disabled || okBtn.isConnected === false
+        || (kw && (pd.getElementById('elmPrinter') !== printerSel || !String(printerSel?.options[printerSel.selectedIndex]?.textContent || '').toLowerCase().includes(kw))))) {
+        forcedStopReason = '印表機或確認按鈕已變更，請重新核對。';
+      }
     }
     if (shouldAutoPrint && !forcedStopReason) {
       clickSafe(okBtn);
@@ -2577,6 +2609,7 @@
     const existingPrinter = findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, opts.rootWin);
     if (existingPrinter) {
       logRunStep('print_existing_printer');
+      if (kind === '函') throw new Error('請先關閉一般列印視窗，再執行函的特殊列印。');
       const existingPreview = findLatestFrame(/\/file_system\/docnet\/dialog\/preview\.htm$/i, null, opts.rootWin);
       const inlinePreview = findLatestFrame(/\/file_system\/docnet\/frame\/PreviewDoc\.htm$/i, null, opts.rootWin);
       const pageCount = (existingPreview && detectPreviewPageCount(existingPreview.doc))
@@ -2628,6 +2661,7 @@
 
       // 若無法開啟 preview.htm 而改點頂部「列印」，因未確認文稿與格式，強制紅框停手不自動送印
       if (!preview) {
+        if (kind === '函') throw new Error('無法開啟預覽，已停止函的特殊列印。');
         const printMenu = findMainMenuButton(main.doc, /^列印$/);
         if (printMenu) {
           checkDocument();
@@ -2681,6 +2715,7 @@
       hasSpecialPrint: hasSpecialPrintTrigger(preview),
     });
     let chosenDoc = '';
+    let chosenDocValue = '';
     let chosenFormat = '';
     let docChanged = false;
     let fmtChanged = false;
@@ -2697,6 +2732,7 @@
       logRunStep('print_switch_doc', { matched: Boolean(hitDoc), unchanged: Boolean(hitDoc && hitDoc.unchanged) });
       if (hitDoc) {
         chosenDoc = hitDoc.text;
+        chosenDocValue = hitDoc.value;
         if (!hitDoc.unchanged) {
           docChanged = true;
           await sleep(320);
@@ -2716,7 +2752,7 @@
     // 切換文稿後系統可能重建選單，不能沿用舊節點。
     checkDocument();
     const fmtSel = locatePreviewSelects(pdoc).formatSelect;
-    if (!fmtSel && docKind === '函' && !mismatchReason) {
+    if (!fmtSel && !mismatchReason) {
       mismatchReason = `找不到列印格式選單，無法核對「${kind}」，已改為紅框停手。`;
     }
     if (fmtSel && !mismatchReason) {
@@ -2741,16 +2777,19 @@
       pageBeforeSwitch,
       opts,
     });
-    let pageCount = pageDetail.count != null
-      ? pageDetail.count
-      : ((!docChanged && !fmtChanged && !openedPreviewByUs) ? cachedPageCount : null);
+    let pageCount = verifiedPageCount(pageDetail);
 
     const checkFormat = () => {
-      if (docKind !== '函') return '';
+      if (preview.win.document !== pdoc || !findLatestFrame(/\/dialog\/preview\.htm$/i, f => f.doc === pdoc, opts.rootWin)) {
+        return '預覽已關閉或重新載入，請重新核對文稿。';
+      }
       const { docSelect: curDoc, formatSelect: current } = locatePreviewSelects(pdoc);
       const selected = current?.options[current.selectedIndex];
       const label = String(selected?.textContent || selected?.label || '').trim();
-      const ok = matchFormatOption(kind)(label);
+      const actualDoc = curDoc?.options[curDoc.selectedIndex];
+      const docLabel = String(actualDoc?.textContent || actualDoc?.label || '').trim();
+      const ok = Boolean(chosenDoc && docLabel === chosenDoc
+        && String(actualDoc.value || '').trim() === chosenDocValue && matchDocOption(docKind)(docLabel) && matchFormatOption(kind)(label));
       if (!ok) {
         const docOpt = curDoc && curDoc.selectedIndex >= 0 ? curDoc.options[curDoc.selectedIndex] : null;
         logRunStep('print_check_format_fail', {
@@ -2763,7 +2802,7 @@
           docIsLetter: Boolean(docOpt && /函/.test(String(docOpt.textContent || ''))),
         });
       }
-      return ok ? '' : `無法確認目前列印格式為「${kind}」（目前為「${label || '未選'}」），已改為紅框停手。`;
+      return ok ? '' : `無法確認文稿及列印格式為「${kind}」（目前為「${label || '未選'}」），已改為紅框停手。`;
     };
     // 若 preview.htm 非同步初始化在切換後又把文稿／格式拉回預設值，先自動補切一次再複驗（並重測頁數！）
     if (!mismatchReason && checkFormat()) {
@@ -2773,7 +2812,7 @@
       const retrySels = locatePreviewSelects(pdoc);
       if (retrySels.docSelect) {
         const curDocOpt = retrySels.docSelect.options[retrySels.docSelect.selectedIndex];
-        if (!curDocOpt || !matchDocOption(docKind)(String(curDocOpt.textContent || '').trim())) {
+        if (!curDocOpt || String(curDocOpt.textContent || '').trim() !== chosenDoc) {
           selectLastMatchingOption(retrySels.docSelect, matchDocOption(docKind));
           retrySwitched = true;
           await sleep(320);
@@ -2800,7 +2839,7 @@
           pageBeforeSwitch: beforeRetryPage,
           opts,
         });
-        if (pageDetail.count != null) pageCount = pageDetail.count;
+        pageCount = verifiedPageCount(pageDetail);
       }
     }
     logRunStep('print_page_detect', {
@@ -2818,19 +2857,23 @@
     // 3A. 實機規則：「函（有受文者）」必須走「特殊列印（UpdateDoc(OnPrintEx) → preview_printoption.htm）」才能印出受文者；
     //     若無法確認已切妥「函」格式（mismatchReason），一律直接停在預覽視窗警告，絕不可往下掉進一般列印印成「函稿」！
     //     「簽」與「函稿（供核批）」則直接走一般「列印（OnPrint() → printer.htm）」。
-    if (kind === '函' && hasSpecialPrintTrigger(preview)) {
+    checkDocument();
+    if (kind === '函' && !hasSpecialPrintTrigger(preview) && !mismatchReason) {
+      mismatchReason = '找不到特殊列印入口，已停止列印。';
+    }
+    if (kind === '函' || mismatchReason) {
       if (mismatchReason) {
         const fmtNow = locatePreviewSelects(pdoc).formatSelect || findSpecialPrintButton(pdoc);
-        highlightFinalButton(pdoc, fmtNow, `⚠️ ${mismatchReason}（已停止，絕不改印成函稿）`);
-        logRunStep('print_finish', { specialPrint: true, blockedByMismatch: true });
+        highlightFinalButton(pdoc, fmtNow, `⚠️ ${mismatchReason}`);
+        logRunStep('print_finish', { specialPrint: kind === '函', blockedByMismatch: true });
         return {
           ok: true,
           pausedAtConfirm: true,
           autoClickedOk: false,
-          specialPrint: true,
+          specialPrint: kind === '函',
           pageCount,
           forcedStopReason: mismatchReason,
-          issues: [{ field: '特殊列印', reason: mismatchReason }],
+          issues: [{ field: '列印', reason: mismatchReason }],
           runLog: lastRunLog,
           summary: mismatchReason,
         };
@@ -2848,6 +2891,9 @@
         );
         const spPrintBtn = specialDlg.doc.querySelector('input[onclick*="OnPrint"]')
           || [...specialDlg.doc.querySelectorAll('input[type="button"]')].find((b) => String(b.value || '').trim() === '列印');
+        checkDocument();
+        const changed = checkFormat();
+        if (changed || !spPrintBtn || spPrintBtn.disabled) throw new Error(changed || '特殊列印未就緒，請重新預覽。');
         highlightFinalButton(
           specialDlg.doc,
           spPrintBtn,
@@ -2985,7 +3031,7 @@
   }
 
   function createDocumentGuard(opts, kind) {
-    let locked = readDocNumber(opts.rootWin);
+    let locked = opts.expectedDocNumber || readDocNumber(opts.rootWin);
     return () => {
       assertNotAborted(opts);
       assertSafeNoPin(opts.rootWin);
@@ -3248,6 +3294,7 @@
     const workspaceState = detectWorkspaceState(rootWin);
     const detectedKind = workspaceState.docKind;
     return {
+      pinGuard: Boolean(detectPinOrPasswordGuard(rootWin)),
       frameCount: frames.length,
       paths,
       docFormLabels: labels,
@@ -3268,6 +3315,7 @@
   // ---------- 綜合執行入口（依 docKind 嚴格區分簽與函，支援自動導航切換，互不干擾） ----------
   async function runFillAll(job, opts = {}) {
     assertSafeNoPin(opts.rootWin);
+    if (opts.expectedDocNumber) createDocumentGuard(opts)();
     resetRunLog('runFillAll', {
       docKind: job && job.docKind,
       forceCreateNew: Boolean(job && job.forceCreateNew),
@@ -3345,7 +3393,7 @@
 
     const check = createDocumentGuard(opts, targetKind);
     const issues = [];
-    const BENIGN_SKIP_RE = /未填寫|略過|未設定|空白/;
+    const BENIGN_SKIP_RE = /^(?:範本未填|未填檔號|未填內文|未啟用發文日期|已設定略過發文日期)/;
     const runStep = async (name, fn) => {
       check();
       logRunStep(`step_begin:${name}`);
@@ -3519,7 +3567,18 @@
         if (!String(type || '').startsWith('GW_DOCNET_REQ_')) return;
 
         const reply = (res) => {
-          window.postMessage({ type: 'GW_DOCNET_RES', reqId, ...res }, targetOrigin);
+          const out = { ...(res || {}) };
+          if (type !== 'GW_DOCNET_REQ_INSPECT') {
+            const pinNow = detectPinOrPasswordGuard(window);
+            const dataPin = Boolean(out.data && out.data.pinGuard);
+            const errStr = String(out.error || (out.data && out.data.error) || '');
+            if (pinNow || out.pinGuard || dataPin || /PIN|憑證|HiPKI|密碼|讀卡機/i.test(errStr)) {
+              out.ok = false;
+              out.pinGuard = true;
+              out.error = pinNow || errStr || '偵測到憑證簽章視窗，已依安全護欄中止自動作業。';
+            }
+          }
+          window.postMessage({ type: 'GW_DOCNET_RES', reqId, ...out }, targetOrigin);
         };
 
         if (type === 'GW_DOCNET_REQ_ABORT') {
@@ -3549,7 +3608,7 @@
         try {
           let result;
           if (type === 'GW_DOCNET_REQ_FILL_ALL') {
-            result = await runFillAll(payload || {}, { rootWin: window, runToken });
+            result = await runFillAll(payload || {}, { rootWin: window, runToken, expectedDocNumber: payload?.expectedDocNumber });
           } else if (type === 'GW_DOCNET_REQ_FILL_FIELD') {
             const field = payload && payload.field;
             const job = (payload && payload.job) || {};
@@ -3568,7 +3627,7 @@
           } else if (type === 'GW_DOCNET_REQ_SWITCH_DOC') {
             result = await switchToDocKind(payload && payload.targetKind, { rootWin: window, runToken });
           } else if (type === 'GW_DOCNET_REQ_PRINT') {
-            result = await preparePrint(payload && payload.targetKind, payload && payload.printPrefs, { rootWin: window, runToken });
+            result = await preparePrint(payload && payload.targetKind, payload && payload.printPrefs, { rootWin: window, runToken, expectedDocNumber: payload?.expectedDocNumber });
           } else if (type === 'GW_DOCNET_REQ_OPEN_NEXT_DOC') {
             result = openNextDocViaOpener(payload && payload.docNumber, window);
           } else {
@@ -3577,13 +3636,14 @@
           reply({ ok: true, data: result, runLog: lastRunLog });
         } catch (err) {
           const errMsg = String(err && err.message || err);
-          logRunStep('error', { errType: String((err && err.name) || 'Error'), state: snapshotDocStateSafe(window) });
+          const isPin = Boolean((err && err.pinGuard) || detectPinOrPasswordGuard(window) || /PIN|憑證|HiPKI|密碼|讀卡機/i.test(errMsg));
+          logRunStep('error', { errType: String((err && err.name) || 'Error'), pinGuard: isPin, state: snapshotDocStateSafe(window) });
           try {
             if (typeof console !== 'undefined' && console.info) {
               console.info('[GW_RUN_LOG]', JSON.stringify(lastRunLog));
             }
           } catch (e) { /* ignore */ }
-          reply({ ok: false, error: errMsg, runLog: lastRunLog, snapshot: snapshotDocStateSafe(window) });
+          reply({ ok: false, pinGuard: isPin, error: errMsg, runLog: lastRunLog, snapshot: snapshotDocStateSafe(window) });
         } finally {
           busy = false;
           activeReqId = '';

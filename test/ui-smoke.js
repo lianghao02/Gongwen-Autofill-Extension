@@ -16,15 +16,19 @@ async function run() {
     ctx.setDefaultTimeout(4000);
     const errors = [];
     ctx.on('weberror', e => errors.push(e.error()));
+    ctx.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+    ctx.on('requestfailed', req => errors.push(req.url()));
+    ctx.on('response', res => { if (res.status() >= 400) errors.push(res.url()); });
     const origin = 'https://fixture.test';
     await ctx.route('**/*', route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
-      const name = url.pathname;
+      const name = url.pathname.startsWith('/SPEED30/ReportViewer/') ? '/odis' : url.pathname;
       if (name === '/edms' || name === '/odis') {
         return route.fulfill({ contentType: 'text/html', body:
           '<!doctype html><meta charset="utf-8"><body>' +
-          ['edition', 'sign-templates', 'batch-engine', name.slice(1)].map(n => `<script src="/extension/${n}.js"></script>`).join('') });
+            (url.pathname.includes('ReportViewer') ? '<span id="DocNumber">1150001001</span>' : '') +
+          ['edition', 'sign-templates', 'batch-engine', 'panel-log', name.slice(1)].map(n => `<script src="/extension/${n}.js"></script>`).join('') });
       }
       if (!/^\/(extension|recorder-extension)\/[a-z-]+\.(html|js)$/.test(name)) return route.abort();
       return route.fulfill({ path: path.join(__dirname, '..', name) });
@@ -60,18 +64,78 @@ async function run() {
         },
       };
       Object.defineProperty(navigator, 'clipboard', { value: {
-        writeText: async text => { window.copied = JSON.parse(text); },
+        writeText: async text => {
+          if (window.denyClipboard) throw new Error('測試剪貼簿拒絕存取');
+          if (text === '測試備援') { window.fallbackCopied = true; return; }
+          window.copied = JSON.parse(text);
+        },
       } });
+      window.opened = [];
       window.addEventListener('message', ({ data }) => {
+        if (data.type?.startsWith('GW_SPEED30_') && data.reqId && data.type !== 'GW_SPEED30_EXT_RESULT') {
+          const result = { type: 'GW_SPEED30_EXT_RESULT', reqId: data.reqId, ok: true };
+          if (data.type === 'GW_SPEED30_READ_GRID') {
+            if (window.blockGrid) Object.assign(result, { ok: false, pinGuard: true, error: 'HiPKI 測試人員 1150001001' });
+            result.rows = ['1150001001', '1150001002'].map(docNumber => ({ docNumber, subject: '測試主旨'.repeat(30) }));
+          } else if (data.type === 'GW_SPEED30_OPEN_DOC') {
+            window.opened.push(data.payload.docNumber);
+          } else if (data.type === 'GW_SPEED30_REPORT_ASSIST') {
+            result.summary = '已定位';
+          } else if (data.type === 'GW_SPEED30_OPEN_PROJECT_CONTROL') {
+            if (window.projectPin) Object.assign(result, { ok: false, error: 'HiPKI' });
+            else Object.assign(result, { filled: ['申請原因'], warning: '工作事項未儲存', issues: [{ field: '預定工作事項', reason: '未儲存' }] });
+          } else if (data.type === 'GW_SPEED30_EXT_FILL') {
+            window.fillParams = data.payload;
+            result.filled = ['預定工作事項'];
+            result.runLog = [{ step: 'ext_self_check', issueCount: 0 }];
+          } else if (data.type === 'GW_SPEED30_INSPECT_LOG') {
+            result.snapshot = { hasGrid: true, path: '/測試人員/1150001001', extModal: { grid: { dsCount: 1 } } };
+          } else if (data.type === 'GW_SPEED30_TOGGLE_HELPER_COL' || data.type === 'GW_SPEED30_STOP_ARCHIVE_WATCH') {
+            result.ok = true;
+          } else {
+            throw new Error('未預期的清單請求 ' + data.type);
+          }
+          window.postMessage(result, location.origin);
+          return;
+        }
         if (!data.type?.startsWith('GW_DOCNET_REQ_')) return;
         window.lastRequest = data;
+        if (data.type === 'GW_DOCNET_REQ_FILL_ALL') window.lastFill = data.payload;
         const result = data.type === 'GW_DOCNET_REQ_PRINT'
-          ? { forcedStopReason: '格式不符', pausedAtConfirm: true } : {};
-        window.postMessage({ type: 'GW_DOCNET_RES', reqId: data.reqId, ok: true, data: result }, location.origin);
+          ? { forcedStopReason: '格式不符', pausedAtConfirm: true, issues: [{ field: '列印', reason: '格式不符：測試人員' }] }
+          : data.type === 'GW_DOCNET_REQ_INSPECT'
+            ? { docState: { detectedKind: '簽', path: '/1150001001' } }
+            : { trace: [{ step: 'try_xml2doc', ms: 7, body: '測試內文' }] };
+        if (data.type === 'GW_DOCNET_REQ_INSPECT' && window.testDoc) {
+          result.workspaceState = { docNumber: window.testDoc, hasDocForm: true };
+          result.pinGuard = Boolean(window.testPin);
+        }
+        if (data.type === 'GW_DOCNET_REQ_FILL_ALL' && data.payload.expectedDocNumber) {
+          (window.batchFills ||= []).push(data.payload.docKind);
+          if (window.failBody) Object.assign(result, { done: [], issues: [{ field: '內文', reason: '改用剪貼簿' }], clipboardFallbackText: '測試備援' });
+          else result.done = ['內文'];
+        }
+        if (data.type === 'GW_DOCNET_REQ_OPEN_NEXT_DOC') {
+          window.opened.push(data.payload.docNumber);
+          result.ok = true;
+        }
+        const runLog = [{ step: data.type === 'GW_DOCNET_REQ_PRINT' ? 'print_page_detect' : 'fill_self_check', ms: 8 }];
+        window.postMessage({ type: 'GW_DOCNET_RES', reqId: data.reqId, ok: true, data: result, runLog }, location.origin);
       });
     });
     const page = await ctx.newPage();
     const el = selector => page.locator(selector);
+    const copyLog = async (scope, action, selector = '#btn-copy-debug') => {
+      await page.evaluate(() => { window.copied = null; });
+      await el(selector).click();
+      await page.waitForFunction(() => Boolean(window.copied));
+      const log = await page.evaluate(() => window.copied);
+      assert.deepEqual(Object.keys(log), ['ver', 'scope', 'action', 'error', 'issues', 'liveState', 'runLog']);
+      assert.equal(log.scope, scope);
+      assert.equal(log.action, action);
+      assert.doesNotMatch(JSON.stringify(log), /1150001001|測試人員|測試內文|測試主旨/);
+      return log;
+    };
     const capture = async (locator, name) => {
       if (process.env.UI_SHOTS) await locator.screenshot({ path: path.join(process.env.UI_SHOTS, name + '.png') });
     };
@@ -115,24 +179,31 @@ async function run() {
     page.once('dialog', dialog => dialog.dismiss());
     await el('#btn-fill-sign').click();
     assert.equal(await page.evaluate(() => window.lastRequest.type), 'GW_DOCNET_REQ_INSPECT');
+    assert.equal(await page.evaluate(() => window.lastFill), undefined);
     await el('#s-case').fill('009');
     page.once('dialog', dialog => dialog.accept());
     await el('#btn-fill-sign').click();
-    await el('#status').getByText(/已寫入/).waitFor();
-    assert.equal(await page.evaluate(() => window.lastRequest.payload.caseNo), '009');
+    await el('#status-summary').getByText(/已寫入/).waitFor();
+    assert.equal(await page.evaluate(() => window.lastFill.caseNo), '009');
+    await el('.tools summary').click();
+    await el('#btn-inspect').click();
+    await el('#status-summary').getByText(/目前文稿/).waitFor();
+    const fillLog = await copyLog('docnet', 'GW_DOCNET_REQ_FILL_ALL');
+    assert.equal(fillLog.runLog.at(-1).trace[0].step, 'try_xml2doc');
+    assert.equal(fillLog.liveState.detectedKind, '簽');
+    await el('.tools summary').click();
     await el('[data-tab=letter]').click();
     await el('#l-case').fill('010');
-    await el('#docno summary').click();
+    assert.ok(await el('#l-number').isVisible());
     await el('#l-word').fill('測試字');
-    await el('#docno summary').click();
-    assert.equal(await el('#docno-summary').innerText(), '測試字');
+    assert.ok(await el('#l-docYear').isVisible());
     await el('#sec-letter .zoom').click();
     assert.equal(await el('#l-case').isVisible(), false);
     await el('#sec-letter .zoom').click();
     await capture(el('#panel'), 'letter');
     await el('#btn-fill-letter').click();
-    await el('#status').getByText(/已寫入/).waitFor();
-    assert.equal(await page.evaluate(() => window.lastRequest.payload.caseNo), '010');
+    await el('#status-summary').getByText(/已寫入/).waitFor();
+    assert.equal(await page.evaluate(() => window.lastFill.caseNo), '010');
     await page.setViewportSize({ width: 940, height: 605 });
     await el('#docno summary').click();
     await el('#l-body').focus();
@@ -148,13 +219,19 @@ async function run() {
     await el('#btn-clear-letter').click();
     await el('#btn-clear-letter').click();
     assert.equal(await el('#l-case').inputValue(), '');
-    assert.equal(await el('#docno-summary').innerText(), '選填');
+    assert.equal(await el('#l-number').inputValue(), '');
+    await el('#l-docDate').fill('115/12/28');
+    await el('#btn-fill-letter').click();
+    await page.waitForFunction(() => window.lastFill.docDate === '115/12/28');
     await el('[data-tab=print]').click();
     assert.match(await el('#print-info').innerText(), /固定單面/);
     await el('#chk-auto-print').uncheck();
     await el('[data-print="函"]').click();
-    await el('#status.err').getByText(/格式不符/).waitFor();
+    await el('#status.err #status-detail').getByText(/格式不符/).waitFor();
     await capture(el('#panel'), 'print');
+    const printLog = await copyLog('docnet', 'GW_DOCNET_REQ_PRINT', '#btn-status-debug');
+    assert.deepEqual(printLog.issues, [{ field: '列印', reason: '格式不符' }]);
+    assert.equal(printLog.runLog[0].step, 'print_page_detect');
     await page.reload();
     await el('#panel').waitFor();
     await el('[data-tab=print]').click();
@@ -178,12 +255,16 @@ async function run() {
     await capture(el('#panel'), 'large');
     page.once('dialog', dialog => dialog.accept('測試函範本'));
     await el('#l-case').fill('777');
+    await el('#l-docYear').fill('115');
+    await el('#l-number').fill('0000123');
     await el('#btn-save-letter-tpl').click();
-    await el('#status').getByText(/已存入/).waitFor();
+    await el('#status-summary').getByText(/已存入/).waitFor();
     await el('#letter-tpl-select').selectOption({ index: 0 });
     assert.equal(await el('#l-case').inputValue(), '');
     await el('#letter-tpl-select').selectOption({ label: '測試函範本' });
     assert.equal(await el('#l-case').inputValue(), '777');
+    assert.equal(await el('#l-number').inputValue(), '');
+    assert.equal(await el('#l-docYear').inputValue(), '');
     await page.goto(origin + '/odis');
     await el('#fab').click();
     await el('.param-fold summary').click();
@@ -195,18 +276,134 @@ async function run() {
     await el('.param-fold summary').click();
     assert.match(await el('#plan-summary').innerText(), /15 天.*預定工作事項同申請原因/);
     await capture(el('#panel'), 'project');
+    await el('#ext-reason-text').fill('');
+    await el('#btn-fill-ext').click();
+    await el('#status.err').getByText(/請輸入申請原因/).waitFor();
+    assert.equal(await page.evaluate(() => window.fillParams), undefined);
+    await el('#ext-reason-text').fill('測試內文');
+    await el('#btn-fill-ext').click();
+    await el('#status-text').getByText(/已填入/).waitFor();
+    const params = await page.evaluate(() => window.fillParams);
+    assert.equal(params.reason, '測試內文');
+    assert.ok(!('workItemTemplate' in params));
+    await page.evaluate(() => { window.denyClipboard = true; });
+    await el('#btn-copy-debug').click();
+    await el('#status.err').getByText(/剪貼簿權限/).waitFor();
+    await page.evaluate(() => { window.denyClipboard = false; });
+    const speedLog = await copyLog('speed30', 'GW_SPEED30_EXT_FILL');
+    assert.equal(speedLog.runLog[0].step, 'ext_self_check');
+    assert.equal(speedLog.liveState.extModal.grid.dsCount, 1);
     await el('[data-mode=batch]').click();
-    await el('#btn-batch-load-sim').click();
+    await el('#btn-batch-load-live').click();
+    const checks = el('#batch-tbody input[type=checkbox]');
+    await checks.nth(1).waitFor();
+    assert.equal(await el('#batch-tbody input:checked').count(), 0);
+    assert.deepEqual(await el('.batch-table thead th').allTextContents(), ['選', '文號', '主旨', '狀態']);
+    assert.equal(await el('.batch-subj').first().evaluate(s => getComputedStyle(s).whiteSpace), 'nowrap');
     assert.equal(await el('#btn-batch-start').isDisabled(), true);
-    await el('#batch-tbody input[type=checkbox]').nth(0).check();
-    await el('#batch-tbody input[type=checkbox]').nth(1).check();
+    await checks.first().check();
+    await checks.nth(1).check();
     assert.match(await el('#batch-counts').innerText(), /已選 2 筆/);
+    const queue = () => page.evaluate(() => GW_BATCH.createQueueStore().load());
+    const waitQueue = (status, index) => page.waitForFunction(([st, idx]) => {
+      const q = JSON.parse(localStorage.mockConfig || '{}')[GW_BATCH.QUEUE_STORAGE_KEY];
+      return q?.status === st && q.currentIndex === idx;
+    }, [status, index]);
+    await el('[data-btype=archive]').click();
+    await el('#batch-archive-type').selectOption('3');
+    assert.ok(await el('#archive-opinion').isHidden());
+    assert.equal(await el('#batch-archive-qty').inputValue(), '1');
+    await el('#batch-archive-type').selectOption('6');
+    assert.deepEqual(await el('#batch-archive-note option').allTextContents(), ['如擬', '可']);
+    await el('#batch-archive-note').selectOption({ label: '可' });
+    await el('[data-btype=sign_letter]').click();
     await el('#btn-batch-start').click();
-    await el('#btn-batch-next').waitFor();
-    await el('#btn-batch-next').click();
-    await el('#btn-batch-skip').click();
-    assert.equal(await el('#batch-pct').innerText(), '100%');
-    await el('#btn-batch-reset').click();
+    await waitQueue('waiting_user', 0);
+    assert.ok(await el('#btn-batch-next').isHidden());
+    assert.deepEqual(await page.evaluate(() => window.opened), ['1150001001']);
+
+    // 編輯頁需核對同一筆，內文失敗時不可接續填函或換筆。
+    await page.goto(origin + '/edms');
+    await page.evaluate(() => { window.testDoc = '1150001001'; window.failBody = true; });
+    await el('#btn-edms-batch-run').click();
+    await el('#status-summary').getByText(/未完成/).waitFor();
+    const done = el('#btn-edms-batch-done');
+    assert.ok(await done.isDisabled());
+    assert.deepEqual(await page.evaluate(() => window.batchFills), ['簽']);
+    assert.ok(await page.evaluate(() => window.fallbackCopied));
+    await page.evaluate(() => { window.failBody = false; });
+    await el('#btn-edms-batch-run').click();
+    await el('#status-summary').getByText(/已填入/).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.batchFills), ['簽', '簽', '函']);
+    assert.equal(await page.evaluate(() => window.lastFill.autoFillPageDocNo), true);
+    await page.evaluate(() => { window.testDoc = ''; });
+    await done.click();
+    await el('#status-summary').getByText(/核對目前文號/).waitFor();
+    assert.equal((await queue()).currentIndex, 0);
+    await page.evaluate(() => { window.testDoc = '1150001001'; });
+    await done.click();
+    await waitQueue('waiting_user', 1);
+    await page.waitForFunction(() => window.opened[0] === '1150001002');
+    assert.ok(await done.isDisabled());
+    await page.evaluate(() => { window.testDoc = '1150001002'; });
+    await el('#btn-edms-batch-run').click();
+    await done.click();
+    await waitQueue('completed', -1);
+
+    await page.goto(origin + '/odis');
+    await el('[data-mode=batch]').click();
+    await el('#batch-pct').getByText('100%').waitFor();
+    await el('#btn-batch-clear').click();
+    await el('#batch-pct').getByText('0%', { exact: true }).waitFor();
+    assert.equal(await el('#btn-batch-start').isDisabled(), true);
+    await el('#btn-batch-load-live').click();
+    await checks.first().check();
+    await page.evaluate(() => { window.blockGrid = true; });
+    await el('#btn-batch-start').click();
+    await el('#status.err').getByText(/HiPKI/).waitFor();
+    assert.equal(await el('#btn-batch-pause').isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => window.opened), []);
+    const stopped = await copyLog('speed30', 'GW_SPEED30_READ_GRID', '#btn-status-debug');
+    assert.equal(stopped.error, '憑證或密碼防護');
+    await page.evaluate(() => { window.blockGrid = false; });
+    for (const pin of [false, true]) {
+      await el('#btn-batch-clear').click();
+      await el('[data-mode=single]').click();
+      await el('#ext-reason-text').fill('測試原因');
+      await el('[data-mode=batch]').click();
+      await el('[data-btype=project_control]').click();
+      await checks.first().check();
+      await page.evaluate(flag => { window.projectPin = flag; }, pin);
+      await el('#btn-batch-start').click();
+      await page.waitForFunction(() => JSON.parse(localStorage.mockConfig)[GW_BATCH.QUEUE_STORAGE_KEY]?.items[0].state === 'failed');
+      assert.ok(await el('#btn-batch-next').isHidden());
+      if (pin) assert.equal((await queue()).status, 'stopped');
+    }
+
+    const seedWaiting = type => page.evaluate(async type => {
+      const sess = GW_BATCH.createSession({ type, options: { archiveDecisionType: '3' },
+        items: ['1150001001', '1150001002'].map(docNumber => ({ docNumber, selected: true })) });
+      sess.currentIndex = 0;
+      sess.status = sess.items[0].state = 'waiting_user';
+      await GW_BATCH.createQueueStore().save(sess);
+    }, type);
+    await seedWaiting('archive');
+    await page.goto(origin + '/edms');
+    await el('#panel').waitFor();
+    assert.ok(await el('#batch-bar').isHidden());
+    await seedWaiting('project_control');
+    await page.goto(origin + '/SPEED30/ReportViewer/PreviewReport/test');
+    const reportDone = el('#btn-rv-batch-done');
+    await reportDone.waitFor();
+    await el('#DocNumber').evaluate(n => { n.textContent = '1150001002'; });
+    await reportDone.click();
+    await el('#status.err').getByText(/核對報表文號/).waitFor();
+    assert.equal((await queue()).currentIndex, 0);
+    await el('#DocNumber').evaluate(n => { n.textContent = '1150001001'; });
+    await reportDone.evaluate(button => { button.click(); button.click(); });
+    await waitQueue('paused', 1);
+    await reportDone.waitFor({ state: 'hidden' });
+    assert.deepEqual((await queue()).items.map(i => i.state), ['completed', 'pending']);
     await page.goto(origin + '/recorder-extension/popup.html');
     assert.equal(await el('#eventCount').innerText(), '1');
     assert.doesNotMatch(await el('#logPreview').innerText(), /舊紀錄/);

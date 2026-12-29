@@ -4,6 +4,23 @@ const assert = require('node:assert/strict');
 const store = require('../extension/sign-templates');
 const batch = require('../extension/batch-engine');
 
+function getSampleSimulationItems() {
+  return [1, 2, 3].map(n => batch.normalizeListItem({ docNumber: '115000100' + n, subject: '測試案件' }, n - 1));
+}
+
+// 僅供測試注入，正式擴充不攜帶假案件或預演操作。
+function createSimulationAdapter(hooks = {}) {
+  return {
+    async checkPinGuard() { return ''; },
+    async verifyDocNumber(item) { return { ok: true, actualDocNumber: item.docNumber }; },
+    async processItem(item, session) {
+      const target = session.options.printTarget;
+      return { outcome: 'waiting_user', message: target === '函稿' ? '函稿（供核批）' : target };
+    },
+    ...hooks,
+  };
+}
+
 function makeMemStorage() {
   const map = new Map();
   return {
@@ -69,7 +86,7 @@ async function run() {
 
   // 2. 模擬案件預設全部不勾選、createSession 嚴格驗證人工勾選與去重
   {
-    const samples = batch.getSampleSimulationItems();
+    const samples = getSampleSimulationItems();
     assert.strictEqual(samples.length, 3);
     assert.ok(samples.every((it) => it.selected === false), '載入清單必須預設全部不勾選');
 
@@ -85,7 +102,6 @@ async function run() {
     const sess = batch.createSession({
       type: 'sign_letter',
       items: withDup,
-      mode: 'simulation',
       options: {
         signTemplateId: 'tpl-sign-general',
         signTemplateLabel: '一般簽辦',
@@ -108,19 +124,18 @@ async function run() {
   {
     const storage = makeMemStorage();
     const qStore = batch.createQueueStore(storage);
-    const samples = batch.getSampleSimulationItems();
+    const samples = getSampleSimulationItems();
     samples.forEach((it) => { it.selected = true; });
     const session = batch.createSession({
       type: 'print',
       items: samples,
-      mode: 'simulation',
       options: { printTarget: '函稿' },
       batchPrefs: { executionMode: 'semi-auto', confirmBeforeBatchPrint: true, onError: 'pause' },
     });
 
     const runner = batch.createRunner({
       store: qStore,
-      adapter: batch.createSimulationAdapter(),
+      adapter: createSimulationAdapter(),
     });
 
     const s1 = await runner.start(session);
@@ -137,11 +152,13 @@ async function run() {
     assert.strictEqual(reloaded.status, 'waiting_user');
 
     // 確認第 1 筆完成 → 自動進入第 2 筆並等待確認
-    const s2 = await runner.confirmCurrentAndNext();
+    const s2 = await runner.confirmCurrentAndNext({ expected: batch.waitingKey(s1) });
     assert.strictEqual(s2.items[0].state, 'completed');
     assert.strictEqual(s2.currentIndex, 1);
     assert.strictEqual(s2.status, 'waiting_user');
     assert.strictEqual(batch.getStats(s2).percent, 33);
+    await assert.rejects(runner.confirmCurrentAndNext({ expected: batch.waitingKey(s1) }), /停止換筆/);
+    assert.strictEqual((await qStore.load()).currentIndex, 1);
 
     // 暫停再繼續，仍停在第 2 筆待確認
     const paused = await runner.pause('人工檢視中');
@@ -156,7 +173,7 @@ async function run() {
     assert.strictEqual(s3.status, 'waiting_user');
 
     // 完成第 3 筆 → 整批完成
-    const done = await runner.confirmCurrentAndNext();
+    const done = await runner.confirmCurrentAndNext({ expected: batch.waitingKey(s3) });
     assert.strictEqual(done.status, 'completed');
     assert.strictEqual(done.currentIndex, -1);
     const stats = batch.getStats(done);
@@ -169,21 +186,22 @@ async function run() {
   // 4. 逐步手動模式（step）：每筆確認後暫停，不自動跳進下一筆
   {
     const qStore = batch.createQueueStore(makeMemStorage());
-    const samples = batch.getSampleSimulationItems().slice(0, 2);
+    const samples = getSampleSimulationItems().slice(0, 2);
     samples.forEach((it) => { it.selected = true; });
     const session = batch.createSession({
       type: 'letter',
       items: samples,
-      mode: 'simulation',
       options: { letterTemplateId: 'tpl-letter-reply', letterTemplateLabel: '一般函復' },
       batchPrefs: { executionMode: 'step' },
     });
-    const runner = batch.createRunner({ store: qStore, adapter: batch.createSimulationAdapter() });
-    await runner.start(session);
-    const afterFirst = await runner.confirmCurrentAndNext();
+    const runner = batch.createRunner({ store: qStore, adapter: createSimulationAdapter() });
+    const first = await runner.start(session);
+    const afterFirst = await runner.confirmCurrentAndNext({ expected: batch.waitingKey(first) });
     assert.strictEqual(afterFirst.status, 'paused');
     assert.strictEqual(afterFirst.currentIndex, 1);
     assert.strictEqual(afterFirst.items[1].state, 'pending');
+    await assert.rejects(runner.confirmCurrentAndNext({ expected: batch.waitingKey(first) }), /停止換筆/);
+    assert.strictEqual((await qStore.load()).items[1].state, 'pending');
     const stepTwo = await runner.resume();
     assert.strictEqual(stepTwo.status, 'waiting_user');
     assert.strictEqual(stepTwo.items[1].state, 'waiting_user');
@@ -193,17 +211,16 @@ async function run() {
   {
     let processedCalls = 0;
     const qStore = batch.createQueueStore(makeMemStorage());
-    const samples = batch.getSampleSimulationItems().slice(0, 2);
+    const samples = getSampleSimulationItems().slice(0, 2);
     samples.forEach((it) => { it.selected = true; });
     const sess = batch.createSession({
       type: 'project_control',
       items: samples,
-      mode: 'simulation',
       batchPrefs: { onError: 'pause' },
     });
     const mismatchRunner = batch.createRunner({
       store: qStore,
-      adapter: batch.createSimulationAdapter({
+      adapter: createSimulationAdapter({
         async verifyDocNumber(item) {
           return { ok: false, actualDocNumber: '9999999999' };
         },
@@ -218,18 +235,20 @@ async function run() {
     assert.strictEqual(failed.status, 'paused');
     assert.strictEqual(failed.items[0].state, 'failed');
     assert.match(failed.items[0].message, /文號核對不符/);
-
+    const retry = await mismatchRunner.resume();
+    assert.strictEqual(retry.status, 'paused');
+    assert.strictEqual(retry.currentIndex, 0, '失敗後繼續不可跳過原筆');
+    assert.strictEqual(processedCalls, 0);
     // PIN 視窗觸發 → 強制停止整批且禁止 resume
     const pinStore = batch.createQueueStore(makeMemStorage());
     const pinSess = batch.createSession({
       type: 'archive',
       items: samples,
-      mode: 'simulation',
       batchPrefs: { onError: 'pause' },
     });
     const pinRunner = batch.createRunner({
       store: pinStore,
-      adapter: batch.createSimulationAdapter({
+      adapter: createSimulationAdapter({
         async checkPinGuard() {
           return '偵測到自然人憑證 HiPKI PIN 視窗，已強制停止。';
         },
@@ -241,16 +260,22 @@ async function run() {
     await assert.rejects(pinRunner.resume(), /已強制停止/);
   }
 
-  // 6. 實機待接線 Adapter（createPendingLiveAdapter）：安全暫停不執行誤點
+  // 6. 沒有清單處理器時安全暫停，舊預演佇列不可續跑，核對時遇 PIN 必須停止。
   {
     const qStore = batch.createQueueStore(makeMemStorage());
     const items = [{ docNumber: '1150099001', subject: '待接線測試', selected: true }];
     const sess = batch.createSession({ type: 'archive', items, mode: 'live' });
-    const runner = batch.createRunner({ store: qStore, adapter: batch.createPendingLiveAdapter() });
+    const runner = batch.createRunner({ store: qStore });
     const res = await runner.start(sess);
     assert.strictEqual(res.status, 'paused');
     assert.strictEqual(res.items[0].state, 'pending');
-    assert.match(res.lastMessage, /local-trace-v22\.json/);
+    assert.match(res.lastMessage, /回到 SPEED30 清單頁/);
+    assert.equal(batch.normalizeSession({ ...sess, mode: 'simulation' }), null);
+    const guarded = batch.createRunner({ store: qStore, adapter: {
+      async verifyDocNumber() { return { ok: false, pinGuard: true, error: 'HiPKI' }; },
+      async processItem() { throw new Error('不應開文'); },
+    } });
+    assert.equal((await guarded.start(sess)).status, 'stopped');
   }
 
   // 7. v2.3.0 歸檔批示去標點整句白名單與危險詞攔截＋預設批示文字對應
@@ -292,12 +317,11 @@ async function run() {
     assert.strictEqual(store.normalizeBatchPrefs({ archiveQuantity: 'abc' }).archiveQuantity, '1');
 
     // createSession 歸檔佇列正確帶入決行單位／人員／數量（含從 batchPrefs 繼承）
-    const archSamples = batch.getSampleSimulationItems().slice(0, 1);
+    const archSamples = getSampleSimulationItems().slice(0, 1);
     archSamples[0].selected = true;
     const archSess = batch.createSession({
       type: 'archive',
       items: archSamples,
-      mode: 'simulation',
       batchPrefs: normArch,
       options: { archiveDecisionType: '3' },
     });
@@ -307,15 +331,24 @@ async function run() {
     assert.strictEqual(archSess.options.archiveOpinionText, '發');
   }
 
+  // 中途發生憑證例外，即使轉傳時漏掉旗標，也不得只暫停。
+  for (const result of [{ outcome: 'failed', message: 'HiPKI' }, { outcome: 'waiting_user', pinGuard: true }]) {
+    const session = batch.createSession({ type: 'print', items: [{ docNumber: '001', selected: true }],
+      options: { printTarget: '簽' }, batchPrefs: { onError: 'pause' } });
+    const runner = batch.createRunner({ store: batch.createQueueStore(makeMemStorage()),
+      adapter: createSimulationAdapter({ async processItem() { return result; } }) });
+    assert.strictEqual((await runner.start(session)).status, 'stopped');
+  }
+
   // 8. v2.4.0／v2.5.0 跨分頁接力（pauseBeforeNext 避免背景 window.open 遭瀏覽器封鎖）
   {
     const qStore = batch.createQueueStore(makeMemStorage());
-    const samples = batch.getSampleSimulationItems().slice(0, 2);
+    const samples = getSampleSimulationItems().slice(0, 2);
     samples.forEach((it) => { it.selected = true; });
     let processCount = 0;
     const runner = batch.createRunner({
       store: qStore,
-      adapter: batch.createSimulationAdapter({
+      adapter: createSimulationAdapter({
         async processItem() {
           processCount += 1;
           return { outcome: 'waiting_user', message: '已開啟編輯頁' };
@@ -325,12 +358,11 @@ async function run() {
     const sess = batch.createSession({
       type: 'sign',
       items: samples,
-      mode: 'simulation',
       options: { signTemplateId: 'tpl-sign-general', signTemplateLabel: '一般簽辦' },
     });
-    await runner.start(sess);
+    const started = await runner.start(sess);
     assert.strictEqual(processCount, 1);
-    const afterEdmsDone = await runner.confirmCurrentAndNext({ pauseBeforeNext: true });
+    const afterEdmsDone = await runner.confirmCurrentAndNext({ expected: batch.waitingKey(started), pauseBeforeNext: true });
     assert.strictEqual(processCount, 1, '由編輯頁標記完成不可在背景自動開啟下一筆分頁');
     assert.strictEqual(afterEdmsDone.status, 'paused');
     assert.strictEqual(afterEdmsDone.currentIndex, 1);
