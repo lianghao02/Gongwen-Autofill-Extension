@@ -712,6 +712,39 @@ function makeFrame(pathname, doc, childFrames = []) {
   assert.strictEqual(lvlResWhenFileNoOpen.skipped, true, '決行層級絕不可誤寫入仍開著的檔號視窗（含 INPUT5）');
   assert.strictEqual(fYear.value, '115', '檔號年度欄不可被決行層級覆寫');
 
+  // 6D-2. 函決行層級／分層負責連動寫入與清空防殘留：選第二層寫兩欄、切回第一層主動清空分層負責、兩者皆空略過不動
+  {
+    const dDeleg = makeEl('input', { id: 'SelectXObject_INPUT0', type: 'text', value: '' });
+    const dLevel = makeEl('input', { id: 'SelectXObject_INPUT1', type: 'text', value: '' });
+    const dOk = makeEl('input', { id: 'elmOK', type: 'button', value: '確定', attrs: { onclick: 'OnOK()' } });
+    const levelFrame = makeFrame('/file_system/docnet/instance/selectx.htm', makeDoc([dDeleg, dLevel, dOk]));
+    const rootLevel = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [emptyDocFormFrame, levelFrame]);
+
+    const lv2 = await docnet.fillLevel(
+      { level: '第二層決行', delegation: store.SECOND_LEVEL_DELEGATION },
+      { rootWin: rootLevel, stopOnDialog: true }
+    );
+    assert.strictEqual(lv2.ok, true);
+    assert.strictEqual(dDeleg.value, '本案依分層負責規定授權業務主管決行', '第二層決行應寫入分層負責');
+    assert.strictEqual(dLevel.value, '第二層決行', '第二層決行應寫入決行層級');
+
+    const lv1 = await docnet.fillLevel(
+      { level: '第一層決行', delegation: '' },
+      { rootWin: rootLevel, stopOnDialog: true }
+    );
+    assert.strictEqual(lv1.ok, true);
+    assert.strictEqual(dDeleg.value, '', '切回第一層決行時須主動清空原本殘留的分層負責');
+    assert.strictEqual(dLevel.value, '第一層決行');
+
+    dDeleg.value = '保留原值';
+    const lvSkip = await docnet.fillLevel({ level: '', delegation: '' }, { rootWin: rootLevel, stopOnDialog: true });
+    assert.strictEqual(lvSkip.skipped, true, '決行與分層負責皆留空時應略過不動');
+    assert.strictEqual(dDeleg.value, '保留原值');
+
+    assert.strictEqual(store.normalizeTemplate({ docKind: '簽' }).level, '第一層決行', '舊範本缺 level 欄位應預設第一層決行');
+    assert.strictEqual(store.normalizeTemplate({ docKind: '簽', level: '' }).level, '', '明確清空決行層級時應保留空字串');
+  }
+
   // 6E. 實測 jdocs2 內文清空再貼上：只送單次 Ctrl+A + Backspace，且嚴格驗證首行「主旨：」與尾段「擬辦：」皆存在
   {
     const keyLog = [];
@@ -2425,6 +2458,76 @@ function makeFrame(pathname, doc, childFrames = []) {
       (err) => Boolean(err && err.pinGuard === true && /憑證/.test(err.message)),
       '專案管制中途出現 HiPKI 必須拋出 pinGuard=true 例外'
     );
+  }
+
+  // 29. 簡易存查改用「便簽」：預設範本與舊版 v2 自動遷移、便簽偵測與切換不誤覆蓋「簽」、新增樣板精準選「便簽」
+  {
+    const defArchive = store.normalizeConfig(null).templates.find((t) => t.id === 'tpl-sign-archive');
+    assert.strictEqual(defArchive.newDocKeyword, '便簽', '預設簡易存查範本應使用「便簽」');
+
+    const migrated = store.normalizeConfig({
+      version: 2,
+      templates: [{ id: 'tpl-sign-archive', label: '簡易存查（擬存參）', docKind: '簽', newDocKeyword: '', level: '第二層決行' }],
+    });
+    assert.strictEqual(migrated.version, 3);
+    assert.strictEqual(migrated.templates[0].newDocKeyword, '便簽', 'v2 舊設定之預設簡易存查應自動升級為便簽');
+
+    const keptCustom = store.normalizeConfig({
+      version: 3,
+      templates: [{ id: 'tpl-sign-archive', label: '簡易存查（擬存參）', docKind: '簽', newDocKeyword: '', level: '第二層決行' }],
+    });
+    assert.strictEqual(keptCustom.templates[0].newDocKeyword, '', 'v3 使用者主動清空樣板關鍵字時不可強迫覆寫');
+
+    // 停在「簽」畫面時切往「便簽」須點 DocTree 的便簽節點，絕不誤判已在目標
+    const mainDoc29 = makeDoc([]);
+    mainDoc29.body.textContent = '範本檔：簽';
+    const treeSign = makeEl('span', { text: '簽', onClick() { mainDoc29.body.textContent = '範本檔：簽'; } });
+    const treeMemo = makeEl('span', { text: '便簽', onClick() { mainDoc29.body.textContent = '範本檔：便簽'; } });
+    const treeDoc29 = makeDoc([treeSign, treeMemo]);
+    treeDoc29.querySelectorAll = (sel) => (sel === 'b, span, a' ? [treeSign, treeMemo] : []);
+    const mainFrame29 = makeFrame('/file_system/docnet/module/Main2.aspx', mainDoc29);
+    const treeFrame29 = makeFrame('/file_system/docnet/frame/DocTree.htm', treeDoc29);
+    const root29 = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [mainFrame29, treeFrame29]);
+
+    const swMemo = await docnet.switchToDocKind('便簽', { rootWin: root29 });
+    assert.strictEqual(swMemo.ok, true);
+    assert.strictEqual(swMemo.switched, true, '停在簽時必須切換至便簽而非誤判已在目標');
+    assert.strictEqual(treeMemo.clicks, 1);
+    assert.strictEqual(docnet.detectCurrentDocKind(root29), '簽', '便簽大類應歸為簽以相容既有護欄');
+    assert.strictEqual(docnet.detectWorkspaceState(root29).label, '便簽編輯', '狀態列應顯示便簽編輯');
+
+    const swBackSign = await docnet.switchToDocKind('簽', { rootWin: root29 });
+    assert.strictEqual(swBackSign.ok, true);
+    assert.strictEqual(swBackSign.switched, true, '停在便簽時切一般簽必須切回簽節點');
+    assert.strictEqual(treeSign.clicks, 1);
+
+    // 新增樣板視窗同時有「簽」與「便簽」兩列時，以 keyword='便簽' 必須精準點選便簽列
+    const tdSign29 = makeEl('td', { text: '簽' });
+    const trSign29 = makeEl('tr', { text: '1 簽', attrs: { class: 'cssTD' } });
+    trSign29.querySelectorAll = () => [makeEl('td', { text: '1' }), tdSign29];
+    const tdMemo29 = makeEl('td', { text: '便簽' });
+    const trMemo29 = makeEl('tr', { text: '23 便簽', attrs: { class: 'cssTD' } });
+    trMemo29.querySelectorAll = () => [makeEl('td', { text: '23' }), tdMemo29];
+    const nfOk29 = makeEl('input', {
+      id: 'elmOK',
+      type: 'button',
+      value: '確定',
+      attrs: { onclick: 'OnOK()' },
+      onClick() {
+        const idx = rootNf29.frames.indexOf(nfFrame29);
+        if (idx >= 0) rootNf29.frames.splice(idx, 1);
+        mainDoc29.body.textContent = '範本檔：便簽';
+      },
+    });
+    const nfDoc29 = makeDoc([nfOk29]);
+    nfDoc29.querySelectorAll = (sel) => (sel.includes('#elmTable') ? [trSign29, trMemo29] : []);
+    const nfFrame29 = makeFrame('/file_system/docnet/dialog/files_dlg_newfile.htm', nfDoc29);
+    const rootNf29 = makeFrame('/SPEED30/SUPERDESK/SUPERDESK/EIC', makeDoc([]), [mainFrame29, nfFrame29]);
+    const newMemoRes = await docnet.openNewDocDialog('便簽', { rootWin: rootNf29, targetKind: '便簽', autoConfirm: true });
+    assert.strictEqual(newMemoRes.created, true);
+    assert.strictEqual(tdMemo29.clicks, 1, '新增便簽時必須精準點選便簽樣板列');
+    assert.strictEqual(tdSign29.clicks, 0, '新增便簽時絕不可點到一般簽樣板列');
+    assert.strictEqual(nfOk29.clicks, 1);
   }
 
   console.log('ALL docnet-core tests passed!');

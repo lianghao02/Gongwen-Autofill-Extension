@@ -158,6 +158,15 @@
       .row-4-docno { display: grid; grid-template-columns: 1.15fr .9fr 1.15fr .8fr; gap: 5px; }
 
       label.f { display: grid; gap: 2px; font-size: 11.5px; font-weight: 800; color: #334155; }
+      .level-field { display: grid; gap: 3px; font-size: 11.5px; font-weight: 800; color: #334155; }
+      .level-group { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .level-btn {
+        border: 1.5px solid #d8c8aa; background: #fff; color: #334155;
+        border-radius: 7px; padding: 5px 4px; font-size: 12.5px; font-weight: 800;
+        white-space: nowrap; transition: background-color .12s ease, border-color .12s ease;
+      }
+      .level-btn:hover { background: #f3ecd9; border-color: #1e293b; }
+      .level-btn.is-active { background: #1f6640; border-color: #1e293b; color: #fff; }
       input[type="text"], textarea {
         width: 100%; padding: 5px 8px; border: 1.5px solid #d8c8aa;
         border-radius: 7px; background: #fff; color: #1e293b; font-size: 13px;
@@ -347,7 +356,14 @@
                 <label class="f">案次號<input type="text" id="s-case" placeholder="選填" maxlength="20"></label>
                 <label class="f">保存年限<input type="text" id="s-keep" placeholder="3"></label>
               </div>
-              <label class="f">決行層級<input type="text" id="s-level" placeholder="第一層決行"></label>
+              <div class="level-field">
+                <span>決行層級</span>
+                <div class="level-group" role="group" aria-label="簽決行層級" data-level-group="sign">
+                  <button type="button" class="level-btn" data-level="第一層決行" aria-pressed="false">第一層決行</button>
+                  <button type="button" class="level-btn" data-level="第二層決行" aria-pressed="false">第二層決行</button>
+                </div>
+                <input type="hidden" id="s-level" value="">
+              </div>
               <div class="body-head">
                 <label for="s-body">簽內文（先清空原預設字再貼上）</label>
                 <button type="button" class="zoom" aria-pressed="false">放大編輯</button>
@@ -377,10 +393,15 @@
                 <label class="f">案次號<input type="text" id="l-case" placeholder="選填" maxlength="20"></label>
                 <label class="f">保存年限<input type="text" id="l-keep" placeholder="5"></label>
               </div>
-              <div class="row-2">
-                <label class="f">決行層級<input type="text" id="l-level" placeholder="第一層決行"></label>
-                <label class="f">分層負責<input type="text" id="l-delegation" placeholder="選填"></label>
+              <div class="level-field">
+                <span>決行層級</span>
+                <div class="level-group" role="group" aria-label="函決行層級" data-level-group="letter">
+                  <button type="button" class="level-btn" data-level="第一層決行" aria-pressed="false">第一層決行</button>
+                  <button type="button" class="level-btn" data-level="第二層決行" aria-pressed="false">第二層決行</button>
+                </div>
+                <input type="hidden" id="l-level" value="">
               </div>
+              <label class="f">分層負責（函專用，第二層自動帶入）<input type="text" id="l-delegation" placeholder="第一層留空；選第二層自動帶入"></label>
               <div class="row-2">
                 <label class="f">正本受文者（頓號隔）<input type="text" id="l-to" placeholder="例如：本局各分局"></label>
                 <label class="f">副本受文者<input type="text" id="l-cc" placeholder="選填"></label>
@@ -886,6 +907,41 @@
     return (store.getConfig().templates || []).filter((t) => t.docKind !== '簽');
   }
 
+  const SECOND_LEVEL_DELEGATION = store.SECOND_LEVEL_DELEGATION || '本案依分層負責規定授權業務主管決行';
+
+  function syncLevelButtons(kindKey) {
+    const val = (kindKey === 'sign' ? signFields.level.value : letterFields.level.value).trim();
+    shadow.querySelectorAll(`[data-level-group="${kindKey}"] .level-btn`).forEach((btn) => {
+      const active = btn.dataset.level === val;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  shadow.querySelectorAll('[data-level-group]').forEach((group) => {
+    const kindKey = group.dataset.levelGroup;
+    group.querySelectorAll('.level-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetField = kindKey === 'sign' ? signFields.level : letterFields.level;
+        const nextVal = targetField.value.trim() === btn.dataset.level ? '' : btn.dataset.level;
+        targetField.value = nextVal;
+        if (kindKey === 'letter') {
+          letterFields.delegation.value = nextVal === '第二層決行' ? SECOND_LEVEL_DELEGATION : '';
+        }
+        syncLevelButtons(kindKey);
+        dirtyForm[kindKey] = true;
+      });
+    });
+  });
+
+  const btnFillSign = $('#btn-fill-sign');
+  const btnNewFillSign = $('#btn-new-fill-sign');
+  function syncSignActionLabels(tpl) {
+    const labelKind = /便簽/.test(String((tpl && tpl.newDocKeyword) || '')) ? '便簽' : '簽';
+    if (btnFillSign) btnFillSign.textContent = `⚡ 寫入現有「${labelKind}」（覆蓋，無則新增）`;
+    if (btnNewFillSign) btnNewFillSign.textContent = `➕ 新增一份「${labelKind}」並寫入（保留舊稿）`;
+  }
+
   function loadSignForm(tpl) {
     if (!tpl) return;
     const cfg = store.getConfig();
@@ -895,6 +951,8 @@
     signFields.caseNo.value = tpl.caseNo || '';
     signFields.keep.value = tpl.keepYears || '';
     signFields.level.value = tpl.level || '';
+    syncLevelButtons('sign');
+    syncSignActionLabels(tpl);
     signFields.body.value = store.renderTemplateText(tpl.body || '', cfg.profile);
     dirtyForm.sign = false;
     lastSelectedTplId.sign = tpl.id || '';
@@ -908,8 +966,9 @@
     loadedClass.letter = letterFields.cls.value.trim();
     letterFields.caseNo.value = tpl.caseNo || '';
     letterFields.keep.value = tpl.keepYears || '';
-    letterFields.delegation.value = tpl.delegation || '';
     letterFields.level.value = tpl.level || '';
+    letterFields.delegation.value = tpl.delegation || (tpl.level === '第二層決行' ? SECOND_LEVEL_DELEGATION : '');
+    syncLevelButtons('letter');
     letterFields.to.value = tpl.recipientsTo || '';
     letterFields.cc.value = tpl.recipientsCc || '';
     letterFields.att.value = store.renderTemplateText(tpl.attachmentDesc || '', cfg.profile);
@@ -1064,6 +1123,7 @@
     if (!confirmCase('sign', signFields)) return;
     const name = window.prompt('請輸入「簽」範本名稱：', '常用簽辦');
     if (!name || !name.trim()) return;
+    const curTpl = getSignTemplates().find((t) => t.id === signTplSel.value);
     const newId = `tpl-sign-${Date.now()}`;
     try {
       await store.patchConfig((cfg) => ({
@@ -1072,6 +1132,7 @@
           id: newId,
           label: name.trim(),
           docKind: '簽',
+          newDocKeyword: (curTpl && curTpl.newDocKeyword) || '',
           fileYear: signFields.year.value.trim(),
           fileClass: signFields.cls.value.trim(),
           caseNo: signFields.caseNo.value.trim(),
@@ -1152,6 +1213,7 @@
       }
       resetBtn();
       Object.values(fieldsMap).forEach((el) => { el.value = ''; });
+      syncLevelButtons(kindKey);
       loadedClass[kindKey] = '';
       if (kindKey === 'letter') autoFilledDocNo = autoFilledDocYear = '';
       dirtyForm[kindKey] = true;
@@ -1177,7 +1239,10 @@
   async function executeFill(job) {
     if (actionBusy) return;
     setActionLock(true);
-    setStatus(`⏳ 正在定位並寫入「${job.docKind === '簽' ? '簽' : '函'}」…`);
+    const kindLabel = job.docKind === '簽'
+      ? (/便簽/.test(String(job.newDocKeyword || '')) ? '便簽' : '簽')
+      : '函';
+    setStatus(`⏳ 正在定位並寫入「${kindLabel}」…`);
     try {
       const res = await callMain('GW_DOCNET_REQ_FILL_ALL', { autoNavigate: true, autoCreateOnMissing: true, ...job }, 45000);
       if (res && res.openedNewDoc) {
@@ -1367,7 +1432,7 @@
       fileClass: tpl.fileClass || '',
       caseNo: tpl.caseNo || '',
       keepYears: tpl.keepYears || '',
-      delegation: tpl.delegation || '',
+      delegation: tpl.delegation || (tpl.level === '第二層決行' ? SECOND_LEVEL_DELEGATION : ''),
       level: tpl.level || '',
       recipientsTo: tpl.recipientsTo || '',
       recipientsCc: tpl.recipientsCc || '',

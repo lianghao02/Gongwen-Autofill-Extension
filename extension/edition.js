@@ -22,6 +22,7 @@
       id: 'tpl-sign-archive',
       label: '簡易存查（擬存參）',
       docKind: '簽',
+      newDocKeyword: '便簽',
       fileYear: '',
       fileClass: '',
       caseNo: '',

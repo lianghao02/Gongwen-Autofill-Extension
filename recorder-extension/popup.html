@@ -6,56 +6,67 @@
   <style>
     * { box-sizing: border-box; }
     body {
-      width: 390px;
+      width: 340px;
       margin: 0;
       padding: 12px;
-      font: 13px/1.45 "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
-      color: #1f2328;
-      background: #f6f8fa;
+      font: 12.5px/1.45 "Microsoft JhengHei", "Segoe UI", system-ui, sans-serif;
+      color: #1e293b;
+      background: #f8fafc;
     }
     h1 {
+      font-size: 14.5px;
       margin: 0 0 8px;
-      font-size: 15px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      justify-content: space-between;
     }
     .badge {
       font-size: 11px;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
-      font-weight: 600;
-      background: #e5e7eb;
-      color: #374151;
+      background: #e2e8f0;
+      color: #475569;
+      font-weight: 700;
     }
     .badge.rec {
       background: #fee2e2;
       color: #b91c1c;
     }
-    .card {
-      background: #fff;
-      border: 1px solid #d0d7de;
-      border-radius: 8px;
-      padding: 10px;
+    .privacy-note {
+      background: #fef9c3;
+      border: 1px solid #fde047;
+      color: #713f12;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11.5px;
       margin-bottom: 10px;
     }
+    .card {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
     .sec-title {
-      font-size: 12px;
       font-weight: 700;
-      color: #4b5563;
+      font-size: 12px;
+      color: #334155;
       margin: 0 0 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
     .row {
       display: flex;
       gap: 6px;
       align-items: center;
       margin-bottom: 6px;
-      flex-wrap: wrap;
     }
     .row:last-child { margin-bottom: 0; }
-    input[type="text"], select {
+    input[type="text"] {
       flex: 1;
-      min-width: 140px;
+      min-width: 0;
       padding: 5px 8px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
@@ -64,141 +75,93 @@
     }
     button {
       padding: 6px 10px;
-      border-radius: 6px;
       border: 1px solid #cbd5e1;
+      border-radius: 6px;
       background: #fff;
-      color: #1f2328;
+      color: #1e293b;
       font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
-    button:hover { background: #f1f5f9; }
-    button.primary {
-      background: #d93025;
-      border-color: #d93025;
-      color: #fff;
-      font-weight: 700;
-    }
-    button.primary:hover { background: #b91c1c; }
-    button.stop {
-      background: #374151;
-      border-color: #374151;
-      color: #fff;
-      font-weight: 700;
-    }
-    button.blue {
-      background: #1a73e8;
-      border-color: #1a73e8;
-      color: #fff;
-    }
-    button.blue:hover { background: #1557b0; }
+    button:hover:not(:disabled) { background: #f1f5f9; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: #dc2626; border-color: #b91c1c; color: #fff; }
+    button.primary:hover:not(:disabled) { background: #b91c1c; }
+    button.stop { background: #0f172a; border-color: #0f172a; color: #fff; }
+    button.stop:hover:not(:disabled) { background: #334155; }
+    button.blue { background: #2563eb; border-color: #1d4ed8; color: #fff; }
+    button.blue:hover:not(:disabled) { background: #1d4ed8; }
+    #btnClear { color: #b91c1c; }
+    .hint {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 4px;
+    }
+    .status-msg {
+      font-size: 11.5px;
+      color: #0f766e;
+      margin-top: 6px;
+    }
+    .status-msg:empty { display: none; }
+    .log-preview {
+      margin-top: 6px;
+      max-height: 110px;
+      overflow-y: auto;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 7px 8px;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    details.allow-fold {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    details.allow-fold summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    details.allow-fold summary::-webkit-details-marker { display: none; }
+    .allow-state { font-size: 11px; font-weight: 600; color: #0f766e; }
+    .allow-state.warn { color: #b45309; }
+    .allow-body { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1; }
     .chips {
       display: flex;
       flex-wrap: wrap;
       gap: 5px;
-      margin-top: 6px;
+      margin-top: 4px;
     }
     .chip {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      background: #eff6ff;
-      color: #1d4ed8;
-      border: 1px solid #bfdbfe;
+      background: #e0f2fe;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
       border-radius: 999px;
       padding: 2px 8px;
-      font-size: 11px;
+      font-size: 11.5px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     }
     .chip button {
       border: none;
       background: transparent;
-      color: #1d4ed8;
-      padding: 0 2px;
-      font-weight: 700;
-    }
-    .hint {
-      font-size: 11px;
-      color: #6b7280;
-      margin: 4px 0 0;
-    }
-    .privacy-note {
-      background: #ecfdf5;
-      border: 1px solid #a7f3d0;
-      color: #065f46;
-      border-radius: 6px;
-      padding: 6px 8px;
-      font-size: 11px;
-      margin-bottom: 10px;
-    }
-    .log-preview {
-      max-height: 145px;
-      overflow: auto;
-      background: #0f172a;
-      color: #e2e8f0;
-      border-radius: 6px;
-      padding: 8px;
-      font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }
-    .status-msg {
-      min-height: 16px;
-      font-size: 11px;
-      color: #0f766e;
-      margin-top: 4px;
-    }
-    #scopeNotice { color: #91400d; margin-bottom: 6px; }
-    #coverage { line-height: 1.65; color: #3d505f; white-space: pre-line; }
-    #btnClear { color: #932b22; }
-    #btnCopy { padding-inline: 4px; }
-    #statusMsg:empty { display: none; }
-    .guide-box {
-      margin-top: 8px;
-      padding: 8px;
-      border-radius: 7px;
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-    }
-    .guide-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 12px;
-      font-weight: 700;
-      color: #0f172a;
-      margin-bottom: 6px;
-    }
-    .guide-prog {
-      font-size: 11px;
-      padding: 1px 7px;
-      border-radius: 999px;
-      background: #e0f2fe;
       color: #0369a1;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
     }
-    .guide-prog.done { background: #dcfce7; color: #166534; }
-    .guide-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      margin-bottom: 6px;
-    }
-    .guide-pill {
-      padding: 3px 6px;
-      font-size: 11px;
-      border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      background: #fff;
-      color: #334155;
-      cursor: pointer;
-    }
-    .guide-pill.active { background: #1d4ed8; color: #fff; border-color: #1e40af; font-weight: 700; }
-    .guide-pill.done:not(.active) { background: #ecfdf5; color: #166534; border-color: #86efac; }
-    .guide-todo { font-size: 11.5px; color: #1e293b; line-height: 1.45; }
-    .guide-caution { font-size: 11px; color: #b91c1c; margin-top: 3px; }
   </style>
 </head>
 <body>
@@ -208,88 +171,45 @@
   </h1>
 
   <div class="privacy-note">
-    🛡 <strong>去識別化保護已啟用</strong>：僅在下方白名單網域側錄按鈕與表單結構，短標籤與技術欄位仍可能包含敏感資訊。請使用測試資料，匯出後在本機檢查。
+    🛡 純本機去識別化側錄（僅限白名單網域；請以測試資料操作，匯出前本機核對）。
   </div>
 
   <div class="card">
-    <div class="sec-title">1. 白名單網域（僅在這些網域生效）</div>
-    <div class="row">
-      <button id="btnAddCurrent" type="button">＋ 加入目前網域</button>
-      <button id="btnAddWildcard" type="button">＋ 加入同系子網域</button>
-    </div>
-    <div class="row">
-      <input id="hostInput" type="text" placeholder="手動輸入網域，例：edoc.tnpd.gov.tw" />
-      <button id="btnAddManual" type="button">新增</button>
-    </div>
-    <div id="hostChips" class="chips"></div>
-    <div id="currentHostHint" class="hint">目前分頁網域：偵測中…</div>
-  </div>
-
-  <div class="card">
-    <div class="sec-title">2. 側錄控制與流程標籤</div>
-    <div class="row">
-      <select aria-label="流程標籤" id="tagSelect">
-        <option value="導航：切換簽／函與創簽稿">導航：切換簽／函與創簽稿</option>
-        <option value="歸檔：單一與批次歸檔">歸檔：單一與批次歸檔</option>
-        <option value="批次作業：清單勾選與開文">批次作業：清單勾選與開文</option>
-        <option value="填寫：簽">填寫：簽</option>
-        <option value="填寫：函">填寫：函</option>
-        <option value="檔號 / 文號 / 受文者 / 附件">檔號 / 文號 / 受文者 / 附件</option>
-        <option value="列印（函／函稿／簽）">列印（函／函稿／簽）</option>
-        <option value="專案管制申請">專案管制申請</option>
-        <option value="其他">其他</option>
-      </select>
+    <div class="sec-title">
+      <span>側錄與表單掃描</span>
+      <span>本次 <strong id="eventCount">0</strong> 筆</span>
     </div>
     <div class="row">
       <button id="btnToggleRec" type="button" class="primary" style="flex:1;">🔴 開始側錄</button>
-      <button id="btnSnapshot" type="button" class="blue">📸 掃描畫面表單</button>
+      <button id="btnSnapshot" type="button" class="blue" style="flex:1;">📸 掃描畫面表單</button>
     </div>
-    <div class="guide-box" id="guideBox">
-      <div class="guide-head">
-        <span>🧭 一次側錄全部功能（點步驟切換）</span>
-        <span class="guide-prog" id="guideProg">0 / 7</span>
-      </div>
-      <div class="guide-pills" id="guidePills"></div>
-      <div class="guide-sec">
-        <div style="font-size:11px;font-weight:700;color:#92400e;">🎯 現在要什麼</div>
-        <div class="guide-todo" id="guideTodo"></div>
-        <div class="guide-caution" id="guideCaution"></div>
-      </div>
-      <div class="guide-sec" style="margin-top:6px;padding-top:5px;border-top:1px dashed #cbd5e1;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:11px;font-weight:700;color:#1d4ed8;">🔎 偵測到什麼</span>
-          <button id="btnCopyDiag" type="button" style="display:none;padding:2px 6px;font-size:11px;background:#fef3c7;color:#92400e;border-color:#f59e0b;">🩺 複製缺漏回報</button>
-        </div>
-        <div class="guide-todo" id="guideDetected"></div>
-        <div class="hint" id="guideFix" style="color:#92400e;margin-top:2px;"></div>
-        <div class="hint" id="guideTech" style="margin-top:2px;"></div>
-      </div>
-      <div class="guide-sec" style="margin-top:6px;padding-top:5px;border-top:1px dashed #cbd5e1;">
-        <div style="font-size:11px;font-weight:700;color:#166534;">📝 錄到了什麼</div>
-        <div class="guide-todo" id="guideRecorded"></div>
-      </div>
-    </div>
-    <div class="hint">提示：進入「簽／函編輯頁、歸檔彈窗、專案管制申請視窗」時，按一下「📸 掃描畫面表單」會掃描已載入且符合白名單的框架。</div>
-  </div>
-
-  <div class="card">
-    <div class="sec-title">3. 匯出範圍（<span id="eventCount">0</span> 筆）</div>
     <div class="row">
-      <select id="exportScope" aria-label="匯出範圍">
-        <option value="current" id="scopeCurrent">僅本次</option>
-        <option value="all" id="scopeAll">全部紀錄</option>
-      </select>
-    </div>
-    <div id="scopeNotice" role="status" class="hint"></div>
-    <div class="row">
-      <button disabled id="btnCopy" type="button" class="blue" style="flex:1;">📋 複製去識別化 JSON</button>
-      <button disabled id="btnDownload" type="button">💾 下載 JSON</button>
-      <button id="btnClear" type="button">清空全部</button>
+      <button disabled id="btnDownload" type="button" class="blue" style="flex:1;">💾 下載 JSON</button>
+      <button disabled id="btnCopy" type="button">📋 複製</button>
+      <button id="btnClear" type="button">🗑 清空</button>
     </div>
     <div id="statusMsg" role="status" class="status-msg"></div>
-    <div class="hint" id="coverage"></div>
     <div id="logPreview" class="log-preview">尚無側錄紀錄。</div>
   </div>
+
+  <details class="allow-fold" id="allowFold">
+    <summary>
+      <span>🔒 網域白名單</span>
+      <span id="allowSummary" class="allow-state">偵測中…</span>
+    </summary>
+    <div class="allow-body">
+      <div class="row">
+        <button id="btnAddCurrent" type="button" style="flex:1;">＋ 加入目前網域</button>
+        <button id="btnAddWildcard" type="button" style="flex:1;">＋ 加入同系子網域</button>
+      </div>
+      <div class="row">
+        <input id="hostInput" type="text" placeholder="輸入網域，例：edoc.tnpd.gov.tw" />
+        <button id="btnAddManual" type="button">新增</button>
+      </div>
+      <div id="hostChips" class="chips"></div>
+      <div id="currentHostHint" class="hint">目前分頁網域：偵測中…</div>
+    </div>
+  </details>
 
   <script src="sanitizer.js"></script>
   <script src="popup.js"></script>

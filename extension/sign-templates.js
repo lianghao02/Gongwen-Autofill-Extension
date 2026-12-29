@@ -12,6 +12,8 @@
   const STORAGE_KEY = EDITION.storageKey || 'gwDocnetConfig';
   const VALID_KINDS = ['簽', '函'];
   const PRINT_TARGETS = ['簽', '函稿', '函'];
+  const DECISION_LEVELS = ['第一層決行', '第二層決行'];
+  const SECOND_LEVEL_DELEGATION = '本案依分層負責規定授權業務主管決行';
 
   function cleanStr(v, maxLen = 4000) {
     return String(v == null ? '' : v).trim().slice(0, maxLen);
@@ -78,7 +80,7 @@
       fileClass: parsed.cls,
       caseNo: parsed.caseNo,
       keepYears: cleanStr(src.keepYears, 10),
-      level: cleanStr(src.level, 40) || '第一層決行',
+      level: src.level == null ? '第一層決行' : cleanStr(src.level, 40),
       body: String(src.body == null ? '' : src.body).replace(/\r\n/g, '\n').slice(0, 8000),
     };
     if (docKind === '簽') {
@@ -278,18 +280,26 @@
     const def = isPlainObject(EDITION.defaults) ? EDITION.defaults : {};
     const src = isPlainObject(raw) ? raw : {};
     const hasExplicitTemplates = Array.isArray(src.templates);
+    const isPreMemoMigration = Number(src.version || 0) < 3;
     const rawTpls = hasExplicitTemplates
       ? src.templates
       : (Array.isArray(def.templates) ? def.templates : []);
     const templates = deduplicateTemplates(
       rawTpls
         .slice(0, MAX_TEMPLATES)
-        .map((t, i) => normalizeTemplate(t, i))
+        .map((t, i) => {
+          const norm = normalizeTemplate(t, i);
+          // 舊版預設「簡易存查（擬存參）」一次性升級為「便簽」，不覆寫使用者既有自訂關鍵字
+          if (isPreMemoMigration && norm.id === 'tpl-sign-archive' && norm.docKind === '簽' && !norm.newDocKeyword) {
+            return { ...norm, newDocKeyword: '便簽' };
+          }
+          return norm;
+        })
         .filter((t) => t.label)
     );
     const profileSrc = isPlainObject(src.profile) ? src.profile : {};
     return {
-      version: 2,
+      version: 3,
       conservativeGuard: true,
       panelPrefs: {
         fontSize: ['small', 'large'].includes(src.panelPrefs?.fontSize) ? src.panelPrefs.fontSize : 'standard',
@@ -419,6 +429,8 @@
     MAX_TEMPLATES,
     STORAGE_KEY,
     VALID_KINDS,
+    DECISION_LEVELS,
+    SECOND_LEVEL_DELEGATION,
     splitRecipients,
     splitFileNo,
     normalizeDocNo,

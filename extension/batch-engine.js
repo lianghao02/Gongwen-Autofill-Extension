@@ -735,7 +735,7 @@
         });
       },
 
-      async skipCurrent(reason = '使用者手動略過') {
+      async skipCurrent(reason = '使用者手動略過', opts = {}) {
         return withLock(async () => {
           const session = await queueStore.load();
           if (!session) return null;
@@ -761,7 +761,9 @@
             session.lastMessage = `已略過 ${cur.docNumber}，佇列已全部結束。`;
             return persist(session);
           }
-          if (session.status === SESSION_STATUS.PAUSED || session.prefs.executionMode === 'step') {
+          const shouldPause = session.prefs.executionMode === 'step'
+            || (session.status === SESSION_STATUS.PAUSED && !opts.autoAdvance);
+          if (shouldPause) {
             session.status = SESSION_STATUS.PAUSED;
             session.currentIndex = nextIdx;
             session.lastMessage = `已略過 ${cur.docNumber}，按「繼續」可處理下一筆（${session.items[nextIdx].docNumber}）。`;

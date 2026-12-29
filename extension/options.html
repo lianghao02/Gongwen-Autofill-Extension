@@ -391,12 +391,12 @@
   /* ===== 高密度緊湊欄位格線（避免短欄獨佔一行） ===== */
   .grid-sign-top {
     display: grid;
-    grid-template-columns: minmax(140px, 2fr) minmax(110px, 1.3fr) minmax(68px, .7fr) minmax(90px, 1fr) minmax(68px, .7fr) minmax(68px, .7fr);
+    grid-template-columns: minmax(140px, 1.8fr) minmax(188px, 1.6fr) minmax(68px, .7fr) minmax(90px, 1fr) minmax(68px, .7fr) minmax(68px, .7fr);
     gap: 8px;
   }
   .grid-letter-1 {
     display: grid;
-    grid-template-columns: minmax(140px, 1.8fr) minmax(110px, 1.1fr) minmax(110px, 1.1fr);
+    grid-template-columns: minmax(140px, 1.4fr) minmax(188px, 1.2fr) minmax(220px, 1.9fr);
     gap: 8px;
   }
   .grid-letter-2 {
@@ -432,6 +432,37 @@
     font-weight: 700;
     color: var(--ink);
     align-content: start;
+  }
+  .level-field {
+    display: grid;
+    gap: 3px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    align-content: start;
+  }
+  .level-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .level-btn {
+    min-height: 36px;
+    padding: 5px 6px;
+    border: 1.5px solid var(--border-soft);
+    border-radius: 8px;
+    background: var(--surface-warm);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+  .level-btn:hover { background: var(--surface-subtle); border-color: var(--border-strong); }
+  .level-btn.is-active {
+    background: var(--accent);
+    border-color: var(--border-strong);
+    color: #fff;
   }
   .f-head {
     display: flex;

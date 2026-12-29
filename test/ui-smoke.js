@@ -149,10 +149,20 @@ async function run() {
     await pills.first().dragTo(pills.last());
     assert.equal(await pills.last().getAttribute('data-tpl-id'), first);
     await el(sign + '[data-default]').check();
+    assert.equal(await el(sign + '[data-k=delegation]').count(), 0);
+    await el(sign + '[data-level-pick="第二層決行"]').click();
+    assert.equal(await el(sign + '[data-level-pick="第二層決行"]').getAttribute('aria-pressed'), 'true');
+    await el(sign + '[data-level-pick="第一層決行"]').click();
     await el(sign + '[data-k=caseNo]').fill('007');
     await el(sign + '[data-k=fileClass]').fill('123');
     await el(sign + '.preview summary').click();
     await el(sign + 'textarea').fill('{單位} <b>測試</b>');
+    await el('[data-tab=letter]').click();
+    const letterOpt = '#letter-tpl-list ';
+    await el(letterOpt + '[data-level-pick="第二層決行"]').click();
+    assert.equal(await el(letterOpt + '[data-k=delegation]').inputValue(), '本案依分層負責規定授權業務主管決行');
+    await el(letterOpt + '[data-level-pick="第一層決行"]').click();
+    assert.equal(await el(letterOpt + '[data-k=delegation]').inputValue(), '');
     await el('[data-tab=profile]').click();
     await el('#prof-unit').fill('測試室');
     await el('#panel-width').selectOption('wide');
@@ -181,10 +191,22 @@ async function run() {
     assert.equal(await page.evaluate(() => window.lastRequest.type), 'GW_DOCNET_REQ_INSPECT');
     assert.equal(await page.evaluate(() => window.lastFill), undefined);
     await el('#s-case').fill('009');
+    assert.equal(await el('#sec-sign #l-delegation').count(), 0);
+    await el('[data-level-group="sign"] [data-level="第二層決行"]').click();
     page.once('dialog', dialog => dialog.accept());
     await el('#btn-fill-sign').click();
     await el('#status-summary').getByText(/已寫入/).waitFor();
     assert.equal(await page.evaluate(() => window.lastFill.caseNo), '009');
+    assert.equal(await page.evaluate(() => window.lastFill.level), '第二層決行');
+    page.once('dialog', dialog => dialog.accept());
+    await el('#sign-tpl-select').selectOption('tpl-sign-archive');
+    assert.match(await el('#btn-fill-sign').innerText(), /便簽/);
+    assert.match(await el('#btn-new-fill-sign').innerText(), /便簽/);
+    await el('#btn-fill-sign').click();
+    await el('#status-summary').getByText(/已寫入/).waitFor();
+    assert.equal(await page.evaluate(() => window.lastFill.newDocKeyword), '便簽');
+    await el('#sign-tpl-select').selectOption('tpl-sign-general');
+    assert.match(await el('#btn-fill-sign').innerText(), /寫入現有「簽」/);
     await el('.tools summary').click();
     await el('#btn-inspect').click();
     await el('#status-summary').getByText(/目前文稿/).waitFor();
@@ -194,6 +216,8 @@ async function run() {
     await el('.tools summary').click();
     await el('[data-tab=letter]').click();
     await el('#l-case').fill('010');
+    await el('[data-level-group="letter"] [data-level="第二層決行"]').click();
+    assert.equal(await el('#l-delegation').inputValue(), '本案依分層負責規定授權業務主管決行');
     assert.ok(await el('#l-number').isVisible());
     await el('#l-word').fill('測試字');
     assert.ok(await el('#l-docYear').isVisible());
@@ -204,6 +228,12 @@ async function run() {
     await el('#btn-fill-letter').click();
     await el('#status-summary').getByText(/已寫入/).waitFor();
     assert.equal(await page.evaluate(() => window.lastFill.caseNo), '010');
+    assert.equal(await page.evaluate(() => window.lastFill.level), '第二層決行');
+    assert.equal(await page.evaluate(() => window.lastFill.delegation), '本案依分層負責規定授權業務主管決行');
+    await el('[data-level-group="letter"] [data-level="第一層決行"]').click();
+    assert.equal(await el('#l-delegation').inputValue(), '');
+    await el('[data-level-group="letter"] [data-level="第一層決行"]').click();
+    assert.equal(await el('[data-level-group="letter"] [data-level="第一層決行"]').getAttribute('aria-pressed'), 'false');
     await page.setViewportSize({ width: 940, height: 605 });
     await el('#docno summary').click();
     await el('#l-body').focus();
@@ -320,6 +350,25 @@ async function run() {
     await el('#btn-batch-start').click();
     await waitQueue('waiting_user', 0);
     assert.ok(await el('#btn-batch-next').isHidden());
+    assert.ok(await el('#btn-batch-skip').isVisible());
+    assert.deepEqual(await page.evaluate(() => window.opened), ['1150001001']);
+    // 暫停卡在本筆時，可直接按「略過本筆」跳過並自動開啟下一筆
+    await el('#btn-batch-pause').click();
+    await waitQueue('paused', 0);
+    await el('#btn-batch-skip').click();
+    await waitQueue('waiting_user', 1);
+    assert.match(await el('#batch-counts').innerText(), /略過 1/);
+    assert.deepEqual(await page.evaluate(() => window.opened), ['1150001001', '1150001002']);
+    // 重置回原 2 筆簽+函流程供後續編輯頁測試使用
+    await el('#btn-batch-clear').click();
+    await page.evaluate(() => { window.opened = []; });
+    await el('#btn-batch-load-live').click();
+    await checks.first().check();
+    await checks.nth(1).check();
+    await el('[data-btype=sign_letter]').click();
+    await el('#btn-batch-start').click();
+    await waitQueue('waiting_user', 0);
+    assert.ok(await el('#btn-batch-next').isHidden());
     assert.deepEqual(await page.evaluate(() => window.opened), ['1150001001']);
 
     // 編輯頁需核對同一筆，內文失敗時不可接續填函或換筆。
@@ -405,8 +454,11 @@ async function run() {
     await reportDone.waitFor({ state: 'hidden' });
     assert.deepEqual((await queue()).items.map(i => i.state), ['completed', 'pending']);
     await page.goto(origin + '/recorder-extension/popup.html');
+    assert.equal(await el('#guideBox').count(), 0);
+    assert.equal(await el('#tagSelect').count(), 0);
     assert.equal(await el('#eventCount').innerText(), '1');
     assert.doesNotMatch(await el('#logPreview').innerText(), /舊紀錄/);
+    assert.match(await el('#allowSummary').innerText(), /fixture\.test/);
     await el('#btnCopy').click();
     const copied = await page.evaluate(() => window.copied);
     assert.deepEqual(copied.events.map(e => e.seq), [2]);
@@ -416,11 +468,8 @@ async function run() {
     const file = await downloaded;
     assert.deepEqual(JSON.parse(fs.readFileSync(await file.path())).events, copied.events);
     await capture(el('body'), 'recorder');
-    await el('#exportScope').selectOption('all');
-    await el('#btnCopy').click();
-    assert.equal(await page.evaluate(() => window.copied.eventCount), 3);
     await el('#btnToggleRec').click();
-    assert.equal(await el('#exportScope').inputValue(), 'current');
+    assert.equal(await el('#eventCount').innerText(), '0');
     assert.equal(await el('#btnDownload').isDisabled(), true);
     assert.equal(await el('#btnCopy').isDisabled(), true);
     assert.deepEqual(errors, []);

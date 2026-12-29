@@ -449,14 +449,19 @@
     const d = dlg.doc;
     const inp0 = d.getElementById('SelectXObject_INPUT0');
     const inp1 = d.getElementById('SelectXObject_INPUT1');
+    const labeledDeleg = findInputByRowLabel(d, /^分層負責[：:]?$/);
+    const labeledLevel = findInputByRowLabel(d, /^決行層級[：:]?$/);
+    const hasTwoVisible = Boolean(inp1 && isVisible(inp1));
+    const delegInput = labeledDeleg || (hasTwoVisible ? inp0 : null);
+    const levelInput = labeledLevel || (hasTwoVisible ? inp1 : inp0);
 
-    if (inp1) {
-      // 函：INPUT0=分層負責，INPUT1=決行層級
-      if (delegation && inp0) setFieldValue(inp0, delegation);
-      if (level) setFieldValue(inp1, level);
-    } else if (inp0 && level) {
-      // 簽：INPUT0=決行層級（優先點下拉清單 div）
-      clickSafe(inp0);
+    if (delegInput && levelInput && delegInput !== levelInput) {
+      // 雙欄視窗（函或便簽）：分層負責＋決行層級；選第一層且分層負責為空時主動清空避免殘留
+      setFieldValue(delegInput, delegation);
+      if (level) setFieldValue(levelInput, level);
+    } else if (levelInput && level) {
+      // 單欄視窗（簽）：優先點下拉清單 div
+      clickSafe(levelInput);
       await sleep(120);
       const list = d.getElementById('SelectXObject_SELECT0');
       let picked = false;
@@ -468,7 +473,7 @@
           picked = true;
         }
       }
-      if (!picked) setFieldValue(inp0, level);
+      if (!picked) setFieldValue(levelInput, level);
     }
 
     const okBtn = d.getElementById('elmOK') || d.querySelector('input[onclick*="OnOK"]');
@@ -1549,7 +1554,8 @@
   function matchDocRowText(kind, text) {
     const t = String(text || '').replace(/\s+/g, '').trim();
     if (!t) return false;
-    if (kind === '簽') return /(^簽$|內部用簽|簽呈|簽辦|簽\()/.test(t) && !/函/.test(t);
+    if (kind === '便簽') return /便簽/.test(t) && !/函/.test(t);
+    if (kind === '簽') return /(^簽$|內部用簽|簽呈|簽辦|簽\()/.test(t) && !/便簽|函/.test(t);
     return /(^函$|函\(稿\)|函稿|^稿$|書函)/.test(t) && !/簽/.test(t);
   }
 
@@ -1587,7 +1593,7 @@
     check();
     logRunStep('docTree_click_node', { kind, preferLast, node: describeSafeNode(targetNode) });
     clickSafe(targetNode);
-    const ok1 = await waitFor(() => detectCurrentDocKind(opts.rootWin) === kind, 1800, 120, opts);
+    const ok1 = await waitFor(() => isCurrentDocMatching(opts.rootWin, kind), 1800, 120, opts);
     if (ok1) {
       logRunStep('docTree_switch_ok', { kind, via: 'node' });
       return true;
@@ -1600,13 +1606,13 @@
       check();
       logRunStep('docTree_click_parent_span', { kind, node: describeSafeNode(parentSpan) });
       clickSafe(parentSpan);
-      const ok2 = await waitFor(() => detectCurrentDocKind(opts.rootWin) === kind, 2500, 120, opts);
+      const ok2 = await waitFor(() => isCurrentDocMatching(opts.rootWin, kind), 2500, 120, opts);
       if (ok2) {
         logRunStep('docTree_switch_ok', { kind, via: 'parent_span' });
         return true;
       }
     }
-    const finalOk = detectCurrentDocKind(opts.rootWin) === kind;
+    const finalOk = isCurrentDocMatching(opts.rootWin, kind);
     logRunStep('docTree_switch_result', { kind, ok: finalOk, state: snapshotDocStateSafe(opts.rootWin) });
     return finalOk;
   }
@@ -1629,14 +1635,14 @@
   }
 
   async function switchToDocKind(targetKind, opts = {}) {
-    const kind = targetKind === '簽' ? '簽' : '函';
+    const kind = targetKind === '便簽' ? '便簽' : (targetKind === '簽' ? '簽' : '函');
     const check = opts.checkDocument || createDocumentGuard(opts);
     check();
 
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, opts.rootWin);
-    if (detectCurrentDocKind(opts.rootWin) === kind) {
+    if (isCurrentDocMatching(opts.rootWin, kind)) {
       if (main) await ensureEditModeForPrint(main.doc, opts);
-      if (detectCurrentDocKind(opts.rootWin) === kind) {
+      if (isCurrentDocMatching(opts.rootWin, kind)) {
         return { ok: true, switched: false, docKind: kind, summary: `已在「${kind}」編輯畫面` };
       }
     }
@@ -1645,7 +1651,7 @@
       check();
       await ensureEditModeForPrint(main.doc, opts);
       check();
-      if (detectCurrentDocKind(opts.rootWin) === kind) {
+      if (isCurrentDocMatching(opts.rootWin, kind)) {
         return { ok: true, switched: true, docKind: kind, summary: `已切換回「${kind}」編輯模式` };
       }
     }
@@ -1701,7 +1707,7 @@
         if (okBtn) {
           clickSafe(okBtn);
           const switched = await waitFor(
-            () => !findLatestFrame(prjPath, (f) => f.doc === prjDlg.doc, opts.rootWin) && detectCurrentDocKind(opts.rootWin) === kind,
+            () => !findLatestFrame(prjPath, (f) => f.doc === prjDlg.doc, opts.rootWin) && isCurrentDocMatching(opts.rootWin, kind),
             4000,
             120,
             opts
@@ -1768,10 +1774,15 @@
       if (bySub) return pickFrom(bySub, (t) => t.includes(kw));
     }
 
-    const kind = fallbackKind === '簽' ? '簽' : '函';
+    const kind = fallbackKind === '便簽' ? '便簽' : (fallbackKind === '簽' ? '簽' : '函');
     if (kind === '函') {
       const exactLetter = rowEntries.find((r) => r.cells.some((c) => c.text === '函' || c.text === '函(稿)'));
       if (exactLetter) return pickFrom(exactLetter, (t) => t === '函' || t === '函(稿)');
+    } else if (kind === '便簽') {
+      const pureMemo = rowEntries.find((r) => r.cells.some((c) => c.text === '便簽'));
+      if (pureMemo) return pickFrom(pureMemo, (t) => t === '便簽');
+      const typedMemo = rowEntries.find((r) => r.cells.some((c) => /便簽/.test(c.text) && !/函/.test(c.text)));
+      if (typedMemo) return pickFrom(typedMemo, (t) => /便簽/.test(t) && !/函/.test(t));
     } else {
       const pureSign = rowEntries.find((r) => r.cells.some((c) => c.text === '簽'));
       if (pureSign) return pickFrom(pureSign, (t) => t === '簽');
@@ -1792,7 +1803,9 @@
     const check = opts.checkDocument || createDocumentGuard(opts);
 
     const kw = String(docKind || '').trim().slice(0, 60);
-    const fallbackKind = /簽/.test(kw) && !/函|稿/.test(kw) ? '簽' : (opts.targetKind === '簽' ? '簽' : '函');
+    const fallbackKind = (/便簽/.test(kw) || opts.targetKind === '便簽')
+      ? '便簽'
+      : (/簽/.test(kw) && !/函|稿/.test(kw) ? '簽' : (opts.targetKind === '簽' ? '簽' : '函'));
 
     let newFileDlg = findLatestFrame(newFilePath, null, opts.rootWin);
     let prjListDlg = findLatestFrame(prjListPath, null, opts.rootWin);
@@ -1964,7 +1977,7 @@
           }
           // 關閉文件內容設定後，先等 DocTree 重新渲染出新稿節點，若編輯區尚未自動切換至新稿則主動點最後一筆新稿切過去
           await sleep(300);
-          let switchedKind = await waitFor(() => detectCurrentDocKind(opts.rootWin) === fallbackKind, 1200, 120, opts);
+          let switchedKind = await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 1200, 120, opts);
           logRunStep('newDoc_post_close_state', { autoSwitched: !!switchedKind, state: snapshotDocStateSafe(opts.rootWin) });
           if (!switchedKind) {
             await waitFor(() => {
@@ -1974,7 +1987,7 @@
             switchedKind = await clickDocTreeToSwitch(fallbackKind, { ...opts, checkDocument: check }, true);
           }
           if (!switchedKind) {
-            await waitFor(() => detectCurrentDocKind(opts.rootWin) === fallbackKind, 2500, 140, opts);
+            await waitFor(() => isCurrentDocMatching(opts.rootWin, fallbackKind), 2500, 140, opts);
           }
           logRunStep('newDoc_done', { finalKind: detectCurrentDocKind(opts.rootWin), state: snapshotDocStateSafe(opts.rootWin) });
           await sleep(360);
@@ -2307,12 +2320,16 @@
   }
 
   function matchDocOption(targetKind) {
-    return txt => String(txt).replace(/^\d+\s*[.、]\s*/, '').trim() === targetKind;
+    return (txt) => {
+      const clean = String(txt).replace(/^\d+\s*[.、]\s*/, '').trim();
+      if (targetKind === '簽') return clean === '簽' || clean === '便簽';
+      return clean === targetKind;
+    };
   }
 
   function matchFormatOption(targetKind) {
     if (targetKind === '函稿' || targetKind === '函') return (txt) => txt === targetKind;
-    return (txt) => txt === '簽';
+    return (txt) => txt === '簽' || txt === '便簽';
   }
 
   async function applyPrinterPreferencesAndPrint(printerFrame, prefs, notePrefix, opts = {}) {
@@ -3043,11 +3060,22 @@
     };
   }
 
-  function detectCurrentDocKind(rootWin) {
+  function detectCurrentTemplateName(rootWin) {
     const main = findLatestFrame(/\/file_system\/docnet\/module\/Main2\.aspx$/i, null, rootWin);
     const mainText = String((main && main.doc && main.doc.body && main.doc.body.textContent) || '');
-    const m = mainText.match(/範本檔\s*[:：]\s*(簽|函|書函)/);
-    if (m) return m[1] === '簽' ? '簽' : '函';
+    const m = mainText.match(/範本檔\s*[:：]\s*([^\s]{1,16})/);
+    if (m) {
+      const raw = m[1];
+      if (/便簽/.test(raw) && !/函/.test(raw)) return '便簽';
+      if (/簽/.test(raw) && !/函/.test(raw)) return '簽';
+      if (/函|書函/.test(raw)) return '函';
+    }
+    return '';
+  }
+
+  function detectCurrentDocKind(rootWin) {
+    const tplName = detectCurrentTemplateName(rootWin);
+    if (tplName) return (tplName === '簽' || tplName === '便簽') ? '簽' : '函';
 
     const docForm = findLatestFrame(/\/file_system\/docnet\/frame\/DocForm\.htm$/i, null, rootWin);
     if (docForm) {
@@ -3056,6 +3084,13 @@
       if (labels.some((t) => /敬陳|擬辦方式/.test(t))) return '簽';
     }
     return '';
+  }
+
+  function isCurrentDocMatching(rootWin, targetSubKind) {
+    const tplName = detectCurrentTemplateName(rootWin);
+    if (targetSubKind === '便簽') return tplName === '便簽';
+    if (targetSubKind === '簽') return tplName ? tplName === '簽' : detectCurrentDocKind(rootWin) === '簽';
+    return detectCurrentDocKind(rootWin) === '函';
   }
 
   function listObjectMethods(obj, max = 80) {
@@ -3230,6 +3265,7 @@
     let docNumber = '';
     try { docNumber = readDocNumber(rootWin); } catch (e) { docNumber = ''; }
     const docKind = detectCurrentDocKind(rootWin);
+    const tplName = detectCurrentTemplateName(rootWin);
     const hasPreviewDialog = !!findLatestFrame(/\/file_system\/docnet\/dialog\/preview\.htm$/i, null, rootWin);
     const hasPrinterDialog = !!findLatestFrame(/\/file_system\/docnet\/dialog\/printer\.htm$/i, null, rootWin);
     const hasPrjDocList = !!findLatestFrame(/\/file_system\/docnet\/dialog\/prjdoclist_edit\.htm$/i, null, rootWin);
@@ -3249,7 +3285,7 @@
       label = '列印預覽中';
     } else if (docKind === '簽') {
       location = 'sign_edit';
-      label = '簽編輯';
+      label = tplName === '便簽' ? '便簽編輯' : '簽編輯';
     } else if (docKind === '函') {
       location = 'letter_edit';
       label = '函編輯';
@@ -3328,20 +3364,20 @@
 
     if (!['簽', '函', '函稿'].includes(job?.docKind)) throw new Error('請指定簽或函。');
     const targetKind = job.docKind === '簽' ? '簽' : '函';
+    const targetSubKind = targetKind === '簽' && /便簽/.test(String(job.newDocKeyword || '')) ? '便簽' : targetKind;
     const baseCheck = createDocumentGuard(opts);
     baseCheck();
 
-    // 若指定「新增一份」模式（forceCreateNew），一律保留舊稿並自動新增一份新的簽／函後直接接續寫入
-    const currentKind = detectCurrentDocKind(opts.rootWin);
+    // 若指定「新增一份」模式（forceCreateNew），一律保留舊稿並自動新增一份新的簽／便簽／函後直接接續寫入
     if (job.forceCreateNew) {
-      const newRes = await openNewDocDialog(job.newDocKeyword || targetKind, {
+      const newRes = await openNewDocDialog(job.newDocKeyword || targetSubKind, {
         ...opts,
-        targetKind,
+        targetKind: targetSubKind,
         autoConfirm: true,
         checkDocument: baseCheck,
       });
       if (newRes && newRes.created && !newRes.pausedAtConfirm) {
-        done.push(newRes.summary || `已自動新增「${targetKind}」`);
+        done.push(newRes.summary || `已自動新增「${targetSubKind}」`);
       } else {
         return {
           ok: true,
@@ -3350,32 +3386,32 @@
           autoUploaded: false,
           done,
           skipped,
-          summary: (newRes && newRes.summary) || `已開啟新增樣板視窗，請挑選「${targetKind}」後繼續。`,
+          summary: (newRes && newRes.summary) || `已開啟新增樣板視窗，請挑選「${targetSubKind}」後繼續。`,
         };
       }
-    } else if (currentKind !== targetKind && job.autoNavigate !== false) {
-      // 覆蓋現有模式：尚未停在目標文稿時，先嘗試切換至既有簽／函；若本案尚無則自動新增（絕不清除舊稿）
+    } else if (!isCurrentDocMatching(opts.rootWin, targetSubKind) && job.autoNavigate !== false) {
+      // 覆蓋現有模式：尚未停在目標文稿時，先嘗試切換至既有簽／便簽／函；若本案尚無則自動新增（絕不清除舊稿）
       const hasNavContext = !!(
         findLatestFrame(/\/file_system\/docnet\/frame\/DocTree\.htm$/i, null, opts.rootWin)
         || findLatestFrame(/\/file_system\/docnet\/dialog\/prjdoclist_edit\.htm$/i, null, opts.rootWin)
       );
       if (hasNavContext) {
-        const navRes = await switchToDocKind(targetKind, {
+        const navRes = await switchToDocKind(targetSubKind, {
           ...opts,
           checkDocument: baseCheck,
           keepPrjListOpen: Boolean(job.autoCreateOnMissing),
         });
         if (navRes && navRes.ok && navRes.switched) {
-          done.push(navRes.summary || `自動切換至「${targetKind}」`);
+          done.push(navRes.summary || `自動切換至「${targetSubKind}」`);
         } else if (navRes && navRes.missingDocKind && job.autoCreateOnMissing) {
-          const newRes = await openNewDocDialog(job.newDocKeyword || targetKind, {
+          const newRes = await openNewDocDialog(job.newDocKeyword || targetSubKind, {
             ...opts,
-            targetKind,
+            targetKind: targetSubKind,
             autoConfirm: true,
             checkDocument: baseCheck,
           });
           if (newRes && newRes.created && !newRes.pausedAtConfirm) {
-            done.push(newRes.summary || `已自動新增「${targetKind}」`);
+            done.push(newRes.summary || `已自動新增「${targetSubKind}」`);
           } else {
             return {
               ok: true,
@@ -3384,7 +3420,7 @@
               autoUploaded: false,
               done,
               skipped,
-              summary: (newRes && newRes.summary) || `本案尚無「${targetKind}」，已開啟新增樣板視窗請手動挑選。`,
+              summary: (newRes && newRes.summary) || `本案尚無「${targetSubKind}」，已開啟新增樣板視窗請手動挑選。`,
             };
           }
         }
@@ -3442,8 +3478,11 @@
 
     // 執行結束自動檢查：核對文稿種類是否仍與目標一致（純結構比對，不含公文內容）
     const finalDocKind = detectCurrentDocKind(opts.rootWin);
+    const finalTplName = detectCurrentTemplateName(opts.rootWin);
     if (finalDocKind && finalDocKind !== targetKind) {
-      issues.push({ field: '文稿種類', reason: `填完後畫面偵測為「${finalDocKind}」，與目標「${targetKind}」不符` });
+      issues.push({ field: '文稿種類', reason: `填完後畫面偵測為「${finalTplName || finalDocKind}」，與目標「${targetSubKind}」不符` });
+    } else if (finalTplName && targetKind === '簽' && finalTplName !== targetSubKind) {
+      issues.push({ field: '文稿種類', reason: `填完後畫面偵測為「${finalTplName}」，與目標「${targetSubKind}」不符` });
     }
     const finalSnap = snapshotDocStateSafe(opts.rootWin);
     logRunStep('fill_self_check', { doneCount: done.length, skippedCount: skipped.length, issueCount: issues.length });

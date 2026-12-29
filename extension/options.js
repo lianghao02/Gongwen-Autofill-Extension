@@ -21,6 +21,17 @@
   const TAB_STORAGE_KEY = 'gwOptionsActiveTab';
   const VALID_TABS = ['sign', 'letter', 'print', 'ext', 'batch', 'profile'];
   const VAR_TOKENS = ['{民國年}', '{今日}', '{今日斜線}', '{單位}', '{職稱}'];
+  const DECISION_LEVELS = store.DECISION_LEVELS || ['第一層決行', '第二層決行'];
+  const SECOND_LEVEL_DELEGATION = store.SECOND_LEVEL_DELEGATION || '本案依分層負責規定授權業務主管決行';
+
+  function renderLevelPickerHtml(curLevel, label) {
+    const cur = String(curLevel || '').trim();
+    const btns = DECISION_LEVELS.map((lv) => {
+      const active = cur === lv;
+      return `<button type="button" class="level-btn${active ? ' is-active' : ''}" data-level-pick="${lv}" aria-pressed="${active ? 'true' : 'false'}">${lv}</button>`;
+    }).join('');
+    return `<div class="level-field"><span>決行層級</span><div class="level-group" role="group" aria-label="${label}">${btns}</div></div>`;
+  }
 
   let draftConfig = null;
   let isDirty = false;
@@ -266,7 +277,7 @@
         ${editorBarHtml}
         <div class="grid-sign-top">
           <label class="f">範本名稱<input type="text" data-k="label"></label>
-          <label class="f">決行層級<input type="text" data-k="level" placeholder="例如：第一層決行"></label>
+          ${renderLevelPickerHtml(tpl.level, '簽決行層級')}
           <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
           <label class="f">分類號<input type="text" data-k="fileClass" placeholder="例如：210299"></label>
           <label class="f">案次號<input type="text" data-k="caseNo" placeholder="選填"></label>
@@ -286,8 +297,8 @@
         ${editorBarHtml}
         <div class="grid-letter-1">
           <label class="f">範本名稱<input type="text" data-k="label"></label>
-          <label class="f">決行層級<input type="text" data-k="level" placeholder="例如：第一層決行"></label>
-          <label class="f">分層負責（選填）<input type="text" data-k="delegation" placeholder="留空略過"></label>
+          ${renderLevelPickerHtml(tpl.level, '函決行層級')}
+          <label class="f">分層負責（函專用，第二層自動帶入）<input type="text" data-k="delegation" placeholder="第一層留空；選第二層自動帶入"></label>
         </div>
         <div class="grid-letter-2">
           <label class="f">檔號年度<input type="text" data-k="fileYear" placeholder="留空今年"></label>
@@ -346,6 +357,26 @@
           nameLabelEl.textContent = display;
           const activePill = tabsEl.querySelector('.tpl-pill.is-active .tpl-pill-name');
           if (activePill) activePill.textContent = display;
+        }
+        markDirty();
+      });
+    });
+
+    const levelBtns = [...card.querySelectorAll('[data-level-pick]')];
+    const delegationInput = card.querySelector('input[data-k="delegation"]');
+    levelBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextVal = String(tpl.level || '').trim() === btn.dataset.levelPick ? '' : btn.dataset.levelPick;
+        tpl.level = nextVal;
+        levelBtns.forEach((b) => {
+          const active = b.dataset.levelPick === nextVal;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        if (docKind !== '簽') {
+          const nextDeleg = nextVal === '第二層決行' ? SECOND_LEVEL_DELEGATION : '';
+          tpl.delegation = nextDeleg;
+          if (delegationInput) delegationInput.value = nextDeleg;
         }
         markDirty();
       });

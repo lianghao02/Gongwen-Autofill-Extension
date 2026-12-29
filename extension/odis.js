@@ -466,6 +466,7 @@
           <div class="batch-actions">
             <button type="button" class="btn-pri span-2" id="btn-batch-start">▶ 開始批次</button>
             <button type="button" class="btn-pri span-2" id="btn-batch-next" hidden>✓ 完成並下一筆</button>
+            <button type="button" class="btn-sec span-2" id="btn-batch-skip" hidden>⏭ 略過本筆（換下一筆）</button>
             <button type="button" class="btn-sec" id="btn-batch-pause" disabled>⏸ 暫停</button>
             <button type="button" class="btn-sec" id="btn-batch-stop" disabled>⏹ 結束批次</button>
           </div>
@@ -1010,6 +1011,7 @@
       const btnClear = $('#btn-batch-clear');
       const btnStart = $('#btn-batch-start');
       const btnNext = $('#btn-batch-next');
+      const btnSkip = $('#btn-batch-skip');
       const btnPause = $('#btn-batch-pause');
       const btnStop = $('#btn-batch-stop');
 
@@ -1374,7 +1376,8 @@
 
         if (activeSession) {
           const stats = batchApi.getStats(activeSession);
-          const extraStats = stats.failed > 0 ? `｜異常 ${stats.failed}` : '';
+          const extraStats = (stats.skipped > 0 ? `｜略過 ${stats.skipped}` : '')
+            + (stats.failed > 0 ? `｜異常 ${stats.failed}` : '');
           bCounts.textContent = `已選 ${stats.total} 筆｜完成 ${stats.completed}${extraStats}`;
           bPct.textContent = `${stats.percent}%`;
           bProgBar.style.width = `${stats.percent}%`;
@@ -1391,6 +1394,11 @@
             && (manualArchive || activeSession.prefs.executionMode === 'step');
           btnNext.hidden = !manual;
           btnNext.disabled = !manual || archiveAutoAdvancing;
+          const canSkip = (isWaiting || isPaused)
+            && activeSession.currentIndex >= 0
+            && activeSession.currentIndex < activeSession.items.length;
+          btnSkip.hidden = !canSkip;
+          btnSkip.disabled = !canSkip || archiveAutoAdvancing;
           btnPause.disabled = isTerminal || isRunning;
           btnClear.disabled = isRunning || archiveAutoAdvancing;
           btnPause.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
@@ -1415,6 +1423,8 @@
           btnStart.hidden = false;
           btnStart.disabled = selectedCount === 0;
           btnNext.hidden = true;
+          btnSkip.hidden = true;
+          btnSkip.disabled = true;
           btnPause.disabled = true;
           btnPause.textContent = '⏸ 暫停';
           btnStop.disabled = true;
@@ -1705,6 +1715,33 @@
           renderBatchState();
           const hasNextIssues = Boolean(lastSpeedDebug.issues && lastSpeedDebug.issues.length);
           setStatus(res.lastMessage || '已自動接續下一筆歸檔。', res.status === batchApi.SESSION_STATUS.STOPPED, hasNextIssues);
+        } catch (err) {
+          setStatus(`⚠ ${formatExtError(err)}`, true);
+        } finally {
+          archiveAutoAdvancing = false;
+          renderBatchState();
+        }
+      });
+
+      btnSkip.addEventListener('click', async () => {
+        if (!activeSession || btnSkip.hidden || archiveAutoAdvancing) return;
+        archiveAutoAdvancing = true;
+        btnSkip.disabled = true;
+        try {
+          const cur = activeSession.items[activeSession.currentIndex];
+          if (activeSession.type === 'archive') {
+            await callMain('GW_SPEED30_STOP_ARCHIVE_WATCH', {});
+            if (cur) beforeArchiveSnapshots.delete(activeSession.id + ':' + cur.docNumber);
+            manualArchive = false;
+          }
+          const res = await ensureRunner().skipCurrent('使用者手動略過', { autoAdvance: true });
+          activeSession = res;
+          renderBatchState();
+          const hasBatchIssues = Boolean(lastSpeedDebug.issues && lastSpeedDebug.issues.length);
+          const isErr = hasBatchIssues
+            || res.status === batchApi.SESSION_STATUS.STOPPED
+            || (res.currentIndex >= 0 && res.items[res.currentIndex]?.state === batchApi.ITEM_STATE.FAILED);
+          setStatus(res.lastMessage || '已略過本筆。', isErr, hasBatchIssues);
         } catch (err) {
           setStatus(`⚠ ${formatExtError(err)}`, true);
         } finally {

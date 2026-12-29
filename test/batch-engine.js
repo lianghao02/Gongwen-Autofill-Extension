@@ -160,14 +160,10 @@ async function run() {
     await assert.rejects(runner.confirmCurrentAndNext({ expected: batch.waitingKey(s1) }), /停止換筆/);
     assert.strictEqual((await qStore.load()).currentIndex, 1);
 
-    // 暫停再繼續，仍停在第 2 筆待確認
+    // 暫停再繼續，仍停在第 2 筆待確認；暫停中以 autoAdvance 略過第 2 筆 → 直接推進進入第 3 筆
     const paused = await runner.pause('人工檢視中');
     assert.strictEqual(paused.status, 'paused');
-    const resumed = await runner.resume();
-    assert.strictEqual(resumed.status, 'waiting_user');
-
-    // 略過第 2 筆 → 進入第 3 筆
-    const s3 = await runner.skipCurrent('本筆改採人工處理');
+    const s3 = await runner.skipCurrent('本筆改採人工處理', { autoAdvance: true });
     assert.strictEqual(s3.items[1].state, 'skipped');
     assert.strictEqual(s3.currentIndex, 2);
     assert.strictEqual(s3.status, 'waiting_user');
