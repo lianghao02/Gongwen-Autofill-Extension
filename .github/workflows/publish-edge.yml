@@ -1,0 +1,101 @@
+name: 自動發布至 Microsoft Edge 商店
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: '額外給審核員的本次更新備註（選填，留空使用預設內網說明）'
+        required: false
+        default: ''
+      dry_run:
+        description: '僅測試打包與驗證，不上傳送審'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-edge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 檢出程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 執行語法與核心單元測試
+        run: npm test
+
+      - name: 驗證版本號並打包乾淨 Edge 套件 ZIP
+        id: pack
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, zipfile
+
+          ext_dir = pathlib.Path("extension")
+          manifest = json.loads((ext_dir / "manifest.json").read_text(encoding="utf-8"))
+          ver = str(manifest.get("version", "")).strip()
+          if not ver:
+              raise SystemExit("extension/manifest.json 缺少 version 欄位")
+
+          if os.environ.get("GITHUB_EVENT_NAME") == "push":
+              tag = os.environ.get("GITHUB_REF_NAME", "")
+              expected = f"v{ver}"
+              if tag != expected:
+                  raise SystemExit(f"Tag ({tag}) 與 extension/manifest.json 版本 ({expected}) 不一致，中止發布。")
+
+          out_dir = pathlib.Path("release/dist")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          zip_path = out_dir / f"Gongwen-Autofill-Edge-v{ver}.zip"
+
+          exclude_dirs = {".git", "node_modules", "test", "tests", "release", "__pycache__"}
+          exclude_files = {"thumbs.db", ".ds_store", ".gitignore", ".env", "package.json", "package-lock.json"}
+          exclude_exts = {".md", ".pem", ".bat", ".ps1", ".exe", ".cmd", ".map", ".log", ".tmp", ".bak"}
+
+          count = 0
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for p in sorted(ext_dir.rglob("*")):
+                  if not p.is_file():
+                      continue
+                  rel = p.relative_to(ext_dir)
+                  if any(part.startswith(".") or part.lower() in exclude_dirs for part in rel.parts):
+                      continue
+                  if p.name.lower() in exclude_files or p.suffix.lower() in exclude_exts:
+                      continue
+                  zf.write(p, rel.as_posix())
+                  count += 1
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              names = zf.namelist()
+              if "manifest.json" not in names:
+                  raise SystemExit("ZIP 根目錄缺少 manifest.json")
+              if any("\\" in n for n in names):
+                  raise SystemExit("ZIP 含有非法反斜線路徑")
+
+          print(f"Packed {count} files -> {zip_path}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"zip_path={zip_path.as_posix()}\n")
+              fh.write(f"version={ver}\n")
+          PY
+
+      - name: 透過 Edge Publish API v1.1 上傳並送審
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EDGE_ZIP_PATH: ${{ steps.pack.outputs.zip_path }}
+          EDGE_NOTES: ${{ inputs.notes || '' }}
+          EDGE_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: node release/publish-edge.mjs

@@ -2529,7 +2529,7 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(tdSign29.clicks, 0, '新增便簽時絕不可點到一般簽樣板列');
     assert.strictEqual(nfOk29.clicks, 1);
 
-    // 30. 快捷欄移至「速／密」左側（colgroup/thead/tbody 同步對齊）＋多 Grid 優先挑選可見公文清單
+    // 30. 單列快捷鈕改附掛於「主旨」下方（不動原生表頭／欄寬／欄位索引）＋多 Grid 優先挑選可見公文清單
     const makeDomNode = (tag, text = '', cls = '') => {
       const node = {
         tagName: tag.toUpperCase(),
@@ -2569,14 +2569,20 @@ function makeFrame(pathname, doc, childFrames = []) {
           const match = (el) => {
             if (sel === 'colgroup') return el.tagName === 'COLGROUP';
             if (sel === 'col.gw-helper-col') return el.tagName === 'COL' && el.classList.contains('gw-helper-col');
-            if (sel === 'thead tr') return el.tagName === 'TR' && el.parentNode && el.parentNode.tagName === 'THEAD';
+            if (sel === 'thead tr' || sel === 'thead tr:not(.k-filter-row)') return el.tagName === 'TR' && el.parentNode && el.parentNode.tagName === 'THEAD';
+            if (sel === '.gw-helper-inline') return el.classList.contains('gw-helper-inline');
             if (sel === '.gw-helper-th') return el.classList.contains('gw-helper-th');
             if (sel === '.gw-helper-td') return el.classList.contains('gw-helper-td');
+            if (sel === 'a.page-slide-click') return el.tagName === 'A' && el.classList.contains('page-slide-click');
+            if (sel.includes('data-field="SubjectDisplay"')) return el.tagName === 'TD' && (el.getAttribute('data-field') === 'SubjectDisplay' || el.getAttribute('data-field') === 'Subject');
             if (sel.includes('tbody tr')) return el.tagName === 'TR' && el.parentNode && el.parentNode.tagName === 'TBODY' && Boolean(el.getAttribute('data-uid'));
             if (sel === 'a[data-speed-id="docNumber"]') return el.tagName === 'A' && el.getAttribute('data-speed-id') === 'docNumber';
             if (sel === 'a[data-speed-id="applyDocToProjectControl"]') return el.tagName === 'A' && el.getAttribute('data-speed-id') === 'applyDocToProjectControl';
-            if (sel === '.gw-helper-col, .gw-helper-th, .gw-helper-td') {
-              return el.classList.contains('gw-helper-col') || el.classList.contains('gw-helper-th') || el.classList.contains('gw-helper-td');
+            if (sel.includes('.gw-helper-inline') || sel.includes('.gw-helper-col')) {
+              return (sel.includes('.gw-helper-inline') && el.classList.contains('gw-helper-inline'))
+                || el.classList.contains('gw-helper-col')
+                || el.classList.contains('gw-helper-th')
+                || el.classList.contains('gw-helper-td');
             }
             return false;
           };
@@ -2598,16 +2604,20 @@ function makeFrame(pathname, doc, childFrames = []) {
     const hTr = makeDomNode('tr');
     const bTr = makeDomNode('tr');
     bTr.setAttribute('data-uid', 'u-30');
-    const headers30 = ['序', '選', '文', '速', '密', '公文文號'];
+    const headers30 = ['序', '選', '文', '速', '密', '公文文號', '主旨'];
     headers30.forEach((lbl) => {
       hCols.appendChild(makeDomNode('col'));
       cCols.appendChild(makeDomNode('col'));
       hTr.appendChild(makeDomNode('th', lbl));
-      const cell = makeDomNode('td', lbl === '公文文號' ? '' : '');
+      const cell = makeDomNode('td', '');
       if (lbl === '公文文號') {
         const a = makeDomNode('a', '1150001235');
         a.setAttribute('data-speed-id', 'docNumber');
         cell.appendChild(a);
+      } else if (lbl === '主旨') {
+        cell.setAttribute('data-field', 'SubjectDisplay');
+        const subjA = makeDomNode('a', '拘解測試案', 'page-slide-click');
+        cell.appendChild(subjA);
       }
       bTr.appendChild(cell);
     });
@@ -2636,7 +2646,7 @@ function makeFrame(pathname, doc, childFrames = []) {
         return null;
       },
       querySelectorAll(sel) {
-        if (sel === '.gw-helper-col, .gw-helper-th, .gw-helper-td') {
+        if (sel.includes('.gw-helper-inline') || sel.includes('.gw-helper-col')) {
           return [...hTable.querySelectorAll(sel), ...cTable.querySelectorAll(sel)];
         }
         if (sel.includes('tbody tr')) return [bTr];
@@ -2679,53 +2689,41 @@ function makeFrame(pathname, doc, childFrames = []) {
     assert.strictEqual(read30.ok, true);
     assert.strictEqual(read30.rows.length, 1);
     assert.strictEqual(read30.rows[0].docNumber, '1150001235');
+    assert.strictEqual(read30.rows[0].subject, '拘解測試案');
 
-    // 小幫手欄必須插在「速」（索引 3）之前，且四處（header col/th + content col/td）索引一致
+    // 小幫手快捷鈕必須附掛在「主旨」儲存格內（索引 6），完全不動原生表頭、欄數與表寬
     const helperRes = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
     assert.strictEqual(helperRes.ok, true);
-    assert.strictEqual(helperRes.insertIdx, 3, '快捷欄應插在「速」欄正前方（文與速之間）');
-    assert.strictEqual(helperRes.colWidth, 68, '僅有歸檔鈕時欄寬應精簡為 68px');
-    assert.strictEqual(hTr.children[3].textContent, '小幫手');
-    assert.strictEqual(hTr.children[4].textContent, '速');
-    assert.strictEqual(hCols.children[3].classList.contains('gw-helper-col'), true);
-    assert.strictEqual(cCols.children[3].classList.contains('gw-helper-col'), true);
-    assert.strictEqual(bTr.children[3].classList.contains('gw-helper-td'), true);
-    assert.strictEqual(hTable.style.width, '1068px', '表頭固定寬度應同步補上快捷欄寬');
-    assert.strictEqual(cTable.style.width, '1068px', '內容固定寬度應同步補上快捷欄寬');
+    assert.strictEqual(helperRes.subjectIdx, 6, '應定位至「主旨」欄（索引 6）');
+    assert.strictEqual(helperRes.inserted, 1);
+    assert.strictEqual(hTr.children.length, 7, '不可改動原生表頭欄數');
+    assert.strictEqual(bTr.children.length, 7, '不可改動原生內容欄數');
+    assert.strictEqual(hTable.style.width, '1000px', '不可改動原生表頭寬度');
+    assert.strictEqual(cTable.style.width, '1000px', '不可改動原生內容寬度');
+    const subjCell30 = bTr.children[6];
+    const inlineBar30 = subjCell30.querySelector('.gw-helper-inline');
+    assert.ok(inlineBar30, '主旨儲存格下方應插入 .gw-helper-inline 按鈕列');
+    assert.strictEqual(inlineBar30.children.length, 1);
+    assert.strictEqual(inlineBar30.children[0].textContent, '📁 歸檔');
 
-    // 重複呼叫必須冪等，不重複插入欄位或重複加寬
+    // 附掛按鈕後再讀清單，主旨不可被「📁 歸檔」按鈕字樣污染
+    const read30After = speed30.readToDoGridRows(doc30);
+    assert.strictEqual(read30After.rows[0].subject, '拘解測試案');
+
+    // 重複呼叫必須冪等，不重複插入按鈕列
     const helperRes2 = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
-    assert.strictEqual(helperRes2.insertIdx, 3);
-    assert.strictEqual(hTr.children.length, 7);
-    assert.strictEqual(bTr.children.length, 7);
-    assert.strictEqual(hTable.style.width, '1068px');
+    assert.strictEqual(helperRes2.inserted, 0);
+    assert.strictEqual(subjCell30.querySelectorAll('.gw-helper-inline').length, 1);
 
     // 31. v2.5.1 稽核修復回歸測試
-    // 31A. 切換至無歸檔／專案管制按鈕的分頁時，renderGridHelperColumn 必須移除殘留小幫手欄與寬度
+    // 31A. 切換至無歸檔／專案管制按鈕的分頁時，renderGridHelperColumn 必須移除主旨下方殘留按鈕列
     const origQ30 = doc30.querySelector;
     doc30.querySelector = () => null;
-    visibleGrid30.querySelectorAll = (sel) => {
-      if (sel.includes('.gw-helper-col')) {
-        const list = [];
-        for (const parent of [hCols, cCols, hTr, bTr]) {
-          for (const ch of parent.children) {
-            if (ch.classList.contains('gw-helper-col') || ch.classList.contains('gw-helper-th') || ch.classList.contains('gw-helper-td')) {
-              ch.remove = () => {
-                const idx = parent.children.indexOf(ch);
-                if (idx >= 0) parent.children.splice(idx, 1);
-              };
-              list.push(ch);
-            }
-          }
-        }
-        return list;
-      }
-      return [];
-    };
     const cleanupRes = speed30.renderGridHelperColumn(doc30, 'https://edoc.tnpd.gov.tw');
-    assert.strictEqual(cleanupRes.removed, true, '無按鈕分頁應清除舊小幫手欄避免錯位');
-    assert.strictEqual(hTr.children.length, 6);
-    assert.strictEqual(bTr.children.length, 6);
+    assert.strictEqual(cleanupRes.removed, true, '無按鈕分頁應清除主旨下方快捷鈕');
+    assert.strictEqual(subjCell30.querySelectorAll('.gw-helper-inline').length, 0);
+    assert.strictEqual(hTr.children.length, 7);
+    assert.strictEqual(bTr.children.length, 7);
     assert.strictEqual(hTable.style.width, '1000px');
     doc30.querySelector = origQ30;
 

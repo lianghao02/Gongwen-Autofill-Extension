@@ -65,6 +65,7 @@
       .panel {
         display: none; position: fixed; right: 16px; bottom: 64px; z-index: 2147483010;
         width: 376px; max-width: calc(100vw - 16px);
+        height: min(580px, calc(100vh - 76px));
         max-height: calc(100vh - 76px); overflow-y: auto; overscroll-behavior: contain;
         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
         color: #1e293b;
@@ -77,9 +78,9 @@
       }
       .panel.open { display: flex; flex-direction: column; }
       .panel > :not(.sec) { flex: none; }
-      .panel .sec.active { display: flex; flex-direction: column; min-height: 90px; }
-      .sec > .card-box { overflow-y: auto; overscroll-behavior: contain; min-height: 84px; }
-      .sec > button, .sec > .btn-row { flex: none; }
+      .panel .sec.active { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+      .sec > .card-box { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; min-height: 84px; }
+      .sec > :not(.card-box) { flex: none; }
       .adv-box[open] > label { margin: 6px 0; }
       .file-fields { display: grid; gap: 6px; grid-template-columns: 1fr 1.4fr 1fr 1fr; }
       .file-fields input { padding-inline: 4px; }

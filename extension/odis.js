@@ -105,11 +105,12 @@
         box-shadow: 0 6px 24px rgba(15, 23, 42, .18);
         padding: 10px 11px 9px;
       }
+      .panel:not(.report-panel) { height: min(560px, calc(100vh - 76px)); }
       .panel.open { display: flex; flex-direction: column; }
-      .panel > :not(.card-box) { flex: none; }
-      .panel .card-box { overflow-y: auto; overscroll-behavior: contain; min-height: 100px; }
-      .param-fold, .param-body, .row2 { min-width: 0; }
-      .card-box, .param-body { grid-template-columns: minmax(0, 1fr); }
+      .panel > :not(.tab-sec):not(.card-box) { flex: none; }
+      .panel .card-box { overflow-y: auto; overscroll-behavior: contain; min-height: 84px; align-content: start; }
+      .param-group, .row2 { min-width: 0; }
+      .card-box, .param-group { grid-template-columns: minmax(0, 1fr); }
 
       .head {
         display: flex; align-items: center; justify-content: space-between;
@@ -153,15 +154,13 @@
       }
       textarea { min-height: 70px; resize: vertical; line-height: 1.48; }
 
-      details.param-fold {
-        border: 1.5px dashed #d8c8aa; border-radius: 8px; background: #faf5e8;
-        padding: 6px 8px;
+      .param-group {
+        display: grid; gap: 6px;
+        padding-top: 6px; border-top: 1px dashed #d8c8aa;
       }
-      details.param-fold summary {
-        cursor: pointer; font-size: 11.5px; font-weight: 800; color: #475569;
-        user-select: none;
+      .param-hint {
+        font-size: 11px; color: #64748b; font-weight: 700; line-height: 1.35;
       }
-      details.param-fold .param-body { display: grid; gap: 6px; margin-top: 7px; }
 
       .btn-pri {
         width: 100%; border: 2px solid #1e293b; border-radius: 10px; padding: 8px 10px;
@@ -229,7 +228,12 @@
         background: #1f6640; color: #fff; border-color: #1e293b;
       }
       .tab-sec { display: none; }
-      .tab-sec.active { display: block; }
+      .tab-sec.active { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+      .tab-sec > .card-box { flex: 1 1 auto; min-height: 84px; }
+      .tab-sec > :not(.card-box) { flex: none; }
+      @media (max-height: 540px) {
+        .tab-sec.active, .tab-sec > .card-box { flex: none; }
+      }
 
       /* 批次作業中心專屬樣式 */
       .batch-grid {
@@ -261,7 +265,7 @@
       .batch-toolbar button#btn-batch-load-live:hover:not(:disabled) { background: #ddf2e4; }
       .batch-toolbar button:hover:not(:disabled) { background: #f3ecd9; }
       .batch-table-wrap {
-        max-height: 155px; overflow: auto;
+        min-height: 112px; max-height: 165px; overflow: auto;
         border: 1px solid #d8c8aa; border-radius: 7px; background: #fff;
       }
       .batch-table { width: 100%; border-collapse: collapse; font-size: .86em; }
@@ -337,7 +341,7 @@
     </style>
 
     <div class="drag-shield" id="drag-shield"></div>
-    <div class="panel" id="panel" role="dialog" aria-label="專案管制申請與批次作業中心">
+    <div class="panel${IS_REPORT_VIEWER ? ' report-panel' : ''}" id="panel" role="dialog" aria-label="專案管制申請與批次作業中心">
       <div class="head" id="drag-head" title="按住可拖曳面板位置">
         <div class="head-title">
           <h2 id="panel-title">${IS_REPORT_VIEWER ? '⠿ 申請單列印' : '⠿ 公文小幫手'}</h2>
@@ -379,24 +383,22 @@
             <label class="f">申請原因（同步帶入預定工作事項）
               <textarea id="ext-reason-text" placeholder="請輸入申請原因"></textarea>
             </label>
-            <details class="param-fold">
-              <summary>列管項目與事由設定<br><span id="plan-summary"></span></summary>
-              <div class="param-body">
-                <div class="row2">
-                  <label class="f">列管項目
-                    <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
-                  </label>
-                  <label class="f">限辦天數
-                    <input type="number" id="ext-days" min="0" max="180" value="0" placeholder="0 依系統">
-                  </label>
-                </div>
-                <label class="f">申請事由勾選
-                  <select id="ext-reason-code">
-                    ${REASON_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
-                  </select>
+            <div class="param-group">
+              <div class="row2">
+                <label class="f">列管項目
+                  <input type="text" id="ext-monitor" placeholder="非刑事類一般專案管制(30日曆天)">
+                </label>
+                <label class="f">限辦天數
+                  <input type="number" id="ext-days" min="0" max="180" value="0" placeholder="0 依系統">
                 </label>
               </div>
-            </details>
+              <label class="f">申請事由勾選
+                <select id="ext-reason-code">
+                  ${REASON_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
+                </select>
+              </label>
+              <div class="param-hint" id="plan-summary"></div>
+            </div>
           </div>
           <div class="single-actions">
             <button type="button" class="btn-pri" id="btn-fill-ext" title="自動填入並驗證表單，停在「申請」鈕前由承辦人親自送出">⚡ 填入申請表</button>
@@ -744,19 +746,23 @@
     });
   }
 
-  fab.addEventListener('click', () => {
-    if (fabJustDragged) return;
-    const open = !panel.classList.contains('open');
+  const fabBadge = $('.fab-badge');
+  function setPanelOpen(open, { persist = true } = {}) {
     panel.classList.toggle('open', open);
-    try { localStorage.setItem(OPEN_KEY, String(open)); } catch (_) {}
+    if (persist) {
+      try { localStorage.setItem(OPEN_KEY, String(open)); } catch (_) {}
+    }
     fab.setAttribute('aria-expanded', String(open));
     if (open) applySavedPos();
+  }
+
+  fab.addEventListener('click', () => {
+    if (fabJustDragged) return;
+    setPanelOpen(!panel.classList.contains('open'), { persist: true });
   });
   $('#btn-close').addEventListener('click', () => {
-    panel.classList.remove('open');
-    try { localStorage.setItem(OPEN_KEY, 'false'); } catch (_) {}
+    setPanelOpen(false, { persist: true });
     fab.focus();
-    fab.setAttribute('aria-expanded', 'false');
   });
   $('#btn-opts').addEventListener('click', () => {
     try {
@@ -949,7 +955,8 @@
       if (actionBusy) return;
       const rawDays = Number(daysInp.value);
       if (!daysInp.validity.valid || !Number.isInteger(rawDays) || rawDays < 0 || rawDays > 180) {
-        daysInp.closest('details').open = true;
+        const fold = daysInp.closest('details');
+        if (fold) fold.open = true;
         daysInp.focus();
         setStatus(daysError, true);
         return;
@@ -983,6 +990,7 @@
             ? `\n🔎 自動檢查發現異常：${extIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
             : '';
           setStatus(`✓ 已填入：${(res.filled || []).join('、')}${issueNote}\n🔒 已紅框標示「申請」按鈕，請核對後親自點擊送出。`, false, extIssues.length > 0);
+          if (extIssues.length === 0) setPanelOpen(false, { persist: false });
         } else {
           setStatus(`⚠ ${res.error}`, true, true);
         }
@@ -1198,6 +1206,7 @@
                 return { outcome: 'failed', pinGuard: Boolean(res?.pinGuard),
                   message: res?.error || res?.warning || res?.issues?.[0]?.reason || '申請表未填妥，請核對工作事項。' };
               }
+              setPanelOpen(false, { persist: false });
               return {
                 outcome: 'waiting_user',
                 message: '請核對後親自申請，列印或匯出後在報表頁確認。',
@@ -1234,6 +1243,8 @@
               const issueNote = arcIssues.length
                 ? `\n🔎 尚有未就緒項目：${arcIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
                 : '';
+              if (arcIssues.length === 0) setPanelOpen(false, { persist: false });
+              else setPanelOpen(true, { persist: false });
               const nextHint = autoAdvance
                 ? '請核對後親自按紅框「確定」，送出成功會自動驗證並開啟下一筆。'
                 : '請核對後親自按紅框「確定」，送出完成後再按「完成並下一筆」。';
@@ -1431,6 +1442,11 @@
           const isPaused = st === batchApi.SESSION_STATUS.PAUSED;
           const isRunning = st === batchApi.SESSION_STATUS.RUNNING;
           const isTerminal = st === batchApi.SESSION_STATUS.COMPLETED || st === batchApi.SESSION_STATUS.STOPPED;
+          if (fabBadge) {
+            fabBadge.textContent = isTerminal
+              ? EXT_VER
+              : `${Math.min(stats.completed + (isWaiting || isRunning ? 1 : 0), stats.total)}/${stats.total}`;
+          }
 
           btnStart.hidden = !isTerminal;
           btnStart.disabled = !isTerminal;
@@ -1460,6 +1476,7 @@
           bSummary.textContent = lines.join('\n');
           bSummary.classList.toggle('show', lines.length > 0);
         } else {
+          if (fabBadge) fabBadge.textContent = EXT_VER;
           const selectedCount = listItems.filter((it) => it.selected).length;
           bCounts.textContent = `已選 ${selectedCount} 筆｜完成 0`;
           bPct.textContent = '0%';
@@ -1638,12 +1655,11 @@
         }
       });
 
-      // 接收清單最右側「小幫手」單列快捷按鈕動作（📋 專案管制 / 📁 歸檔）
+      // 接收清單「主旨」下方小幫手單列快捷按鈕動作（📋 專案管制 / 📁 歸檔）
       window.addEventListener('message', async (ev) => {
         if (ev.source !== window || ev.origin !== targetOrigin || !ev.data || ev.data.type !== 'GW_SPEED30_ROW_ACTION') return;
         const { docNumber, action } = ev.data;
         if (!docNumber || actionBusy) return;
-        if (!panel.classList.contains('open')) fab.click();
         actionBusy = true;
         try {
           if (action === 'project_control') {
@@ -1653,9 +1669,16 @@
               docNumber,
               extPayload: buildCurrentExtPayload(),
             });
-            if (res && res.warning) setStatus(`⚠ ${res.warning}`, true);
-            else if (res && res.ok) setStatus(`✓ 文號 ${docNumber} 已填入：${(res.filled || []).join('、')}\n🔒 已紅框停在「申請」前，請核對後親自送出。`, false);
-            else setStatus(`⚠ ${(res && res.error) || '開啟專案管制申請失敗'}`, true);
+            if (res && res.warning) {
+              setStatus(`⚠ ${res.warning}`, true);
+              setPanelOpen(true, { persist: false });
+            } else if (res && res.ok) {
+              setStatus(`✓ 文號 ${docNumber} 已填入：${(res.filled || []).join('、')}\n🔒 已紅框停在「申請」前，請核對後親自送出。`, false);
+              setPanelOpen(false, { persist: false });
+            } else {
+              setStatus(`⚠ ${(res && res.error) || '開啟專案管制申請失敗'}`, true);
+              setPanelOpen(true, { persist: false });
+            }
           } else if (action === 'archive') {
             switchModeTab('batch');
             activeBatchType = 'archive';
@@ -1663,6 +1686,7 @@
             const cfgBp = (store.getConfig().batchPrefs) || {};
             const decType = bArchiveTypeSel.value || cfgBp.archiveDecisionType || '';
             if (!['3', '6'].includes(decType)) {
+              setPanelOpen(true, { persist: false });
               setStatus(`📌 請先在下方選擇文號 ${docNumber} 的決行類別（「單位檔案室(存查)」或「單發」），再點一次該列「📁 歸檔」。`, true);
               bArchiveTypeSel.focus();
               return;
@@ -1688,11 +1712,13 @@
             const rowIssueNote = rowIssues.length
               ? `\n🔎 尚有未就緒項目：${rowIssues.map((x) => `${x.field}（${x.reason}）`).join('；')}`
               : '';
+            const cleanOk = Boolean(res && res.ok && rowIssues.length === 0);
             setStatus(
               res && res.ok ? `✓ 文號 ${docNumber} ${res.summary}${rowIssueNote}` : `⚠ ${(res && res.error) || '開啟歸檔視窗失敗'}`,
               !(res && res.ok),
               rowIssues.length > 0
             );
+            setPanelOpen(!cleanOk, { persist: false });
           }
         } finally {
           actionBusy = false;
@@ -1726,6 +1752,7 @@
               : await ensureRunner().pause(msg);
             renderBatchState();
             setStatus(`⚠ ${msg}`, true);
+            setPanelOpen(true, { persist: false });
             return;
           }
 
@@ -1770,8 +1797,12 @@
           renderBatchState();
           const hasNextIssues = Boolean(lastSpeedDebug.issues && lastSpeedDebug.issues.length);
           setStatus(res.lastMessage || '已自動接續下一筆歸檔。', res.status === batchApi.SESSION_STATUS.STOPPED, hasNextIssues);
+          if (hasNextIssues || res.status !== batchApi.SESSION_STATUS.WAITING_USER) {
+            setPanelOpen(true, { persist: false });
+          }
         } catch (err) {
           setStatus(`⚠ ${formatExtError(err)}`, true);
+          setPanelOpen(true, { persist: false });
         } finally {
           archiveAutoAdvancing = false;
           renderBatchState();

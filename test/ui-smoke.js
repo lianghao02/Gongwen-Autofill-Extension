@@ -259,6 +259,11 @@ async function run() {
     await page.waitForFunction(() => window.lastFill.docDate === '115/12/28');
     await el('[data-tab=print]').click();
     assert.match(await el('#print-info').innerText(), /固定單面/);
+    const edmsHPrint = (await el('#panel').boundingBox()).height;
+    await el('[data-tab=sign]').click();
+    const edmsHSign = (await el('#panel').boundingBox()).height;
+    assert.ok(Math.abs(edmsHPrint - edmsHSign) <= 1, '編輯頁切換分頁時面板高度應固定不跳動');
+    await el('[data-tab=print]').click();
     await el('#chk-auto-print').uncheck();
     await el('[data-print="函"]').click();
     await el('#status.err #status-detail').getByText(/格式不符/).waitFor();
@@ -301,13 +306,17 @@ async function run() {
     assert.equal(await el('#l-docYear').inputValue(), '');
     await page.goto(origin + '/odis');
     await el('#fab').click();
-    await el('.param-fold summary').click();
+    // 專案管制參數直接直列顯示，無須點開折疊
+    assert.equal(await el('.param-fold').count(), 0);
+    assert.equal(await el('#ext-monitor').isVisible(), true);
+    assert.equal(await el('#ext-days').isVisible(), true);
+    assert.equal(await el('#ext-reason-code').isVisible(), true);
+    const odisHSingle = (await el('#panel').boundingBox()).height;
     await el('#ext-days').fill('1.5');
     await el('#btn-fill-ext').click();
     await el('#status.err').getByText(/整數/).waitFor();
     await el('#ext-days').fill('15');
     assert.equal(await el('#status').isVisible(), false);
-    await el('.param-fold summary').click();
     assert.match(await el('#plan-summary').innerText(), /15 天.*預定工作事項同申請原因/);
     await capture(el('#panel'), 'project');
     await el('#ext-reason-text').fill('');
@@ -316,6 +325,9 @@ async function run() {
     assert.equal(await page.evaluate(() => window.fillParams), undefined);
     await el('#ext-reason-text').fill('測試內文');
     await el('#btn-fill-ext').click();
+    // 填完無異常時面板自動收合讓路（不遮擋系統紅框「申請」按鈕），重開後仍看得到狀態與除錯LOG
+    await el('#panel').waitFor({ state: 'hidden' });
+    await el('#fab').click();
     await el('#status-text').getByText(/已填入/).waitFor();
     const params = await page.evaluate(() => window.fillParams);
     assert.equal(params.reason, '測試內文');
@@ -328,6 +340,8 @@ async function run() {
     assert.equal(speedLog.runLog[0].step, 'ext_self_check');
     assert.equal(speedLog.liveState.extModal.grid.dsCount, 1);
     await el('[data-mode=batch]').click();
+    const odisHBatch = (await el('#panel').boundingBox()).height;
+    assert.ok(Math.abs(odisHSingle - odisHBatch) <= 1, '清單頁切換專案管制／批次作業時面板高度應固定不跳動');
     // 驗證精簡按鈕排版：讀取清單與批次控制按鈕不可拉成全寬長空條，且保有適當間距
     const btnMetrics = await el('#panel').evaluate((panel) => {
       const panelW = panel.getBoundingClientRect().width;

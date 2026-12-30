@@ -1249,10 +1249,30 @@
 
       const chk = (ltr && ltr.querySelector && ltr.querySelector('input[type="checkbox"]'))
         || (tr.querySelector && tr.querySelector('input[type="checkbox"]'));
-      const subject = cleanCellText(
-        (item && (item.SubjectDisplay || item.Subject))
-        || (tr.querySelector && (tr.querySelector('a.page-slide-click') || tr.querySelector('td[data-field="SubjectDisplay"]'))?.textContent)
-      );
+      const extractSubjectTextFromRow = (rowNode, dataItem) => {
+        const fromItem = cleanCellText(dataItem && (dataItem.SubjectDisplay || dataItem.Subject));
+        if (fromItem) return fromItem;
+        if (!rowNode || !rowNode.querySelector) return '';
+        if (rowNode.querySelectorAll) {
+          const subjLink = [...rowNode.querySelectorAll('a.page-slide-click')]
+            .find((a) => !(a.getAttribute && a.getAttribute('data-speed-id') === 'docNumber'));
+          if (subjLink && cleanCellText(subjLink.textContent)) return cleanCellText(subjLink.textContent);
+        }
+        const td = rowNode.querySelector('td[data-field="SubjectDisplay"], td[data-field="Subject"]');
+        if (!td) return '';
+        if (td.cloneNode) {
+          const clone = td.cloneNode(true);
+          if (clone.querySelectorAll) {
+            clone.querySelectorAll('.gw-helper-inline').forEach((n) => {
+              try { n.remove(); } catch (e) {}
+            });
+          }
+          return cleanCellText(clone.textContent);
+        }
+        const raw = cleanCellText(td.textContent);
+        return raw.replace(/(?:📋\s*專案|📁\s*歸檔)+/g, '').trim();
+      };
+      const subject = extractSubjectTextFromRow(tr, item);
       const dueDate = cleanCellText(item && item.Deadline);
       const decisionDate = cleanCellText(item && item.DecisionDate);
       const closeoutDate = cleanCellText(item && item.CloseoutDate);
@@ -2096,47 +2116,50 @@
     return { ok: true, docNumber: cleanCellText(docNumber), summary: `已開啟公文 ${docNumber}` };
   }
 
-  // ---------- Kendo Grid「小幫手」快捷欄（置於「速／密」左側，同步對齊 colgroup／thead／tbody） ----------
+  // ---------- Kendo Grid「小幫手」單列快捷鈕（直接附掛於各列「主旨」下方，不動原生表頭與欄位索引） ----------
   let helperColEnabled = true;
 
-  function findHelperInsertIndex(headerTable) {
+  function findSubjectColIndex(headerTable) {
     if (!headerTable || !headerTable.querySelector) return -1;
     const hRow = headerTable.querySelector('thead tr:not(.k-filter-row)') || headerTable.querySelector('thead tr');
     if (!hRow || !hRow.children) return -1;
     const cells = Array.prototype.slice.call(hRow.children);
-    const existingIdx = cells.findIndex((c) => c.classList && c.classList.contains('gw-helper-th'));
-    if (existingIdx >= 0) return existingIdx;
-    const findByText = (re) => cells.findIndex((c) => re.test(cleanCellText(c.textContent)));
-    const idxSu = findByText(/^速$/);
-    if (idxSu >= 0) return idxSu;
-    const idxMi = findByText(/^密$/);
-    if (idxMi >= 0) return idxMi;
-    const idxDoc = findByText(/公文文號/);
-    if (idxDoc >= 0) return idxDoc;
-    return -1;
+    const byField = cells.findIndex((c) => /^(SubjectDisplay|Subject)$/i.test(cleanCellText(c.getAttribute && c.getAttribute('data-field'))));
+    if (byField >= 0) return byField;
+    const byExact = cells.findIndex((c) => /^主旨$/.test(cleanCellText(c.textContent)));
+    if (byExact >= 0) return byExact;
+    return cells.findIndex((c) => /主旨/.test(cleanCellText(c.textContent)));
   }
 
-  function isHiddenHeaderCell(cell) {
-    if (!cell || !cell.style) return false;
-    return String(cell.style.display || '').toLowerCase() === 'none'
-      || Boolean(cell.hidden);
-  }
-
-  function mapHeaderIdxToColgroupIdx(headerTable, cg, insertIdx) {
-    if (insertIdx < 0 || !cg || !cg.children) return insertIdx;
-    const hRow = headerTable && headerTable.querySelector
-      ? (headerTable.querySelector('thead tr:not(.k-filter-row)') || headerTable.querySelector('thead tr'))
-      : null;
-    if (!hRow || !hRow.children) return insertIdx;
-    const ths = Array.prototype.slice.call(hRow.children);
-    if (cg.children.length < ths.length) {
-      let vis = 0;
-      for (let i = 0; i < Math.min(insertIdx, ths.length); i += 1) {
-        if (!isHiddenHeaderCell(ths[i])) vis += 1;
+  function findSubjectCell(tr, ltr, subjectIdx) {
+    for (const rowNode of [tr, ltr]) {
+      if (!rowNode) continue;
+      if (rowNode === tr && subjectIdx >= 0 && rowNode.children && rowNode.children[subjectIdx]) {
+        const candidate = rowNode.children[subjectIdx];
+        if (!candidate.querySelector || !candidate.querySelector('a[data-speed-id="docNumber"]')) {
+          return candidate;
+        }
       }
-      return vis;
+      if (rowNode.querySelector) {
+        const byField = rowNode.querySelector('td[data-field="SubjectDisplay"], td[data-field="Subject"]');
+        if (byField) return byField;
+      }
     }
-    return insertIdx;
+    for (const rowNode of [tr, ltr]) {
+      if (!rowNode || !rowNode.querySelectorAll) continue;
+      const links = [...rowNode.querySelectorAll('a.page-slide-click')];
+      for (const a of links) {
+        if (a.getAttribute && a.getAttribute('data-speed-id') === 'docNumber') continue;
+        const td = a.closest ? a.closest('td') : a.parentNode;
+        if (td && td.tagName === 'TD') return td;
+      }
+    }
+    if (tr && tr.children) {
+      const tds = Array.prototype.slice.call(tr.children);
+      const docIdx = tds.findIndex((td) => td.querySelector && td.querySelector('a[data-speed-id="docNumber"]'));
+      if (docIdx >= 0 && tds[docIdx + 1]) return tds[docIdx + 1];
+    }
+    return null;
   }
 
   function adjustHelperTableWidth(table, nextAddedPx) {
@@ -2158,27 +2181,10 @@
     }
   }
 
-  function syncHelperColgroup(doc, table, insertIdx, colWidth, headerTable = null) {
-    if (!table || !table.querySelector) return;
-    const cg = table.querySelector('colgroup');
-    if (!cg) return;
-    let col = cg.querySelector('col.gw-helper-col');
-    if (!col) {
-      col = doc.createElement('col');
-      col.className = 'gw-helper-col';
-      const colIdx = mapHeaderIdxToColgroupIdx(headerTable || table, cg, insertIdx);
-      const refCol = colIdx >= 0 && cg.children && cg.children[colIdx] ? cg.children[colIdx] : null;
-      if (refCol && cg.insertBefore) cg.insertBefore(col, refCol);
-      else cg.appendChild(col);
-    }
-    col.style.width = `${colWidth}px`;
-    adjustHelperTableWidth(table, colWidth);
-  }
-
   function clearGridHelperColumn(gridEl) {
     if (!gridEl || !gridEl.querySelectorAll) return;
     const { headerTable, contentTable } = getUnlockedGridTables(gridEl);
-    gridEl.querySelectorAll('.gw-helper-col, .gw-helper-th, .gw-helper-td').forEach((n) => {
+    gridEl.querySelectorAll('.gw-helper-inline, .gw-helper-col, .gw-helper-th, .gw-helper-td').forEach((n) => {
       try { n.remove(); } catch (e) {}
     });
     adjustHelperTableWidth(headerTable, 0);
@@ -2186,17 +2192,27 @@
   }
 
   function renderGridHelperColumn(doc, origin) {
-    if (!doc) return { ok: false, inserted: 0, insertIdx: -1 };
+    if (!doc) return { ok: false, inserted: 0, subjectIdx: -1 };
     const gridEl = getToDoGridElement(doc);
-    if (!gridEl) return { ok: false, inserted: 0, insertIdx: -1 };
+    if (!gridEl) return { ok: false, inserted: 0, subjectIdx: -1 };
     const gridDoc = gridEl.ownerDocument || doc;
     const grid = getKendoGridInstance(gridDoc, gridEl);
     const { headerTable, contentTable } = getUnlockedGridTables(gridEl);
-    if (!contentTable) return { ok: false, inserted: 0, insertIdx: -1 };
+    if (!contentTable) return { ok: false, inserted: 0, subjectIdx: -1 };
+
+    // 清除舊版獨立小幫手欄殘留（若有）
+    if (gridEl.querySelectorAll) {
+      const legacy = gridEl.querySelectorAll('.gw-helper-col, .gw-helper-th, .gw-helper-td');
+      if (legacy.length) {
+        legacy.forEach((n) => { try { n.remove(); } catch (e) {} });
+        adjustHelperTableWidth(headerTable, 0);
+        adjustHelperTableWidth(contentTable, 0);
+      }
+    }
 
     if (!helperColEnabled) {
       clearGridHelperColumn(gridEl);
-      return { ok: true, inserted: 0, insertIdx: -1, removed: true };
+      return { ok: true, inserted: 0, subjectIdx: -1, removed: true };
     }
 
     const trs = [...contentTable.querySelectorAll('tbody tr[data-uid]')].filter((tr) => {
@@ -2219,41 +2235,12 @@
     });
     if (!hasArchiveToolbar && !hasAnyProjectBtn) {
       clearGridHelperColumn(gridEl);
-      return { ok: true, inserted: 0, insertIdx: -1, removed: true };
+      return { ok: true, inserted: 0, subjectIdx: -1, removed: true };
     }
-    const colWidth = (hasArchiveToolbar && hasAnyProjectBtn) ? 118 : 68;
-    const insertIdx = findHelperInsertIndex(headerTable);
 
-    if (headerTable) {
-      syncHelperColgroup(gridDoc, headerTable, insertIdx, colWidth, headerTable);
-      const hRow = headerTable.querySelector('thead tr:not(.k-filter-row)') || headerTable.querySelector('thead tr');
-      if (hRow) {
-        let th = hRow.querySelector('.gw-helper-th');
-        if (!th) {
-          th = gridDoc.createElement('th');
-          th.className = 'k-header gw-helper-th';
-          th.textContent = '小幫手';
-          const refTh = insertIdx >= 0 && hRow.children && hRow.children[insertIdx] ? hRow.children[insertIdx] : null;
-          if (refTh && hRow.insertBefore) hRow.insertBefore(th, refTh);
-          else hRow.appendChild(th);
-        }
-        th.style.cssText = `width:${colWidth}px;text-align:center;font-weight:800;color:#14532d;background:#eef8f1;padding:4px 2px;white-space:nowrap;`;
-      }
-      const fRow = headerTable.querySelector('thead tr.k-filter-row');
-      if (fRow && !fRow.querySelector('.gw-helper-th')) {
-        const fTh = gridDoc.createElement('th');
-        fTh.className = 'gw-helper-th';
-        const refF = insertIdx >= 0 && fRow.children && fRow.children[insertIdx] ? fRow.children[insertIdx] : null;
-        if (refF && fRow.insertBefore) fRow.insertBefore(fTh, refF);
-        else fRow.appendChild(fTh);
-      }
-    }
-    syncHelperColgroup(gridDoc, contentTable, insertIdx, colWidth, headerTable);
-
+    const subjectIdx = findSubjectColIndex(headerTable);
     let inserted = 0;
     for (const tr of trs) {
-      if (tr.querySelector('.gw-helper-td')) continue;
-
       let docNo = '';
       const uid = cleanCellText(tr.getAttribute && tr.getAttribute('data-uid'));
       const ltr = uid ? (lockedByUid.get(uid) || null) : null;
@@ -2270,43 +2257,46 @@
           if (a && cleanCellText(a.textContent)) { docNo = cleanCellText(a.textContent); break; }
         }
       }
+      if (!docNo) continue;
 
-      const td = gridDoc.createElement('td');
-      td.className = 'gw-helper-td';
-      td.style.cssText = `width:${colWidth}px;white-space:nowrap;text-align:center;padding:2px 3px;`;
+      const subjectTd = findSubjectCell(tr, ltr, subjectIdx);
+      if (!subjectTd) continue;
+      if (subjectTd.querySelector && subjectTd.querySelector('.gw-helper-inline')) continue;
 
-      if (docNo) {
-        const makeBtn = (txt, action, title) => {
-          const b = gridDoc.createElement('button');
-          b.type = 'button';
-          b.textContent = txt;
-          b.title = title;
-          b.style.cssText = 'margin:0 1px;padding:2px 5px;border:1px solid #1f6640;border-radius:5px;background:#f4fbf6;color:#14532d;font:700 11px/1.3 "Microsoft JhengHei",sans-serif;cursor:pointer;';
-          b.addEventListener('click', (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (origin && IS_BROWSER) {
-              window.postMessage({ type: 'GW_SPEED30_ROW_ACTION', docNumber: docNo, action }, origin);
-            }
-          });
-          return b;
-        };
+      const rowHasProjectBtn = Boolean(
+        (tr.querySelector && tr.querySelector('a[data-speed-id="applyDocToProjectControl"]'))
+        || (ltr && ltr.querySelector && ltr.querySelector('a[data-speed-id="applyDocToProjectControl"]'))
+      );
+      if (!rowHasProjectBtn && !hasArchiveToolbar) continue;
 
-        const rowHasProjectBtn = Boolean(
-          (tr.querySelector && tr.querySelector('a[data-speed-id="applyDocToProjectControl"]'))
-          || (ltr && ltr.querySelector && ltr.querySelector('a[data-speed-id="applyDocToProjectControl"]'))
-        );
-        if (rowHasProjectBtn) {
-          td.appendChild(makeBtn('📋 專案', 'project_control', `一鍵開啟並填入 ${docNo} 專案管制申請（不自動送出）`));
-        }
-        if (hasArchiveToolbar) {
-          td.appendChild(makeBtn('📁 歸檔', 'archive', `一鍵開啟並填入 ${docNo} 決行歸檔註記（不自動送出）`));
-        }
-        inserted += 1;
+      const bar = gridDoc.createElement('div');
+      bar.className = 'gw-helper-inline';
+      bar.style.cssText = 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:4px;line-height:1.2;';
+
+      const makeBtn = (txt, action, title) => {
+        const b = gridDoc.createElement('button');
+        b.type = 'button';
+        b.textContent = txt;
+        b.title = title;
+        b.style.cssText = 'margin:0;padding:1px 6px;border:1px solid #1f6640;border-radius:5px;background:#f4fbf6;color:#14532d;font:700 11px/1.35 "Microsoft JhengHei",sans-serif;cursor:pointer;white-space:nowrap;';
+        b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (origin && IS_BROWSER) {
+            window.postMessage({ type: 'GW_SPEED30_ROW_ACTION', docNumber: docNo, action }, origin);
+          }
+        });
+        return b;
+      };
+
+      if (rowHasProjectBtn) {
+        bar.appendChild(makeBtn('📋 專案', 'project_control', `一鍵開啟並填入 ${docNo} 專案管制申請（不自動送出）`));
       }
-      const refTd = insertIdx >= 0 && tr.children && tr.children[insertIdx] ? tr.children[insertIdx] : null;
-      if (refTd && tr.insertBefore) tr.insertBefore(td, refTd);
-      else tr.appendChild(td);
+      if (hasArchiveToolbar) {
+        bar.appendChild(makeBtn('📁 歸檔', 'archive', `一鍵開啟並填入 ${docNo} 決行歸檔註記（不自動送出）`));
+      }
+      subjectTd.appendChild(bar);
+      inserted += 1;
     }
 
     if (grid && !grid.__gwHelperBound && typeof grid.bind === 'function') {
@@ -2315,7 +2305,7 @@
         setTimeout(() => renderGridHelperColumn(doc, origin), 60);
       });
     }
-    return { ok: true, inserted, insertIdx, colWidth };
+    return { ok: true, inserted, subjectIdx };
   }
 
   if (IS_BROWSER) {
@@ -2493,7 +2483,7 @@
     assistReportViewer,
     getToDoGridElement,
     readToDoGridRows,
-    findHelperInsertIndex,
+    findSubjectColIndex,
     renderGridHelperColumn,
     getKendoDropDownWidget,
     selectKendoDropdownByMatch,
